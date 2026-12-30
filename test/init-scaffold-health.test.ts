@@ -1,22 +1,25 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { getEmptyHooksPath } from "./support.js"
 
 /**
  * A package made by `init --name` has to work before anyone has touched it: install, and pass the
  * checks that only look at files the scaffold itself wrote. These tests scaffold one for real and
  * check that, so a template edit cannot quietly ship a package that fails on its first command.
  */
-const root = path.resolve(import.meta.dirname, "..")
-const bin = path.join(root, "bin", "contract.mjs")
+const ROOT = path.resolve(import.meta.dirname, "..")
+const BIN = path.join(ROOT, "bin", "contract.mjs")
 // Node runs Prettier's own entry file: `.bin/prettier` is a `.cmd` shim on Windows, which execFileSync cannot start.
-const prettier = path.join(root, "node_modules", "prettier", "bin", "prettier.cjs")
+const PRETTIER = path.join(ROOT, "node_modules", "prettier", "bin", "prettier.cjs")
 let dir: string
+/** How `init --name` ended in beforeAll; the first test asserts on it, since what init does is the product. */
+let scaffold: { status: number | null; output: string } = { status: null, output: "" }
 
 /** What a failed Prettier run printed; anything that is not a nonzero exit (a spawn failure) is rethrown. */
-function prettierFailure(error: unknown): string {
+function getPrettierFailure(error: unknown): string {
   const failure = error as { status?: unknown; stdout?: string; stderr?: string }
   if (typeof failure.status !== "number") throw error
   return `${failure.stdout ?? ""}${failure.stderr ?? ""}`
@@ -24,13 +27,17 @@ function prettierFailure(error: unknown): string {
 
 beforeAll(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-scaffold-health-"))
-  const init = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" })
-  expect(init.error, `git init failed to start: ${String(init.error)}`).toBeUndefined()
-  expect(init.status, `git init failed: ${init.stdout}${init.stderr}`).toBe(0)
+  const init = spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], {
+    cwd: dir,
+    encoding: "utf8",
+  })
+  // Setup checks throw: an expect in beforeAll would report the tests as skipped instead of failing the run.
+  if (init.error !== undefined) throw new Error(`git init failed to start: ${String(init.error)}`)
+  if (init.status !== 0) throw new Error(`git init failed: ${init.stdout}${init.stderr}`)
   const run = spawnSync(
     process.execPath,
     [
-      bin,
+      BIN,
       "init",
       "--name",
       "health-demo",
@@ -39,20 +46,21 @@ beforeAll(() => {
       "--description",
       "A health demo",
       "--spec",
-      `file:${root}`,
+      `file:${ROOT}`,
     ],
     { cwd: dir, encoding: "utf8" },
   )
-  expect(run.status, `${run.stdout}${run.stderr}`).toBe(0)
+  scaffold = { status: run.status, output: `${run.stdout}${run.stderr}` }
+  if (run.status !== 0) return
   // A throwaway repository for the test, so its own hooks (the full contract) are not what is under test.
-  git("add", "-A")
-  git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: scaffold")
+  getGit("add", "-A")
+  getGit("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: scaffold")
   // `init` installs the scaffold's dependencies. That took 133 s on one Windows runner and 187 s on
   // another, slower one (2026-11-10), so the limit leaves room for a runner three times slower.
 }, 600_000)
 
 /** Runs git in the scaffolded package, as a throwaway committer. */
-function git(...args: string[]): void {
+function getGit(...args: string[]): void {
   const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
     cwd: dir,
     encoding: "utf8",
@@ -65,8 +73,12 @@ afterAll(() => {
 })
 
 describe("a freshly scaffolded package", () => {
+  it("is made by init --name, which exits 0", () => {
+    expect(scaffold.status, scaffold.output).toBe(0)
+  })
+
   it("is left byte-for-byte unchanged by running init again, which only finishes what is missing", () => {
-    const snapshot = (): Record<string, string> => {
+    const getSnapshot = (): Record<string, string> => {
       const files: Record<string, string> = {}
       const walk = (current: string): void => {
         for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -79,13 +91,13 @@ describe("a freshly scaffolded package", () => {
       walk(dir)
       return files
     }
-    const before = snapshot()
-    const again = spawnSync(process.execPath, [bin, "init", "--owner", "ExampleOwner"], {
+    const before = getSnapshot()
+    const again = spawnSync(process.execPath, [BIN, "init", "--owner", "ExampleOwner"], {
       cwd: dir,
       encoding: "utf8",
     })
     expect(again.status, `${again.stdout}${again.stderr}`).toBe(0)
-    expect(snapshot()).toEqual(before)
+    expect(getSnapshot()).toEqual(before)
     // Running init again takes about 12 s on its own; under the full suite's parallel load it needs more than the default 20 s.
   }, 120_000)
 
@@ -138,10 +150,10 @@ describe("a freshly scaffolded package", () => {
       execFileSync(
         process.execPath,
         [
-          prettier,
+          PRETTIER,
           "--check",
           "--config",
-          path.join(root, "prettier.config.mjs"),
+          path.join(ROOT, "prettier.config.mjs"),
           "--ignore-path",
           ".prettierignore",
           ".",
@@ -149,7 +161,7 @@ describe("a freshly scaffolded package", () => {
         { cwd: dir, encoding: "utf8", stdio: "pipe" },
       )
     } catch (error) {
-      output = prettierFailure(error)
+      output = getPrettierFailure(error)
     }
     expect(output, "files Prettier would rewrite").toBe("")
   })
@@ -174,6 +186,99 @@ describe("a freshly scaffolded package", () => {
       expect(pkg.scripts["verify"], `verify should run ${step}`).toContain(`npm run ${step}`)
     }
     expect(pkg.scripts["prepublishOnly"]).toBe("npm run verify")
+  })
+
+  /** Runs the scaffold's own TypeScript over its tsconfig and returns what it printed and its exit code. */
+  function runScaffoldTsc(): { output: string; status: number | null } {
+    const tsc = path.join(dir, "node_modules", "typescript", "bin", "tsc")
+    const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.json"], {
+      cwd: dir,
+      encoding: "utf8",
+    })
+    expect(run.error, `tsc failed to start: ${String(run.error)}`).toBeUndefined()
+    return { output: `${run.stdout}${run.stderr}`, status: run.status }
+  }
+
+  it("typechecks as scaffolded, against this package's public names", { timeout: 300_000 }, () => {
+    // A template file that imports a renamed or removed export passes every file check above and fails on the
+    // consumer's first `npm run typecheck`.
+    const { output, status } = runScaffoldTsc()
+    expect(output, "tsc output").toBe("")
+    expect(status, output).toBe(0)
+  })
+
+  it(
+    "would fail that typecheck on a file importing an old public name (the guard can fail)",
+    { timeout: 300_000 },
+    () => {
+      const planted = path.join(dir, "src", "stale-import.ts")
+      writeFileSync(
+        planted,
+        'import { typedConfig } from "@maverickcer/internal-package-contract/eslint-typed"\nexport { typedConfig }\n',
+      )
+      try {
+        const { output, status } = runScaffoldTsc()
+        expect(status).not.toBe(0)
+        expect(output).toMatch(/error TS(?:2305|2724):[^\n]*typedConfig/u)
+      } finally {
+        rmSync(planted, { force: true })
+      }
+    },
+  )
+
+  /** Loads one module of the scaffold in Node, as the tool that reads it does, and returns its stderr and exit code. */
+  function loadScaffoldModule(file: string): { stderr: string; status: number | null } {
+    const run = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", `await import(${JSON.stringify(`./${file}`)})`],
+      { cwd: dir, encoding: "utf8" },
+    )
+    return { stderr: run.stderr, status: run.status }
+  }
+
+  it(
+    "loads every config module it ships, which tsconfig does not cover, against this package's public names",
+    { timeout: 300_000 },
+    () => {
+      // The config modules and the benchmark files are outside tsconfig's include, so the typecheck above never reads
+      // their imports; loading them is what ESLint, Prettier, Stryker and the benchmark runner do. The benchmark suite
+      // imports the built package, as a consumer does, so the scaffold is built first with its own build script.
+      const build = spawnSync("npm", ["run", "build"], {
+        cwd: dir,
+        encoding: "utf8",
+        shell: process.platform === "win32",
+      })
+      expect(build.status, `${build.stdout}${build.stderr}`).toBe(0)
+      const modules = [
+        "eslint.config.js",
+        "prettier.config.mjs",
+        "stryker.config.mjs",
+        // vitest's native config loader (`--configLoader native`) is a plain Node import, as here: no "./x.js" for x.ts.
+        "vitest.config.ts",
+        "benchmarks/budgets.mjs",
+        "benchmarks/suite.mjs",
+      ]
+      for (const file of modules) {
+        const { stderr, status } = loadScaffoldModule(file)
+        expect(stderr, file).toBe("")
+        expect(status, file).toBe(0)
+      }
+    },
+  )
+
+  it("would fail to load a config module importing an old public name (the guard can fail)", () => {
+    const planted = path.join(dir, "stale.config.mjs")
+    writeFileSync(
+      planted,
+      'import { typedConfig } from "@maverickcer/internal-package-contract/eslint-typed"\nexport default typedConfig\n',
+    )
+    try {
+      const { stderr, status } = loadScaffoldModule("stale.config.mjs")
+      expect(status).not.toBe(0)
+      expect(stderr).toContain("does not provide an export named 'typedConfig'")
+    } finally {
+      rmSync(planted, { force: true })
+    }
   })
 
   it("links from its documents to nothing outside the package by a relative path", () => {

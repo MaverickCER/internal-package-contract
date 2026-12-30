@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import {
   ApiClass,
   ApiDeclaredItem,
@@ -104,7 +106,7 @@ const THRESHOLD_RANK: Record<ReleaseTagLevel, number> = {
  * @param threshold - The minimum release tag level to admit.
  * @returns True if `level` is at least as public as `threshold`.
  */
-function meetsThreshold(level: ReleaseTagLevel, threshold: ReleaseTagLevel): boolean {
+function getMeetsThreshold(level: ReleaseTagLevel, threshold: ReleaseTagLevel): boolean {
   return THRESHOLD_RANK[level] >= THRESHOLD_RANK[threshold]
 }
 
@@ -112,7 +114,7 @@ function meetsThreshold(level: ReleaseTagLevel, threshold: ReleaseTagLevel): boo
  * @param excerpt - The excerpt to render, e.g. a parameter's type excerpt or a property's type excerpt.
  * @returns The excerpt's trimmed source text, or `undefined` if `excerpt` is absent or empty.
  */
-function excerptText(excerpt: Excerpt | undefined): string | undefined {
+function getExcerptText(excerpt: Excerpt | undefined): string | undefined {
   if (!excerpt || excerpt.isEmpty) return undefined
   return excerpt.text.trim()
 }
@@ -139,7 +141,7 @@ function resolveFileUrlPath(item: ApiItem): string | undefined {
  * @param item - The API item to inspect for a TSDoc `@deprecated` block.
  * @returns True if `item` carries a TSDoc comment with a `deprecatedBlock`.
  */
-function isDeprecated(item: ApiItem): boolean {
+function getIsDeprecated(item: ApiItem): boolean {
   return item instanceof ApiDocumentedItem && item.tsdocComment?.deprecatedBlock !== undefined
 }
 
@@ -167,20 +169,20 @@ function buildMember(item: ApiItem, parent: ApiItem): NormalizedMember {
     isTopLevelExport: parent.kind === ApiItemKind.EntryPoint,
     fileUrlPath: item instanceof ApiDeclaredItem ? resolveFileUrlPath(item) : undefined,
     releaseTag,
-    isDeprecated: isDeprecated(item),
+    isDeprecated: getIsDeprecated(item),
     isExported: ApiExportedMixin.isBaseClassOf(item) ? item.isExported : undefined,
     parameters: ApiParameterListMixin.isBaseClassOf(item)
       ? item.parameters.map((p) => ({
           name: p.name,
           isOptional: p.isOptional,
-          typeExcerptText: excerptText(p.parameterTypeExcerpt) ?? "",
+          typeExcerptText: getExcerptText(p.parameterTypeExcerpt) ?? "",
         }))
       : undefined,
     returnTypeExcerptText: ApiReturnTypeMixin.isBaseClassOf(item)
-      ? excerptText(item.returnTypeExcerpt)
+      ? getExcerptText(item.returnTypeExcerpt)
       : undefined,
     propertyTypeExcerptText:
-      item instanceof ApiPropertyItem ? excerptText(item.propertyTypeExcerpt) : undefined,
+      item instanceof ApiPropertyItem ? getExcerptText(item.propertyTypeExcerpt) : undefined,
     isOptional: ApiOptionalMixin.isBaseClassOf(item) ? item.isOptional : undefined,
     isReadonly: ApiReadonlyMixin.isBaseClassOf(item) ? item.isReadonly : undefined,
     overloadIndex: ApiParameterListMixin.isBaseClassOf(item) ? item.overloadIndex : undefined,
@@ -189,24 +191,25 @@ function buildMember(item: ApiItem, parent: ApiItem): NormalizedMember {
       : undefined,
     extendsExcerptTexts:
       item instanceof ApiClass
-        ? [excerptText(item.extendsType?.excerpt)].filter((v): v is string => v !== undefined)
+        ? [getExcerptText(item.extendsType?.excerpt)].filter((v): v is string => v !== undefined)
         : item instanceof ApiInterface
           ? item.extendsTypes
-              .map((h) => excerptText(h.excerpt))
+              .map((h) => getExcerptText(h.excerpt))
               .filter((v): v is string => v !== undefined)
           : undefined,
     implementsExcerptTexts:
       item instanceof ApiClass
         ? item.implementsTypes
-            .map((h) => excerptText(h.excerpt))
+            .map((h) => getExcerptText(h.excerpt))
             .filter((v): v is string => v !== undefined)
         : undefined,
     initializerExcerptText: ApiInitializerMixin.isBaseClassOf(item)
-      ? excerptText(item.initializerExcerpt)
+      ? getExcerptText(item.initializerExcerpt)
       : undefined,
-    typeAliasExcerptText: item instanceof ApiTypeAlias ? excerptText(item.typeExcerpt) : undefined,
+    typeAliasExcerptText:
+      item instanceof ApiTypeAlias ? getExcerptText(item.typeExcerpt) : undefined,
     variableTypeExcerptText:
-      item instanceof ApiVariable ? excerptText(item.variableTypeExcerpt) : undefined,
+      item instanceof ApiVariable ? getExcerptText(item.variableTypeExcerpt) : undefined,
   }
   return member
 }
@@ -237,7 +240,7 @@ export function normalizeApiPackage(
    * @param parent - The item `item` is a member of.
    */
   function visit(item: ApiItem, parent: ApiItem): void {
-    if (!meetsThreshold(releaseTagOf(item), threshold)) return
+    if (!getMeetsThreshold(releaseTagOf(item), threshold)) return
     if (ApiExportedMixin.isBaseClassOf(item) && !item.isExported) return
 
     if (!CONTAINER_ONLY_KINDS.has(item.kind)) {

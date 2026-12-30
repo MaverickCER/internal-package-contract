@@ -6,7 +6,7 @@ import {
   REQUIRED_STATUS_CHECKS,
 } from "../scripts/github-repo.mjs"
 
-const fullRules = mergeRequiredRules([]).rules
+const FULL_RULES = mergeRequiredRules([]).rules
 
 describe("mergeRequiredRules()", () => {
   it("builds every required rule from nothing, strict and with thread resolution", () => {
@@ -25,7 +25,7 @@ describe("mergeRequiredRules()", () => {
   })
 
   it("is a no-op for an already-compliant ruleset", () => {
-    expect(mergeRequiredRules(fullRules)).toEqual({ rules: fullRules, changes: [] })
+    expect(mergeRequiredRules(FULL_RULES)).toEqual({ rules: FULL_RULES, changes: [] })
   })
 
   it("turns on thread resolution for an existing pull_request rule without touching its other parameters", () => {

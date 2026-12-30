@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function collectEnvironment(): {
   cpuModel: string | null
   processArch: string
@@ -19,7 +21,7 @@ export function collectBundleSizes(
   root: string,
   files: readonly string[],
 ): Record<string, { bytes: number | null; gzipBytes: number | null }>
-export function physicalCores(
+export function getPhysicalCores(
   platform: string,
   exec: (command: string, args: string[], options: object) => string,
   read: (file: string, encoding: string) => string,
@@ -35,7 +37,7 @@ export interface System {
   env: Readonly<Record<string, string | undefined>>
 }
 export function describeEnvironment(system: System): ReturnType<typeof collectEnvironment>
-export function gitState(
+export function getGitState(
   root: string,
   exec: (command: string, args: string[], options: object) => string,
 ): ReturnType<typeof collectGit>

@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The organization's baseline Prettier configuration for a publishable package.
  *
  * Consumers EXTEND it, they do not copy it:
  *
- *   import baseline from "internal-package-contract/prettier"
+ *   import baseline from "@maverickcer/internal-package-contract/prettier"
  *   export default { ...baseline }
  *
  * It differs from Prettier's defaults on purpose, so that extending it means something. The options match
@@ -14,7 +16,7 @@
  */
 
 /** @type {import("prettier").Config} */
-const config = {
+const CONFIG = {
   semi: false,
   singleQuote: false,
   trailingComma: "all",
@@ -26,4 +28,4 @@ const config = {
   endOfLine: "lf",
 }
 
-export default config
+export default CONFIG

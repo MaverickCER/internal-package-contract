@@ -8,20 +8,20 @@ import { register } from "tsx/esm/api"
 import { defineSuite } from "../../scripts/benchmark/kit/index.mjs"
 
 register()
-const parts = await import("../../checks/parts.ts")
-const shared = await import("../../checks/shared.ts")
-const standard = await import("../../checks/standard.ts")
+const PARTS = await import("../../checks/parts.ts")
+const SHARED = await import("../../checks/shared.ts")
+const STANDARD = await import("../../checks/standard.ts")
 
 const SLOW = { warmupIterations: 1, minIterations: 3, maxIterations: 8, targetDurationMs: 1000 }
 
-const policy = () => Promise.resolve({ outcome: "pass", rationale: "ok" })
+const getPolicy = () => Promise.resolve({ outcome: "pass", rationale: "ok" })
 const checkOf = (i) => ({
   run: ["node", `scripts/check-${String(i)}.mjs`],
   output: { format: "json" },
   timeoutMs: 1000,
-  policy,
+  policy: getPolicy,
 })
-const checksOf = (n) =>
+const getChecksOf = (n) =>
   Object.fromEntries(Array.from({ length: n }, (_, i) => [`C${String(i)}`, checkOf(i)]))
 
 const CHECKS = {
@@ -43,15 +43,15 @@ const RUNTIME = {
   description: "Measured on Node only.",
 }
 
-const one = (id, name, why, run) => ({
+const getOne = (id, name, why, run) => ({
   id,
   name,
   why,
   poorPerformanceMeans:
-    "Every contract run, every editor integration and every `--help` that evaluates a consumer's contract.ts would start later; the cost is multiplied by the number of checks adapted.",
+    "Every contract run, every editor integration and every `--help` that evaluates a consumer's contract.ts would start later. The cost is multiplied by the number of checks adapted.",
   expectedComplexity: "constant",
   complexityReason:
-    "It copies the handful of fields one check has into a new object, so the work does not depend on how many checks the set holds.",
+    "It copies the handful of fields one check has into a new object. The work therefore does not depend on how many checks the set holds.",
   variables: [CHECKS, SHAPE, RUNTIME],
   inEndToEnd: { callsPerOperation: (n) => n, description: "Once per check the consumer adapts." },
   sampling: SLOW,
@@ -60,21 +60,21 @@ const one = (id, name, why, run) => ({
 })
 
 export default defineSuite({
-  package: { name: "internal-package-contract" },
+  package: { name: "@maverickcer/internal-package-contract" },
   workload: {
     unit: "check",
     description:
-      "One check in a check set. The standard holds about fifty, so 80 checks is a consumer that adds a few of its own; the ladder goes far beyond to expose any super-linear behavior.",
+      "One check in a check set. The standard holds about fifty. So 80 checks is a consumer that adds a few of its own. The ladder goes far beyond to expose any super-linear behavior.",
     typicalN: 80,
   },
   endToEnd: {
     purpose:
-      "Shows what a consumer pays to adapt a check set: take every check apart, replace the evidence of each one and put them back together, compared with copying the objects directly. The baseline is the unavoidable floor, so the difference is the cost of the modular API itself.",
+      "Shows what a consumer pays to adapt a check set. It takes every check apart, replaces the evidence of each one and puts them back together. This is compared with copying the objects directly. The baseline is the unavoidable floor, so the difference is the cost of the modular API itself.",
     baseline: {
       description:
         "Copy every check object, replacing its command with spread syntax -- no package.",
       sampling: SLOW,
-      setup: (n) => ({ checks: checksOf(n) }),
+      setup: (n) => ({ checks: getChecksOf(n) }),
       run: ({ checks }) =>
         Object.fromEntries(
           Object.entries(checks).map(([id, check]) => [id, { ...check, run: ["node", "x.mjs"] }]),
@@ -82,87 +82,87 @@ export default defineSuite({
     },
     withPackage: {
       description:
-        "`withEvidence` replaces the command of every check, keeping each check's own policy.",
+        "`createCheckWithEvidence` replaces the command of every check, keeping each check's own policy.",
       sampling: SLOW,
-      setup: (n) => ({ checks: checksOf(n) }),
+      setup: (n) => ({ checks: getChecksOf(n) }),
       run: ({ checks }) =>
         Object.fromEntries(
           Object.entries(checks).map(([id, check]) => [
             id,
-            parts.withEvidence(check, { run: ["node", "x.mjs"] }),
+            PARTS.createCheckWithEvidence(check, { run: ["node", "x.mjs"] }),
           ]),
         ),
     },
     variables: [CHECKS, SHAPE, RUNTIME],
   },
   functions: [
-    one(
+    getOne(
       "evidence-of",
-      "evidenceOf",
+      "getEvidence",
       "Runs when a consumer inspects or reuses the way a standard check collects its evidence.",
-      ({ check }) => parts.evidenceOf(check),
+      ({ check }) => PARTS.getEvidence(check),
     ),
-    one(
+    getOne(
       "policy-of",
-      "policyOf",
+      "getPolicy",
       "Runs when a consumer reuses a standard check's rule over its own evidence.",
-      ({ check }) => parts.policyOf(check),
+      ({ check }) => PARTS.getPolicy(check),
     ),
-    one(
+    getOne(
       "compose-check",
       "composeCheck",
       "Builds every custom check from an evidence half and a policy half.",
-      ({ check }) => parts.composeCheck(parts.evidenceOf(check), check.policy),
+      ({ check }) => PARTS.composeCheck(PARTS.getEvidence(check), check.policy),
     ),
-    one(
+    getOne(
       "with-policy",
-      "withPolicy",
+      "createCheckWithPolicy",
       "The way a consumer keeps the standard's evidence and judges it by its own rule.",
-      ({ check }) => parts.withPolicy(check, policy),
+      ({ check }) => PARTS.createCheckWithPolicy(check, getPolicy),
     ),
-    one(
+    getOne(
       "with-evidence",
-      "withEvidence",
+      "createCheckWithEvidence",
       "The way a consumer keeps the standard's rule and collects the evidence its own way.",
-      ({ check }) => parts.withEvidence(check, { run: ["node", "x.mjs"] }),
+      ({ check }) => PARTS.createCheckWithEvidence(check, { run: ["node", "x.mjs"] }),
     ),
     {
       id: "evidence-of-all",
-      name: "evidenceOfAll",
+      name: "getAllEvidence",
       why: "Splits a whole check set, such as the standard, in one call; it runs when a tool lists or inspects how every check collects evidence.",
       poorPerformanceMeans:
         "Tools that show or compare every check's evidence (a dry run, an editor) would pause on every refresh as the set grows.",
       expectedComplexity: "linear",
       complexityReason:
-        "It visits every check once and copies its fields without the policy. Past about a thousand checks V8 turns the result object into a hash table, a one-time step in the curve the fit cannot classify; the standard holds about fifty.",
+        "It visits every check once and copies its fields without the policy. Past about a thousand checks V8 turns the result object into a hash table. This is a one-time step in the curve that the fit cannot classify. The standard holds about fifty.",
       variables: [CHECKS, SHAPE, RUNTIME],
       sampling: { ...SLOW, minIterations: 10, maxIterations: 30 },
-      setup: (n) => ({ checks: checksOf(n) }),
-      run: ({ checks }) => parts.evidenceOfAll(checks),
+      setup: (n) => ({ checks: getChecksOf(n) }),
+      run: ({ checks }) => PARTS.getAllEvidence(checks),
     },
     {
       id: "policies-of-all",
-      name: "policiesOfAll",
+      name: "getAllPolicies",
       why: "Collects every policy of a check set in one call, for a tool that reuses the standard's rules on its own evidence.",
       poorPerformanceMeans:
         "A tool that evaluates the rules of the whole standard would pause on every call as the set grows.",
       expectedComplexity: "linear",
       complexityReason:
-        "It visits every check once and picks out its policy. Past about a thousand checks V8 turns the result object into a hash table, a one-time step in the curve the fit cannot classify; the standard holds about fifty.",
+        "It visits every check once and picks out its policy. Past about a thousand checks V8 turns the result object into a hash table. This is a one-time step in the curve that the fit cannot classify. The standard holds about fifty.",
       variables: [CHECKS, SHAPE, RUNTIME],
       sampling: { ...SLOW, minIterations: 10, maxIterations: 30 },
-      setup: (n) => ({ checks: checksOf(n) }),
-      run: ({ checks }) => parts.policiesOfAll(checks),
+      setup: (n) => ({ checks: getChecksOf(n) }),
+      run: ({ checks }) => PARTS.getAllPolicies(checks),
     },
     {
       id: "parse-tool-envelope",
       name: "parseToolEnvelope",
-      why: "Every evidence-script-backed check reads its result through it, so it runs once per such check in every contract run, including on the failure path where tools print the most.",
+      why: "Every evidence-script-backed check reads its result through it. So it runs once per such check in every contract run. That includes the failure path, where tools print the most.",
       poorPerformanceMeans:
         "Reading a failing check's output would slow with how much the tool printed, and a tool that prints megabytes of logs would stall the verdict.",
       expectedComplexity: "constant",
       complexityReason:
-        "On success the envelope is already parsed by the engine, so it only checks its shape; the variant that must quote the tool's output below is the only one that reads text.",
+        "On success the envelope is already parsed by the engine, so it only checks its shape. The variant that must quote the tool's output below is the only one that reads text.",
       variables: [
         {
           name: "output size",
@@ -184,7 +184,7 @@ export default defineSuite({
           options: { printed: true },
           expectedComplexity: "constant",
           complexityReason:
-            "Quoting the output trims and joins it, and V8 shares the underlying string for both, so the cost does not depend on how much the tool printed.",
+            "Quoting the output trims and joins it. V8 shares the underlying string for both, so the cost does not depend on how much the tool printed.",
         },
       ],
       notCovered: [
@@ -212,17 +212,17 @@ export default defineSuite({
                 output: { success: true, value: { ok: true } },
               },
       }),
-      run: ({ result }) => shared.parseToolEnvelope(result, "tool", "Check:"),
+      run: ({ result }) => SHARED.parseToolEnvelope(result, "tool", "Check:"),
     },
     {
       id: "standard-checks",
-      name: "standardChecks",
+      name: "createStandardChecks",
       why: "Assembles the whole standard; a consumer's contract.ts calls it on every contract run, every `--help` and every editor refresh.",
       poorPerformanceMeans:
         "Every invocation of the contract CLI would pause before doing any work.",
       expectedComplexity: "constant",
       complexityReason:
-        "The standard has a fixed number of checks, each resolved once (its tool config looked up on disk), so cost does not depend on the workload size.",
+        "The standard has a fixed number of checks. Each is resolved once, with its tool config looked up on disk. So cost does not depend on the workload size.",
       variables: [
         {
           name: "tool config lookups",
@@ -241,7 +241,7 @@ export default defineSuite({
       ],
       sampling: SLOW,
       setup: () => ({}),
-      run: () => standard.standardChecks(),
+      run: () => STANDARD.createStandardChecks({}),
     },
   ],
 })

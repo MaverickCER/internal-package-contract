@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What `add check <Name>` writes next to the name, per check: the settings the check reads. The
 // defaults are written out so a package can see them and change them.
 
@@ -8,4 +10,5 @@ export const OPTIONAL_SETTINGS = {
   AgentSkill: {},
   AmbientCapabilities: { ambientCapabilities: DEFAULT_CONFIG },
   QuickStart: {},
+  UpdateFrames: {},
 }

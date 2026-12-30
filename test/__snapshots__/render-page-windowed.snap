@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-YwjSvdNydUpaGi5S/j1lA1HK+71lnhHh/eJOOE0a+4k='; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
 <title>Benchmark history</title>
 <style>
   :root {

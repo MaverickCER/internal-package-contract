@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The steps printed when the Socket scan could not run. They are chosen from where the contract
  * runs (CI or a developer machine) and why Socket was not reached. Printing every remedy would bury
@@ -15,7 +17,7 @@ export type SocketProblem =
   | "rate-limited"
 
 /** Whether `env` describes a CI run (`CI` set to a truthy value, or GitHub Actions). */
-export function isCiEnvironment(env: Readonly<Record<string, string | undefined>>): boolean {
+export function getIsCiEnvironment(env: Readonly<Record<string, string | undefined>>): boolean {
   const ci = env["CI"]
   return (
     (ci !== undefined && ci !== "" && ci !== "false" && ci !== "0") ||
@@ -23,11 +25,22 @@ export function isCiEnvironment(env: Readonly<Record<string, string | undefined>
   )
 }
 
+/** The first step of every failure that comes from the machine or the token: `doctor` names what is missing and the fix. */
+const DOCTOR_STEP =
+  "Run `npx internal-package-contract doctor`: its output lists the Socket token and CLI steps with the values to enter."
+
+/** The problems that come from the environment, not from the network or Socket's quota. */
+const ENVIRONMENT_PROBLEMS: readonly SocketProblem[] = [
+  "cli-not-installed",
+  "not-authenticated",
+  "token-rejected",
+]
+
 const TOKEN_STEPS = [
   "Create a Socket API token at socket.dev (Settings > API Tokens) with the `packages:list` permission.",
 ]
 
-function ciSecretSteps(secretsUrl: string): readonly string[] {
+function getCiSecretSteps(secretsUrl: string): readonly string[] {
   return [
     ...TOKEN_STEPS,
     `Add it to GitHub as a repository secret named SOCKET_SECURITY_API_KEY: ${secretsUrl} (Settings > Secrets and variables > Actions > New repository secret). For several repositories, add it once as an organization secret instead.`,
@@ -41,12 +54,12 @@ function ciSecretSteps(secretsUrl: string): readonly string[] {
  * @param repo - the repository's GitHub owner/name, for a direct secrets link; resolved from `origin` when omitted.
  * @returns a rationale block: a one-line cause followed by numbered, environment-specific steps.
  */
-export function socketGuidance(
+export function formatSocketGuidance(
   problem: SocketProblem,
   env: Readonly<Record<string, string | undefined>>,
   repo: { readonly owner: string; readonly repo: string } | undefined = resolveOwnerRepo(),
 ): string {
-  const ci = isCiEnvironment(env)
+  const ci = getIsCiEnvironment(env)
   const secretsUrl = repo
     ? `https://github.com/${repo.owner}/${repo.repo}/settings/secrets/actions`
     : "https://github.com/<owner>/<repo>/settings/secrets/actions"
@@ -59,7 +72,7 @@ export function socketGuidance(
       steps = ci
         ? [
             "Install it in the workflow before the contract step: `npm install --global @socketsecurity/cli` (or keep `@socketsecurity/cli` in devDependencies and run through `npx`).",
-            ...ciSecretSteps(secretsUrl),
+            ...getCiSecretSteps(secretsUrl),
           ]
         : [
             "Install it: `npm install --global @socketsecurity/cli`.",
@@ -72,7 +85,7 @@ export function socketGuidance(
         ? "no Socket API token is available to this CI run"
         : "you are not signed in to Socket on this machine"
       steps = ci
-        ? ciSecretSteps(secretsUrl)
+        ? getCiSecretSteps(secretsUrl)
         : [
             "Sign in: `socket login` (opens your browser).",
             "Confirm with `socket config list` that `apiToken` is set and `defaultOrg` is your organization.",
@@ -110,9 +123,10 @@ export function socketGuidance(
       break
   }
 
+  const ordered = ENVIRONMENT_PROBLEMS.includes(problem) ? [DOCTOR_STEP, ...steps] : steps
   return [
     `Socket scan could not run: ${cause}.`,
-    ...steps.map((step, index) => `  ${String(index + 1)}. ${step}`),
+    ...ordered.map((step, index) => `  ${String(index + 1)}. ${step}`),
     "This check never passes without a scan.",
   ].join("\n")
 }

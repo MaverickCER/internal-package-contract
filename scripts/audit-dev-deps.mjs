@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The script behind the `SecurityDevDeps` check (checks/security-dev-deps.ts).
 //
 // `SecurityDeps` audits what users install (`npm audit --omit=dev`). The published packages here have no runtime
@@ -8,7 +10,8 @@
 //   { ok: true, all: <npm audit --json>, production: <npm audit --omit=dev --json> }
 //   { ok: false, error }
 //
-// A `critical` development-only advisory fails the check; anything lower warns. There is no registry for either.
+// A `critical` development-only advisory fails the check. Anything lower passes inside its SECURITY.md time frame,
+// counted from the day .repo-contract/dev-advisories.json first records it, and fails after.
 // The script always exits 0; the policy decides.
 
 import { sync as spawnSync } from "cross-spawn"

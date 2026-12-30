@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `ScorecardWorkflow`: a workflow publishes the package's OpenSSF Scorecard result, which the
  * README badge reads live.
@@ -10,14 +12,13 @@
  *
  * Exceptions: none. `internal-package-contract init` scaffolds the workflow; `sync` restores it.
  *
- * Runs in the consumer `contract` job and in both git hooks. IPC's own self-contract leaves it out:
- * this package is private.
+ * Runs in the consumer `contract` job, in both git hooks and in IPC's own self-contract.
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-scorecard-workflow.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-scorecard-workflow.mjs")
 
 interface ScorecardReport {
   readonly ok: boolean
@@ -26,9 +27,9 @@ interface ScorecardReport {
 }
 
 /** @returns the `ScorecardWorkflow` check. */
-export function scorecardWorkflowCheck(): CheckDefinitionConfig {
+export function createScorecardWorkflowCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<ScorecardReport>(
@@ -52,7 +53,7 @@ export function scorecardWorkflowCheck(): CheckDefinitionConfig {
         default:
           return {
             outcome: "fail",
-            rationale: `ScorecardWorkflow: ${envelope.value.message ?? "the Scorecard workflow could not be checked."}`,
+            rationale: `ScorecardWorkflow: ${envelope.value.message ?? "the Scorecard workflow could not be checked. Run `internal-package-contract sync` to see whether the workflow is missing."}`,
           }
       }
     },

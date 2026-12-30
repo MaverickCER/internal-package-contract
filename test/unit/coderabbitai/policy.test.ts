@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  coderabbitai,
+  createCodeRabbitCheck,
   evaluateCoderabbitPolicy,
   evaluateFinding,
   findBijectionErrors,
@@ -14,11 +14,17 @@ import {
   createCoderabbitStub,
   deriveCoderabbitExceptionId,
 } from "../../../scripts/coderabbitai/registry.js"
-import { COMPLETE_V2, makeContext, makeJsonResult, makeResult, unexcepted } from "../../support.js"
+import {
+  COMPLETE_V2,
+  makeContext,
+  makeJsonResult,
+  makeResult,
+  getUnexcepted,
+} from "../../support.js"
 
 const REGISTRY = ".repo-contract/exceptions/coderabbit.json"
 
-function finding(overrides: Partial<NormalizedFinding> = {}): NormalizedFinding {
+function getFinding(overrides: Partial<NormalizedFinding> = {}): NormalizedFinding {
   const base = {
     file: "src/example.ts",
     severity: "major" as NormalizedFinding["severity"],
@@ -48,7 +54,7 @@ interface Pair {
   readonly record: CoderabbitExceptionRecord
 }
 
-function reviewed(
+function getReviewed(
   pairs: readonly Pair[],
   extras: {
     readonly stale?: readonly CoderabbitExceptionRecord[]
@@ -121,9 +127,9 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("fails a reviewed run when reconciliation itself failed (registryError)", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f, COMPLETE) }], {
+      evidence: getReviewed([{ finding: f, record: record(f, COMPLETE) }], {
         registryError: [`Writing ${REGISTRY} failed: EACCES`],
       }),
     })
@@ -144,7 +150,7 @@ describe("evaluateCoderabbitPolicy", () => {
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        `${REGISTRY} failed to load or reconcile and was left unchanged:`,
+        `${REGISTRY} failed to load or reconcile and was left unchanged. Fix each error:`,
         "- exceptions[0].file must be a non-empty string.",
         "- exceptions[1] is broken",
       ].join("\n"),
@@ -168,7 +174,7 @@ describe("evaluateCoderabbitPolicy", () => {
     expect(evaluateCoderabbitPolicy({ evidence: NOT_APPLICABLE })).toEqual({
       outcome: "warn",
       rationale:
-        "CodeRabbit did not run (ci), so findings were not evaluated. Expected in CI, where review is delegated to the coderabbit-github-app.",
+        "CodeRabbit did not run (ci), so findings were not evaluated. Expected in CI, where review is delegated to the coderabbit-github-app. Run the CodeRabbit CLI locally to see findings.",
     })
   })
 
@@ -178,7 +184,7 @@ describe("evaluateCoderabbitPolicy", () => {
     ).toEqual({
       outcome: "warn",
       rationale:
-        "CodeRabbit did not run (ci), so findings were not evaluated. Expected in CI, where review is delegated to the coderabbit-github-app." +
+        "CodeRabbit did not run (ci), so findings were not evaluated. Expected in CI, where review is delegated to the coderabbit-github-app. Run the CodeRabbit CLI locally to see findings." +
         ` 1 exception record(s) in ${REGISTRY} were validated but not reconciled (no review ran).`,
     })
   })
@@ -196,7 +202,7 @@ describe("evaluateCoderabbitPolicy", () => {
     ).toEqual({
       outcome: "warn",
       rationale:
-        "CodeRabbit did not run (cli-not-installed), so findings were not evaluated. Install the CodeRabbit CLI (https://docs.coderabbit.ai/cli) to enable real enforcement.",
+        "CodeRabbit did not run (cli-not-installed), so findings were not evaluated. Install the CodeRabbit CLI (https://docs.coderabbit.ai/cli) to enable real enforcement. Run the check again afterwards.",
     })
   })
 
@@ -206,7 +212,7 @@ describe("evaluateCoderabbitPolicy", () => {
         evidence: { status: "unavailable", reason, registryPath: REGISTRY, existingRecordCount: 0 },
       }).rationale
     expect(hint("git-context-unavailable")).toBe(
-      "CodeRabbit did not run (git-context-unavailable), so findings were not evaluated. Run it from a branch git can diff against its base (a checked-out branch with a remote) to enable real enforcement.",
+      "CodeRabbit did not run (git-context-unavailable), so findings were not evaluated. Run it from a branch git can diff against its base (a checked-out branch with a remote) to enable real enforcement. Run the check again afterwards.",
     )
     expect(hint("not-signed-in")).toContain(
       "Sign in with the CodeRabbit CLI to enable real enforcement.",
@@ -230,7 +236,7 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("passes a 0-findings review with an empty registry, with no scaffolded-count suffix", () => {
-    expect(evaluateCoderabbitPolicy({ evidence: reviewed([], { scaffoldedIds: [] }) })).toEqual({
+    expect(evaluateCoderabbitPolicy({ evidence: getReviewed([], { scaffoldedIds: [] }) })).toEqual({
       outcome: "pass",
       rationale: "0 CodeRabbit finding(s) evaluated: all permitted by a complete exception record.",
     })
@@ -239,7 +245,9 @@ describe("evaluateCoderabbitPolicy", () => {
   it("appends the exact scaffolded-count suffix at exactly 1 scaffolded id", () => {
     expect(
       evaluateCoderabbitPolicy({
-        evidence: reviewed([], { scaffoldedIds: ["coderabbit:src/other.ts:minor:aaaaaaaaaaaa"] }),
+        evidence: getReviewed([], {
+          scaffoldedIds: ["coderabbit:src/other.ts:minor:aaaaaaaaaaaa"],
+        }),
       }),
     ).toEqual({
       outcome: "pass",
@@ -250,9 +258,9 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("warns on a 0-findings review with a stale record", () => {
-    const gone = finding({ file: "src/gone.ts" })
+    const gone = getFinding({ file: "src/gone.ts" })
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([], { stale: [record(gone, COMPLETE)] }),
+      evidence: getReviewed([], { stale: [record(gone, COMPLETE)] }),
     })
     expect(result.outcome).toBe("warn")
     expect(result.rationale).toContain("Stale exception")
@@ -260,42 +268,42 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("warns on a finding backed only by a blank stub", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f) }]),
+      evidence: getReviewed([{ finding: f, record: record(f) }]),
     })
     expect(result.outcome).toBe("warn")
     expect(result.rationale).toContain("missing:")
   })
 
   it("warns on a finding whose record fills every field but `remediation`", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f, { ...COMPLETE, remediation: "" }) }]),
+      evidence: getReviewed([{ finding: f, record: record(f, { ...COMPLETE, remediation: "" }) }]),
     })
     expect(result.outcome).toBe("warn")
     expect(result.rationale).toContain("remediation")
   })
 
   it("passes a finding with a complete matching record", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f, COMPLETE) }]),
+      evidence: getReviewed([{ finding: f, record: record(f, COMPLETE) }]),
     })
     expect(result.outcome).toBe("pass")
   })
 
   it("treats every severity the same: an incomplete record warns, a complete one passes", () => {
     for (const severity of ["critical", "major", "minor", "unknown"] as const) {
-      const f = finding({ severity })
+      const f = getFinding({ severity })
       expect(
-        evaluateCoderabbitPolicy({ evidence: reviewed([{ finding: f, record: record(f) }]) })
+        evaluateCoderabbitPolicy({ evidence: getReviewed([{ finding: f, record: record(f) }]) })
           .outcome,
         severity,
       ).toBe("warn")
       expect(
         evaluateCoderabbitPolicy({
-          evidence: reviewed([{ finding: f, record: record(f, COMPLETE) }]),
+          evidence: getReviewed([{ finding: f, record: record(f, COMPLETE) }]),
         }).outcome,
         severity,
       ).toBe("pass")
@@ -303,9 +311,9 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("names the number of blank stubs it scaffolded on an otherwise-clean pass", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f, COMPLETE) }], {
+      evidence: getReviewed([{ finding: f, record: record(f, COMPLETE) }], {
         scaffoldedIds: ["coderabbit:src/other.ts:minor:aaaaaaaaaaaa"],
       }),
     })
@@ -314,15 +322,15 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("includes the finding's own summary text in the failure rationale", () => {
-    const f = finding({ summary: "A very specific description of the problem." })
+    const f = getFinding({ summary: "A very specific description of the problem." })
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f) }]),
+      evidence: getReviewed([{ finding: f, record: record(f) }]),
     })
     expect(result.rationale).toContain("A very specific description of the problem.")
   })
 
   it("fails on a broken findings <-> activeExceptions bijection", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
       evidence: {
         status: "reviewed",
@@ -338,9 +346,9 @@ describe("evaluateCoderabbitPolicy", () => {
   })
 
   it("fails when the evidence's own records don't satisfy the registry schema", () => {
-    const f = finding()
+    const f = getFinding()
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([
+      evidence: getReviewed([
         // A record whose id no longer agrees with its own file/severity/summary: exactly what an
         // evidence value the wrapper script never actually produced would look like.
         { finding: f, record: { ...record(f, COMPLETE), summary: "tampered with" } },
@@ -354,10 +362,10 @@ describe("evaluateCoderabbitPolicy", () => {
     // Two records whose `severity` is a value the registry schema doesn't recognize: one error
     // each, so the "- " prefix and the "\n" join are both observable in the asserted output.
     const bad = "nope" as NormalizedFinding["severity"]
-    const first = finding({ severity: bad, summary: "The first finding." })
-    const second = finding({ severity: bad, summary: "The second finding." })
+    const first = getFinding({ severity: bad, summary: "The first finding." })
+    const second = getFinding({ severity: bad, summary: "The second finding." })
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([
+      evidence: getReviewed([
         { finding: first, record: record(first, COMPLETE) },
         { finding: second, record: record(second, COMPLETE) },
       ]),
@@ -365,16 +373,16 @@ describe("evaluateCoderabbitPolicy", () => {
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "CodeRabbit evidence failed independent registry validation:",
-        '- exceptions[0].severity must be one of "critical", "major", "minor", "unknown" (got "nope").',
-        '- exceptions[1].severity must be one of "critical", "major", "minor", "unknown" (got "nope").',
+        "CodeRabbit evidence failed independent registry validation. Fix each record:",
+        '- exceptions[0].severity must be one of "critical", "major", "minor", "unknown" (got "nope"). Set it to one of those.',
+        '- exceptions[1].severity must be one of "critical", "major", "minor", "unknown" (got "nope"). Set it to one of those.',
       ].join("\n"),
     })
   })
 
   it("lists every bijection error on its own '- ' line, newline-joined", () => {
-    const unbacked = finding({ summary: "A finding with no record at all." })
-    const orphaned = finding({ summary: "A record whose finding is gone." })
+    const unbacked = getFinding({ summary: "A finding with no record at all." })
+    const orphaned = getFinding({ summary: "A record whose finding is gone." })
     const result = evaluateCoderabbitPolicy({
       evidence: {
         status: "reviewed",
@@ -388,25 +396,25 @@ describe("evaluateCoderabbitPolicy", () => {
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "CodeRabbit evidence broke the findings <-> activeExceptions bijection:",
-        `- finding ${JSON.stringify(unbacked.id)} has no active exception record.`,
-        `- active exception ${JSON.stringify(orphaned.id)} matches no finding.`,
+        "CodeRabbit evidence broke the findings <-> activeExceptions bijection. Fix each line:",
+        `- finding ${JSON.stringify(unbacked.id)} has no active exception record. Add one.`,
+        `- active exception ${JSON.stringify(orphaned.id)} matches no finding. Remove it.`,
       ].join("\n"),
     })
   })
 
   it("warns with the exact suggestion line, missing-field list and combined count", () => {
-    const f = finding({ file: "src/resolve.ts", summary: "Consider returning early." })
-    const gone = finding({ file: "src/gone.ts", summary: "A finding no longer raised." })
+    const f = getFinding({ file: "src/resolve.ts", summary: "Consider returning early." })
+    const gone = getFinding({ file: "src/gone.ts", summary: "A finding no longer raised." })
     const result = evaluateCoderabbitPolicy({
-      evidence: reviewed([{ finding: f, record: record(f) }], {
+      evidence: getReviewed([{ finding: f, record: record(f) }], {
         stale: [record(gone, COMPLETE)],
       }),
     })
     expect(result).toEqual({
       outcome: "warn",
       rationale: [
-        "2 CodeRabbit suggestion(s) to consider (advisory: adopt one where it improves the code; a record only documents why one was not taken):",
+        "2 CodeRabbit suggestion(s) to consider (advisory. Fix one where it improves the code; a record only documents why one was not taken):",
         "- src/resolve.ts [major]: exception incomplete (missing: justification, remediation, method, exceptionType, ruleBroken, attempted, constraint, whyPreferable, residualRisk, revisitWhen); Consider returning early.",
         `- Stale exception in ${REGISTRY}: ${JSON.stringify(gone.id)}; CodeRabbit no longer raises this finding (or its wording changed); delete this entry.`,
       ].join("\n"),
@@ -416,22 +424,22 @@ describe("evaluateCoderabbitPolicy", () => {
 
 describe("findBijectionErrors", () => {
   it("reports nothing for a well-formed one-to-one correspondence", () => {
-    const f = finding()
+    const f = getFinding()
     expect(findBijectionErrors([f], { [f.id]: record(f) })).toEqual([])
   })
 
   it("reports a duplicate finding id", () => {
-    const f = finding()
+    const f = getFinding()
     expect(findBijectionErrors([f, f], { [f.id]: record(f) }).join("\n")).toContain("duplicate ids")
   })
 
   it("reports a finding with no active record", () => {
-    const f = finding()
+    const f = getFinding()
     expect(findBijectionErrors([f], {}).join("\n")).toContain("has no active exception record")
   })
 
   it("reports an active record matching no finding", () => {
-    const f = finding()
+    const f = getFinding()
     expect(findBijectionErrors([], { [f.id]: record(f) }).join("\n")).toContain(
       "matches no finding",
     )
@@ -440,11 +448,11 @@ describe("findBijectionErrors", () => {
 
 describe("evaluateFinding", () => {
   it("is 'unmatched' when the reconciled record is missing entirely", () => {
-    expect(evaluateFinding(finding(), undefined)).toEqual({ verdict: "unmatched", missing: [] })
+    expect(evaluateFinding(getFinding(), undefined)).toEqual({ verdict: "unmatched", missing: [] })
   })
 
   it("is 'permitted' for a complete record and 'insufficient' (naming the gaps) for a stub", () => {
-    const f = finding()
+    const f = getFinding()
     expect(evaluateFinding(f, record(f, COMPLETE)).verdict).toBe("permitted")
     const stub = evaluateFinding(f, record(f))
     expect(stub.verdict).toBe("insufficient")
@@ -463,16 +471,18 @@ describe("evaluateFinding", () => {
   })
 })
 
-describe("coderabbitai()", () => {
+describe("createCodeRabbitCheck()", () => {
   it("runs the bundled review script through tsx, as parsed JSON", () => {
-    const check = coderabbitai()
+    const check = createCodeRabbitCheck()
     expect(check.run[0]).toBe("tsx")
     expect(check.run[1]).toMatch(/scripts[/\\]coderabbitai[/\\]review\.ts$/)
     expect(check.output).toEqual({ format: "json" })
   })
 
   it("fails when the wrapper script terminated abnormally, naming tsx", async () => {
-    const result = await coderabbitai().policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await createCodeRabbitCheck().policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale: "tsx did not run to completion (status: timed_out).",
@@ -480,7 +490,7 @@ describe("coderabbitai()", () => {
   })
 
   it("fails, surfacing the parse error and printed output, when stdout wasn't JSON", async () => {
-    const result = await coderabbitai().policy(
+    const result = await createCodeRabbitCheck().policy(
       makeContext(
         makeResult({
           output: { format: "json", success: false, error: "Unexpected token o" },
@@ -497,18 +507,19 @@ describe("coderabbitai()", () => {
     // `output` entirely absent (the wrapper printed nothing parseable) and nothing on
     // stdout/stderr: both the error detail and the printed-output tail must be empty, and every
     // `result.output` access must stay optional or this throws.
-    const result = await coderabbitai().policy(makeContext(makeResult()))
+    const result = await createCodeRabbitCheck().policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "CodeRabbit: scripts/coderabbitai/review.ts output could not be parsed as JSON.",
+      rationale:
+        "CodeRabbit: scripts/coderabbitai/review.ts output could not be parsed as JSON. Run `npx tsx scripts/coderabbitai/review.ts` by hand to see its output. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.",
     })
   })
 
   it("delegates a well-formed evidence value straight to evaluateCoderabbitPolicy", async () => {
-    const result = await coderabbitai().policy(makeContext(makeJsonResult(NOT_APPLICABLE)))
+    const result = await createCodeRabbitCheck().policy(makeContext(makeJsonResult(NOT_APPLICABLE)))
     expect(result).toEqual({
       outcome: "warn",
-      rationale: unexcepted(
+      rationale: getUnexcepted(
         "environment:CodeRabbit:not-applicable",
         evaluateCoderabbitPolicy({ evidence: NOT_APPLICABLE }).rationale,
       ),

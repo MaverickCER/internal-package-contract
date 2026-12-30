@@ -4,7 +4,7 @@
   // every flag here rules out a whole class of error rather than a single bug.
   //
   // Consumers EXTEND it, they do not copy it:
-  //   { "extends": "internal-package-contract/tsconfig", "include": ["src"] }
+  //   { "extends": "@maverickcer/internal-package-contract/tsconfig", "include": ["src"] }
   //
   // Inheriting rather than copying is the point -- the baseline can then evolve
   // in one place. There is deliberately no "include": choosing what to compile is

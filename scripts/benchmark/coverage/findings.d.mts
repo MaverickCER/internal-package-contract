@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export interface CoverageFinding {
   kind: "unbenchmarked" | "unaccounted" | "stale"
   function: string
   path?: string
   message: string
 }
-export function coverageFindings(
+export function getCoverageFindings(
   signatures: Map<string, { paths: string[]; multiInput: boolean }>,
   benchmarks: {
     suite: string

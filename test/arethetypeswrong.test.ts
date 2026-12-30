@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { arethetypeswrong } from "../checks/arethetypeswrong.js"
+import { ARETHETYPESWRONG_CHECK } from "../checks/arethetypeswrong.js"
 import { makeContext, makeResult } from "./support.js"
 
 let cwd: string
@@ -24,24 +24,27 @@ function writeReport(value: unknown): void {
 
 describe("arethetypeswrong", () => {
   it("fails with the abnormal-termination rationale when the run itself timed out, before ever touching the report file", async () => {
-    const result = await arethetypeswrong.policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await ARETHETYPESWRONG_CHECK.policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale:
-        "TypeResolution: @arethetypeswrong/cli did not run to completion (status: timed_out).",
+        "TypeResolution: @arethetypeswrong/cli did not run to completion (status: timed_out). Install it with `npm install`, then run the check again.",
     })
   })
 
   it("fails when the report file was never produced despite a completed run", async () => {
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "TypeResolution: @arethetypeswrong/cli did not produce a readable JSON report.",
+      rationale:
+        "TypeResolution: @arethetypeswrong/cli did not produce a readable JSON report. Run `npm run build`, then run the check again.",
     })
   })
 
   it("appends the run's own stdout/stderr to the unreadable-report rationale, so a crash inside run-attw.mjs is diagnosable without a separate log lookup", async () => {
-    const result = await arethetypeswrong.policy(
+    const result = await ARETHETYPESWRONG_CHECK.policy(
       makeContext(makeResult({ stderr: "Error: npm pack failed (exit 1):\nENOENT" })),
     )
     expect(result.outcome).toBe("fail")
@@ -51,7 +54,9 @@ describe("arethetypeswrong", () => {
 
   it("truncates a long run output tail to exactly the last 3000 characters when the report file is missing", async () => {
     const longOutput = "a".repeat(3500) + "END"
-    const result = await arethetypeswrong.policy(makeContext(makeResult({ stdout: longOutput })))
+    const result = await ARETHETYPESWRONG_CHECK.policy(
+      makeContext(makeResult({ stdout: longOutput })),
+    )
     const tail = result.rationale.split("\n").at(-1) ?? ""
     expect(tail.length).toBe(3000)
     expect(tail.endsWith("END")).toBe(true)
@@ -60,14 +65,14 @@ describe("arethetypeswrong", () => {
   it("fails when the report file is not valid JSON", async () => {
     mkdirSync(path.join(cwd, "reports"), { recursive: true })
     writeFileSync(path.join(cwd, "reports/arethetypeswrong.json"), "not json", "utf8")
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("did not produce a readable JSON report")
   })
 
   it("delegates a clean report to the underlying preset's pass verdict", async () => {
     writeReport({ problems: {} })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "@arethetypeswrong/cli found 0 packaged type-resolution problem(s).",
@@ -76,20 +81,20 @@ describe("arethetypeswrong", () => {
 
   it("does not throw and delegates unchanged when the report value is null (skips the node10 filter entirely)", async () => {
     writeReport(null)
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("invalid JSON")
   })
 
   it("does not throw and delegates unchanged when the report value is a non-object primitive", async () => {
     writeReport(42)
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
   })
 
   it("does not throw when problems is missing entirely (raw is undefined)", async () => {
     writeReport({})
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "@arethetypeswrong/cli found 0 packaged type-resolution problem(s).",
@@ -98,7 +103,7 @@ describe("arethetypeswrong", () => {
 
   it("does not throw and skips the filter when problems is a non-object primitive", async () => {
     writeReport({ problems: "not an object" })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "@arethetypeswrong/cli found 0 packaged type-resolution problem(s).",
@@ -111,7 +116,7 @@ describe("arethetypeswrong", () => {
         FalseESM: [null, 42, { kind: "FalseESM", resolutionKind: "node16-esm", entrypoint: "." }],
       },
     })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     // The preset's own evaluator then drops the null/primitive entries when
     // counting reportable problems: only the one real object remains.
@@ -125,7 +130,7 @@ describe("arethetypeswrong", () => {
         FalseESM: [{ kind: "FalseESM", resolutionKind: "node16-esm", entrypoint: "." }],
       },
     })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("found 1 packaged type-resolution problem(s)")
   })
@@ -136,7 +141,7 @@ describe("arethetypeswrong", () => {
         FalseCJS: [{ kind: "FalseCJS", resolutionKind: "node10", entrypoint: "." }],
       },
     })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
   })
 
@@ -146,7 +151,7 @@ describe("arethetypeswrong", () => {
         FalseESM: [{ kind: "FalseESM", resolutionKind: "node16-esm", entrypoint: "." }],
       },
     })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("FalseESM")
     expect(result.rationale).toContain("found 1 packaged type-resolution problem(s)")
@@ -154,7 +159,7 @@ describe("arethetypeswrong", () => {
 
   it("treats a non-array group value as carrying no problems, without throwing", async () => {
     writeReport({ problems: { FalseESM: "not an array" } })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "@arethetypeswrong/cli found 0 packaged type-resolution problem(s).",
@@ -170,14 +175,14 @@ describe("arethetypeswrong", () => {
         ],
       },
     })
-    const result = await arethetypeswrong.policy(makeContext(makeResult()))
+    const result = await ARETHETYPESWRONG_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("found 1 packaged type-resolution problem(s)")
     expect(result.rationale).toContain("resolution=node16-esm")
   })
 
   it("wires run to the run-attw.mjs wrapper, excluding the schema entrypoint", () => {
-    const run = arethetypeswrong.run as string[]
+    const run = ARETHETYPESWRONG_CHECK.run as string[]
     expect(run[0]).toBe("node")
     expect(run.at(-1)).toBe("--exclude=schema")
   })

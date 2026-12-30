@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `AdoptionMode`: whether the package is still adopting the standard, and whether that period is
  * over.
@@ -18,9 +20,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-adoption-mode.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-adoption-mode.mjs")
 
 interface AdoptionReport {
   readonly ok: boolean
@@ -32,9 +34,9 @@ interface AdoptionReport {
 }
 
 /** @returns the `AdoptionMode` check. */
-export function adoptionModeCheck(): CheckDefinitionConfig {
+export function createAdoptionModeCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<AdoptionReport>(
@@ -58,7 +60,7 @@ export function adoptionModeCheck(): CheckDefinitionConfig {
         case "invalid":
           return {
             outcome: "fail",
-            rationale: `AdoptionMode: ${problem ?? "the adoption file is invalid."}`,
+            rationale: `AdoptionMode: ${problem ?? "the adoption file is invalid."} Fix .repo-contract/adoption.json, or delete it and run \`internal-package-contract init\`.`,
           }
         default:
           return {

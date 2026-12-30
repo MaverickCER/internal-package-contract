@@ -1,8 +1,14 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Hand-authored type declarations for lib/results.mjs: see
 // ../classify-complexity.d.mts's own doc comment for why these exist.
 
 export interface DurationLike {
   readonly medianMs?: number
+  /** The dispersion a run records beside the median; `getDispersionOf` keeps the finite ones. */
+  readonly stdDevMs?: number
+  readonly p95Ms?: number
+  readonly iterations?: number
 }
 
 export interface RawTierEntry {
@@ -52,7 +58,7 @@ export interface HistoryFile {
   readonly entries?: readonly HistoryEntry[]
 }
 
-export function primaryMedianMs(entry: RawTierEntry | undefined): number | undefined
+export function getPrimaryMedianMs(entry: RawTierEntry | undefined): number | undefined
 
 export function tryReadJson<T = unknown>(filePath: string | undefined): T | null
 
@@ -60,15 +66,15 @@ export function readJson<T = unknown>(filePath: string): T
 
 export function collectEntries(results: RawResultsJson | null | undefined): CollectedEntry[]
 
-export function resultsToMeasurements(
+export function getResultsToMeasurements(
   results: RawResultsJson | null | undefined,
 ): NormalizedMeasurements
 
-export function latestHistoryEntry(
+export function getLatestHistoryEntry(
   history: HistoryFile | null | undefined,
 ): HistoryEntry | undefined
 
-export function dispersionOf(entry: unknown): {
+export function getDispersionOf(entry: unknown): {
   stdDevMs?: number
   p95Ms?: number
   iterations?: number

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Which files of a mutation plan Stryker finds no mutant in.
 //
 // Stryker's report has an entry for a file only when it placed a mutant in it. So a module of
@@ -13,15 +15,15 @@ import { Instrumenter } from "@stryker-mutator/instrumenter"
 
 /* Stryker disable all: a logger that discards every message has no behaviour of its own to test; the instrumenter only
    needs its shape. */
-const nothing = () => {}
+const getNothing = () => {}
 /** The instrumenter wants Stryker's logger; this run has nothing to say through it. */
-const silent = {
-  trace: nothing,
-  debug: nothing,
-  info: nothing,
-  warn: nothing,
-  error: nothing,
-  fatal: nothing,
+const SILENT = {
+  trace: getNothing,
+  debug: getNothing,
+  info: getNothing,
+  warn: getNothing,
+  error: getNothing,
+  fatal: getNothing,
   isTraceEnabled: () => false,
   isDebugEnabled: () => false,
   isInfoEnabled: () => false,
@@ -40,13 +42,13 @@ const NONE = []
  * @returns {Promise<string[]>} the files, in the order given, that Stryker would place no mutant in. Rejects when a file
  *   cannot be read or parsed, since then nothing can be said about it.
  */
-export async function mutantFreeFiles(cwd, files) {
+export async function getMutantFreeFiles(cwd, files) {
   const inputs = files.map((file) => {
     const name = path.join(cwd, file)
     return { name, content: readFileSync(name, "utf8"), mutate: true }
   })
   const fileOf = new Map(inputs.map((input, index) => [input.name, files[index]]))
-  const { mutants } = await new Instrumenter(silent).instrument(inputs, {
+  const { mutants } = await new Instrumenter(SILENT).instrument(inputs, {
     ignorers: NONE,
     plugins: null,
     excludedMutations: NONE,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // How a benchmark says what it did with one parameter (or key) of a function it exercises.
 //
 // `BenchmarkCoverage` fails a function whose inputs are not all accounted for, so every parameter needs one of

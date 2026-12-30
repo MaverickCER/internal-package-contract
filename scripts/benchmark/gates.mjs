@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a benchmark run may fail a pull request for, and what it may not.
 //
 // A raw millisecond delta between two runs on different runners is never a gate. Only a property of one run,
@@ -25,7 +27,7 @@
 
 import { explainUndetermined } from "./explain-undetermined.mjs"
 import {
-  complexityGains,
+  getComplexityGains,
   describeGain,
   judgeGains,
   REGISTRY_RELATIVE_PATH,
@@ -75,7 +77,7 @@ export function resolveGates(overrides) {
  * @param {object | undefined} results
  * @returns {{ n: number, baselineMs: number, overheadPercent: number | null } | undefined}
  */
-function typicalOverhead(results) {
+function getTypicalOverhead(results) {
   const typical = results?.analysis?.cost?.typical
   if (!typical || typeof typical.baselineMs !== "number") return undefined
   return {
@@ -90,15 +92,15 @@ function typicalOverhead(results) {
   }
 }
 
-const points = (value) => `${value.toFixed(1)} points`
-const interval = (figure) =>
-  figure.ci95Percent === null ? "no interval" : `±${points(figure.ci95Percent)}`
+const getPoints = (value) => `${value.toFixed(1)} points`
+const getInterval = (figure) =>
+  figure.ci95Percent === null ? "no interval" : `±${getPoints(figure.ci95Percent)}`
 
 /**
  * @param {object | undefined} current - this run's results.json.
  * @returns {Finding[]} one failure per function whose measured growth class differs from its documentation.
  */
-export function complexityFindings(current) {
+export function getComplexityFindings(current) {
   const findings = []
   for (const [group, value] of Object.entries(current?.analysis?.complexity ?? {})) {
     if (value?.agreement !== "differs") continue
@@ -115,7 +117,7 @@ export function complexityFindings(current) {
  * @param {object | undefined} current - this run's results.json.
  * @returns {Finding[]} one warning per group whose big-O could not be determined, with why.
  */
-export function undeterminedFindings(current) {
+export function getUndeterminedFindings(current) {
   const findings = []
   for (const [group, value] of Object.entries(current?.analysis?.complexity ?? {})) {
     if (value?.class !== null) continue
@@ -133,8 +135,8 @@ export function undeterminedFindings(current) {
  * @returns {Finding[]} a failure for each group that got worse than at the last release with no complete record
  *   accepting it, and a note for each one a record does accept.
  */
-export function complexityGainFindings({ suite, release, current, records, now }) {
-  const judged = judgeGains(complexityGains(suite, release, current), records, now)
+export function getComplexityGainFindings({ suite, release, current, records, now }) {
+  const judged = judgeGains(getComplexityGains(suite, release, current), records, now)
   return [
     ...judged.unaccepted.map(({ gain, id, reason }) => ({
       level: "fail",
@@ -155,8 +157,8 @@ export function complexityGainFindings({ suite, release, current, records, now }
  * @param {ReturnType<typeof resolveGates>} gates
  * @returns {Finding[]}
  */
-export function overheadFindings(current, references, gates) {
-  const now = typicalOverhead(current)
+export function getOverheadFindings(current, references, gates) {
+  const now = getTypicalOverhead(current)
   if (!now) return []
   if (now.baselineMs < gates.noiseFloorBaselineMs) return []
   const limits = gates.normalizedOverheadMaxIncreasePercent
@@ -164,7 +166,7 @@ export function overheadFindings(current, references, gates) {
     now.baselineMs < limits.microscaleBelowMs ? limits.microsecondScale : limits.millisecondScale
   const findings = []
   for (const { name, results, sameMachine = false } of references) {
-    const then = typicalOverhead(results)
+    const then = getTypicalOverhead(results)
     if (!then || !(then.overheadPercent > 0)) {
       // The gate judges the same-runner reference, so its absence earns a line. The maintainer then
       // knows the ratio was compared only with committed results, if with anything.
@@ -195,19 +197,19 @@ export function overheadFindings(current, references, gates) {
     const grew = `Overhead relative to the baseline grew from ${then.overheadPercent.toFixed(1)}% (${name}) to ${now.overheadPercent.toFixed(1)}%`
     const delta = now.overheadPercent - then.overheadPercent
     const width = (now.ci95Percent ?? 0) + (then.ci95Percent ?? 0)
-    const intervals = `the measurements' 95% intervals (${interval(now)} here, ${interval(then)} then)`
+    const intervals = `the measurements' 95% intervals (${getInterval(now)} here, ${getInterval(then)} then)`
     if (delta <= width) {
       findings.push({
         level: "note",
         kind: "normalized-overhead-within-interval",
-        message: `${grew}, up ${increase.toFixed(0)}%, over the ${String(allowed)}% allowed for work this fast, but the change (${points(delta)}) is inside ${intervals}: not a regression this run can see.`,
+        message: `${grew}, up ${increase.toFixed(0)}%, over the ${String(allowed)}% allowed for work this fast, but the change (${getPoints(delta)}) is inside ${intervals}: not a regression this run can see.`,
       })
       continue
     }
     findings.push({
       level: "fail",
       kind: "normalized-overhead",
-      message: `${grew}, up ${increase.toFixed(0)}%, over the ${String(allowed)}% allowed for work this fast, and the change (${points(delta)}) is outside ${intervals}${sameMachine ? "; both were measured on this runner in this job" : ""}.`,
+      message: `${grew}, up ${increase.toFixed(0)}%, over the ${String(allowed)}% allowed for work this fast, and the change (${getPoints(delta)}) is outside ${intervals}${sameMachine ? "; both were measured on this runner in this job" : ""}.`,
     })
   }
   return findings
@@ -220,13 +222,13 @@ export function overheadFindings(current, references, gates) {
  * @param {object | undefined} current
  * @returns {Finding[]}
  */
-export function environmentNotes(previous, current) {
+export function getEnvironmentNotes(previous, current) {
   const a = previous?.metadata?.environment
   const b = current?.metadata?.environment
   if (!a || !b) return []
   const notes = []
-  const major = (version) => String(version).replace("v", "").split(".")[0]
-  if (a.nodeVersion && b.nodeVersion && major(a.nodeVersion) !== major(b.nodeVersion)) {
+  const getMajor = (version) => String(version).replace("v", "").split(".")[0]
+  if (a.nodeVersion && b.nodeVersion && getMajor(a.nodeVersion) !== getMajor(b.nodeVersion)) {
     notes.push({
       level: "note",
       kind: "environment",
@@ -269,12 +271,12 @@ export function evaluateGates({
     })
   }
   return [
-    ...(gates.complexity ? complexityFindings(current) : []),
-    ...undeterminedFindings(current),
-    ...overheadFindings(current, references, gates),
+    ...(gates.complexity ? getComplexityFindings(current) : []),
+    ...getUndeterminedFindings(current),
+    ...getOverheadFindings(current, references, gates),
     ...(exceptions === undefined
       ? []
-      : complexityGainFindings({ ...exceptions, release, current })),
-    ...environmentNotes(previous, current),
+      : getComplexityGainFindings({ ...exceptions, release, current })),
+    ...getEnvironmentNotes(previous, current),
   ]
 }

@@ -20,7 +20,7 @@ updates:
     labels:
       - dependencies
     ignore:
-      - dependency-name: "internal-package-contract"
+      - dependency-name: "@maverickcer/internal-package-contract"
       # TypeScript 7 has no compiler API. The packages' build entries use the consumer's TypeScript when it is 5
       # or 6, and a bundled TypeScript 6 otherwise. The tooling this standard runs (typescript-eslint, TypeDoc,
       # API Extractor) is built on that API, so the development toolchain stays on 6; 7 is type-checked in CI.

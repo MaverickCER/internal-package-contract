@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `Suppressions`: every comment that tells a tool to stop enforcing a rule says why, or has a
  * committed record.
@@ -13,7 +15,7 @@
  * directive. For a `Stryker disable`, the comment block above it counts, at {@link
  * MIN_BLOCK_REASON_LENGTH} characters. Fails on a blanket suppression: `eslint-disable` naming no
  * rule, `@ts-ignore`, `@ts-nocheck`. A complete, unexpired record covers either. Fails on a record
- * whose suppression is gone or now gives its reason (stale; delete it). Fails when the scan errors,
+ * whose suppression is gone or now gives its reason (stale; delete it). Fails when the scan errors or read 0 files,
  * and when the registry cannot be loaded. Never warns.
  *
  * Exceptions: id `suppression:<domain>:<rule>:<file>:<anchor>`, with `domain`, `rule`, `file` and
@@ -26,11 +28,12 @@
  * A reason is written where the suppression is:
  *
  * ```ts
- * // eslint-disable-next-line @typescript-eslint/no-explicit-any -- suites are user-shaped data; typing each figure only forces casts on callers.
+ * // eslint-disable-next-line no-console -- the CLI prints its report; a logger would only wrap the same call.
  * // Stryker disable next-line StringLiteral: an equivalent mutant -- readFile(path, "") yields a Buffer JSON.parse decodes identically.
- * // @ts-expect-error the fixture is deliberately the wrong shape to exercise the guard.
  * // v8 ignore comments take the same form: `v8 ignore next -- <why>`.
  * ```
+ *
+ * A `@ts-expect-error` comment gives its reason in the words after the directive.
  *
  * Example record:
  *
@@ -57,22 +60,26 @@
  * }
  * ```
  */
+import { readFile, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { Suppression } from "../scripts/suppressions-scan.mjs"
 import { MIN_BLOCK_REASON_LENGTH, MIN_REASON_LENGTH } from "../scripts/suppressions-scan.mjs"
-import { incompleteFields } from "./environment-exceptions.js"
-import { isValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
+import { listIncompleteFields } from "./environment-exceptions.js"
+import {
+  getIsLegacyIdOf,
+  getIsValidNonEmptyStringField,
+  validateExceptionRegistry,
+} from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
 export { MIN_BLOCK_REASON_LENGTH, MIN_REASON_LENGTH }
 
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/suppressions.json"
-const scriptPath = path.join(packageRoot, "scripts", "check-suppressions.mjs")
-const MAX_LISTED = 20
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-suppressions.mjs")
 
 /** One `.repo-contract/exceptions/suppressions.json` record. */
 export interface SuppressionExceptionRecord extends Partial<ExceptionV2Fields> {
@@ -107,16 +114,16 @@ export const SUPPRESSION_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SuppressionEx
   validateRecord(core: ExceptionRecordCore, raw, index, errors) {
     const at = `exceptions[${String(index)}]`
     const { domain, rule, file, anchor } = raw
-    const domainValid = isValidNonEmptyStringField(domain, `${at}.domain`, errors)
-    const ruleValid = isValidNonEmptyStringField(rule, `${at}.rule`, errors)
-    const fileValid = isValidNonEmptyStringField(file, `${at}.file`, errors)
-    const anchorValid = isValidNonEmptyStringField(anchor, `${at}.anchor`, errors)
+    const domainValid = getIsValidNonEmptyStringField(domain, `${at}.domain`, errors)
+    const ruleValid = getIsValidNonEmptyStringField(rule, `${at}.rule`, errors)
+    const fileValid = getIsValidNonEmptyStringField(file, `${at}.file`, errors)
+    const anchorValid = getIsValidNonEmptyStringField(anchor, `${at}.anchor`, errors)
     if (!domainValid || !ruleValid || !fileValid || !anchorValid) return undefined
     const identity = { domain, rule, file, anchor }
     const derived = deriveSuppressionId(identity)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own domain/rule/file/anchor (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own domain/rule/file/anchor (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -124,7 +131,33 @@ export const SUPPRESSION_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SuppressionEx
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly SuppressionExceptionRecord[]> = {
+/**
+ * Rewrites legacy record ids, and their anchors, to the full ids the scan computed. Only the `id` and `anchor` of
+ * the renamed records change; every other field and record is written back as read. The new text goes to a scratch
+ * file that is then renamed over the registry, so a reader sees the old file or the new one, never half of one.
+ * @param file - the registry's absolute path.
+ * @param renames - legacy id to full id.
+ * @internal Exported for direct unit coverage.
+ */
+export async function rewriteLegacyIds(
+  file: string,
+  renames: ReadonlyMap<string, string>,
+): Promise<void> {
+  const parsed = JSON.parse(await readFile(file, "utf8")) as {
+    exceptions: { id: string; [field: string]: unknown }[]
+  }
+  for (const entry of parsed.exceptions) {
+    const full = renames.get(entry.id)
+    if (full === undefined) continue
+    entry.id = full
+    entry["anchor"] = full.slice(full.lastIndexOf(":") + 1)
+  }
+  const scratch = `${file}.${String(process.pid)}.tmp`
+  await writeFile(scratch, `${JSON.stringify(parsed, null, 2)}\n`)
+  await rename(scratch, file)
+}
+
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly SuppressionExceptionRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -147,7 +180,7 @@ type ToolResult =
  * @returns a short reason, e.g. `"blanket"` or `"no reason given"`.
  * @internal Exported for direct unit coverage.
  */
-export function whyUnacceptable(suppression: Suppression): string | undefined {
+export function explainUnacceptable(suppression: Suppression): string | undefined {
   if (suppression.closing) return undefined
   if (suppression.blanket)
     return "blanket (names no rule, or a form that never says what it excuses)"
@@ -174,9 +207,9 @@ export function summarizeByDomain(suppressions: readonly Suppression[]): string 
 }
 
 /** @returns the `Suppressions` check. */
-export function suppressions(): CheckDefinitionConfig {
+export function createSuppressionsCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<ToolResult>(result, "node", "Suppressions:")
@@ -185,19 +218,19 @@ export function suppressions(): CheckDefinitionConfig {
       if (!report.ok) {
         return {
           outcome: "fail",
-          rationale: `Suppressions: could not scan the repository: ${report.error}`,
+          rationale: `Suppressions: could not scan the repository: ${report.error} Fix that, then run the check again.`,
         }
       }
 
       const loaded = await loadExceptionRegistry({
         path: path.join(process.cwd(), REGISTRY_RELATIVE_PATH),
-        schema: registrySchema,
+        schema: REGISTRY_SCHEMA,
       })
       if (!loaded.ok) {
         return {
           outcome: "fail",
           rationale: [
-            `Suppressions: ${REGISTRY_RELATIVE_PATH} failed to load:`,
+            `Suppressions: ${REGISTRY_RELATIVE_PATH} failed to load. Fix each error:`,
             ...loaded.errors.map((error) => `- ${error}`),
           ].join("\n"),
         }
@@ -207,16 +240,23 @@ export function suppressions(): CheckDefinitionConfig {
       const records = new Map(loaded.records.map((record) => [record.id, record]))
       const offenders: { suppression: Suppression; problem: string }[] = []
       const covered = new Set<string>()
+      // A record from before ids carried the full digest matches when its id is that digest's prefix, and is
+      // rewritten to the full id below (accept-and-rewrite).
+      const renames = new Map<string, string>()
       for (const suppression of report.suppressions) {
-        const problem = whyUnacceptable(suppression)
+        const problem = explainUnacceptable(suppression)
         if (problem === undefined) continue
-        const record = records.get(suppression.id)
+        const legacy = records.has(suppression.id)
+          ? undefined
+          : loaded.records.find((candidate) => getIsLegacyIdOf(candidate.id, suppression.id))
+        if (legacy !== undefined) renames.set(legacy.id, suppression.id)
+        const record = records.get(suppression.id) ?? legacy
         if (record === undefined) {
           offenders.push({ suppression, problem })
           continue
         }
         covered.add(record.id)
-        const missing = incompleteFields(record, now)
+        const missing = listIncompleteFields(record, now)
         if (missing.length > 0) {
           offenders.push({
             suppression,
@@ -225,28 +265,45 @@ export function suppressions(): CheckDefinitionConfig {
         }
       }
       const stale = loaded.records.filter((record) => !covered.has(record.id))
+      if (renames.size > 0) {
+        try {
+          await rewriteLegacyIds(path.join(process.cwd(), REGISTRY_RELATIVE_PATH), renames)
+        } catch (error) {
+          return {
+            outcome: "fail",
+            rationale: `Suppressions: could not rewrite ${String(renames.size)} short record id(s) in ${REGISTRY_RELATIVE_PATH} to their full ids: ${(error as Error).message}. Check that the file is writable, then run the check again.`,
+          }
+        }
+      }
 
+      const rewritten =
+        renames.size === 0
+          ? ""
+          : ` Rewrote ${String(renames.size)} short record id(s) in ${REGISTRY_RELATIVE_PATH} to their full ids; commit that file.`
+      if (report.files === 0) {
+        return {
+          outcome: "fail",
+          rationale:
+            "Suppressions: read 0 files, so no suppression comment was checked. It reads the files git tracks or would track; check that .gitignore does not hide the package's files, then run the check again.",
+        }
+      }
       if (offenders.length === 0 && stale.length === 0) {
         const opening = report.suppressions.filter((s) => !s.closing)
         return {
           outcome: "pass",
           rationale:
-            opening.length === 0
+            (opening.length === 0
               ? `Suppressions: none in ${String(report.files)} file(s).`
-              : `Suppressions: ${String(opening.length)} in ${String(report.files)} file(s) (${summarizeByDomain(report.suppressions)}), every one gives its reason${loaded.records.length > 0 ? ` or has a record in ${REGISTRY_RELATIVE_PATH}` : ""}.`,
+              : `Suppressions: ${String(opening.length)} in ${String(report.files)} file(s) (${summarizeByDomain(report.suppressions)}), every one gives its reason${loaded.records.length > 0 ? ` or has a record in ${REGISTRY_RELATIVE_PATH}` : ""}.`) +
+            rewritten,
         }
       }
 
       const lines = [
-        ...offenders
-          .slice(0, MAX_LISTED)
-          .map(
-            ({ suppression, problem }) =>
-              `- ${suppression.file}:${String(suppression.line)} ${suppression.directive}${suppression.rule === "*" ? "" : ` ${suppression.rule}`}: ${problem} (id ${suppression.id})`,
-          ),
-        ...(offenders.length > MAX_LISTED
-          ? [`...and ${String(offenders.length - MAX_LISTED)} more.`]
-          : []),
+        ...offenders.map(
+          ({ suppression, problem }) =>
+            `- ${suppression.file}:${String(suppression.line)} ${suppression.directive}${suppression.rule === "*" ? "" : ` ${suppression.rule}`}: ${problem} (id ${suppression.id})`,
+        ),
         ...stale.map(
           (record) =>
             `- Stale record in ${REGISTRY_RELATIVE_PATH}: ${JSON.stringify(record.id)}; that suppression is gone or now gives its reason; delete this entry.`,
@@ -257,6 +314,7 @@ export function suppressions(): CheckDefinitionConfig {
         rationale: [
           `Suppressions: ${String(offenders.length + stale.length)} problem(s). Give each suppression a reason where it is written (\`-- why\`), or record it in ${REGISTRY_RELATIVE_PATH}:`,
           ...lines,
+          ...(rewritten === "" ? [] : [rewritten.trim()]),
         ].join("\n"),
       }
     },

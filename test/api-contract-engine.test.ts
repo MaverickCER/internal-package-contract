@@ -6,6 +6,7 @@ import { createRequire } from "node:module"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { runApiContractCheck } from "../scripts/api-contract/check.js"
 import { runUpdateBaseline } from "../scripts/api-contract/update-baseline.js"
+import { getEmptyHooksPath } from "./support.js"
 
 /**
  * The semver engine end to end, on a real scratch package: TypeScript emits declarations, API
@@ -13,20 +14,20 @@ import { runUpdateBaseline } from "../scripts/api-contract/update-baseline.js"
  * change to the source is classified against it. This is the code that decides what bump every
  * package's release needs, so it is exercised through its real path rather than through stubs.
  */
-const tsc = path.join(
+const TSC = path.join(
   path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
   "bin/tsc",
 )
 
 let root: string
-const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" })
+const getGit = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" })
 const write = (rel: string, text: string) => {
   mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
   writeFileSync(path.join(root, rel), text)
 }
 const build = () =>
-  execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
-const source = (text: string) => {
+  execFileSync(process.execPath, [TSC, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
+const getSource = (text: string) => {
   write("src/index.ts", text)
   build()
 }
@@ -41,8 +42,8 @@ const setVersion = (version: string) =>
     }),
   )
 const commitAll = (message: string) => {
-  git("add", "-A")
-  git("commit", "-q", "-m", message)
+  getGit("add", "-A")
+  getGit("commit", "-q", "-m", message)
 }
 
 const V1 = `/** @public */
@@ -74,9 +75,10 @@ export type Id = string
 
 beforeAll(() => {
   root = mkdtempSync(path.join(tmpdir(), "ipc-api-engine-"))
-  git("init", "-q", "-b", "main")
-  git("config", "user.email", "t@example.com")
-  git("config", "user.name", "t")
+  getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+  getGit("config", "core.hooksPath", getEmptyHooksPath())
+  getGit("config", "user.email", "t@example.com")
+  getGit("config", "user.name", "t")
   setVersion("0.1.0")
   write(
     "tsconfig.json",
@@ -97,7 +99,7 @@ beforeAll(() => {
   )
   write("typedoc.json", JSON.stringify({ entryPoints: ["src/index.ts"] }))
   write(".gitignore", "dist/\nnode_modules/\n.repo-contract/api-contract/*/current*\n")
-  source(V1)
+  getSource(V1)
 }, 120_000)
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -120,7 +122,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("classifies a widening of the surface as compatible (patch below 1.0.0, minor from 1.0.0)", async () => {
-    source(
+    getSource(
       V1 +
         "/** @public */\nexport function subtract(a: number, b: number): number {\n  return a - b\n}\n",
     )
@@ -134,7 +136,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("classifies breaking changes: removal, a narrowed parameter, a required property, a removed enum member", async () => {
-    source(
+    getSource(
       V1.replace(
         "export function add(a: number, b: number): number {\n  return a + b\n}",
         "export function add(a: number): number {\n  return a\n}",
@@ -152,22 +154,22 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     expect(evidence.minimumRequiredVersion).toBe("1.0.0")
     setVersion("0.1.0")
 
-    source(V1.replace("verbose?: boolean", "verbose: boolean"))
+    getSource(V1.replace("verbose?: boolean", "verbose: boolean"))
     expect(
       (await runApiContractCheck(root, "public")).targets[0]?.diff.map((c) => c.kind),
     ).toContain("property-optionality-changed")
 
-    source(V1.replace('  Slow = "slow",\n', ""))
+    getSource(V1.replace('  Slow = "slow",\n', ""))
     expect(
       (await runApiContractCheck(root, "public")).targets[0]?.diff.map((c) => c.kind),
     ).toContain("enum-member-removed")
 
-    source(V1.replace("export type Id = string", "export type Id = number"))
+    getSource(V1.replace("export type Id = string", "export type Id = number"))
     const alias = await runApiContractCheck(root, "public")
     expect(alias.targets[0]?.impact).not.toBe("unchanged")
     expect(alias.targets[0]?.diff.map((c) => c.kind)).toContain("type-alias-changed")
 
-    source(
+    getSource(
       V1.replace(
         "export class Counter {",
         "export class Counter {\n  constructor(readonly start: number) {}\n",
@@ -175,7 +177,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     )
     expect((await runApiContractCheck(root, "public")).targets[0]?.diff.length).toBeGreaterThan(0)
 
-    source(
+    getSource(
       V1.replace("bump(by: number): number {", "bump(by: number, extra: number): number {").replace(
         "this.count += by",
         "this.count += by + extra",
@@ -187,7 +189,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("classifies a return-type change by assignability, and a pure type widening as compatible", async () => {
-    source(
+    getSource(
       V1.replace("bump(by: number): number {", "bump(by: number): string {").replace(
         "    this.count += by\n    return this.count",
         "    return String(by)",
@@ -197,7 +199,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     expect(narrowed.targets[0]?.diff.map((c) => c.kind)).toContain("return-type-changed")
     expect(narrowed.targets[0]?.impact).toBe("breaking")
 
-    source(
+    getSource(
       V1.replace(
         "export function add(a: number, b: number): number {",
         "export function add(a: number | bigint, b: number): number {",
@@ -209,7 +211,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("compares what the changesets declare with what the diff requires", async () => {
-    source(
+    getSource(
       V1.replace(
         "export function add(a: number, b: number): number {\n  return a + b\n}",
         "export function add(a: number): number {\n  return a\n}",
@@ -231,7 +233,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("refreshes the baseline only through update-baseline, with its guardrails", async () => {
-    source(V1 + "/** @public */\nexport const VERSION = 1\n")
+    getSource(V1 + "/** @public */\nexport const VERSION = 1\n")
     const refused = await runUpdateBaseline(root)
     // same version, contents differ: refreshed in place
     expect(refused[0]).toMatchObject({ target: "index", status: "updated" })

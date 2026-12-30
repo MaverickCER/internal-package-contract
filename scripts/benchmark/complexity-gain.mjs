@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Which benchmark groups got worse at big-O than the last release, and whether a human accepted each one.
 //
 // A gain is a group whose fitted class is worse than the baseline's and whose exponent moved by at least
@@ -13,11 +15,11 @@
 // module. So what a pull request may do is what a release may ship.
 
 import { COMPLEXITY_CLASSES, detectComplexityShift } from "./classify-complexity.mjs"
-import { resultsToMeasurements } from "./lib/results.mjs"
-import { missingFields, REQUIRED_FIELDS } from "../exception-fields.mjs"
-import { isDerivedGroup } from "./page-sections.mjs"
+import { getResultsToMeasurements } from "./lib/results.mjs"
+import { getMissingFields, REQUIRED_FIELDS } from "../exception-fields.mjs"
+import { getIsDerivedGroup } from "./page-sections.mjs"
 
-export { missingFields, REQUIRED_FIELDS }
+export { getMissingFields, REQUIRED_FIELDS }
 
 /** Where a repository records the complexity increases it accepts. */
 export const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/benchmark-complexity.json"
@@ -26,7 +28,7 @@ export const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/benchmark-compl
  * @param {string | null | undefined} complexityClass
  * @returns {number} its position from cheapest (0) to worst, or -1 for anything unknown.
  */
-export function classRank(complexityClass) {
+export function getClassRank(complexityClass) {
   return COMPLEXITY_CLASSES.indexOf(complexityClass)
 }
 
@@ -46,14 +48,15 @@ export function classRank(complexityClass) {
  * @param {object | null | undefined} current - this run's results.json.
  * @returns {Gain[]} every measured group whose class got worse than the baseline's.
  */
-export function complexityGains(suite, baseline, current) {
-  const before = resultsToMeasurements(baseline)
+export function getComplexityGains(suite, baseline, current) {
+  const before = getResultsToMeasurements(baseline)
   const gains = []
-  for (const [group, tiers] of Object.entries(resultsToMeasurements(current))) {
-    if (isDerivedGroup(group)) continue
+  for (const [group, tiers] of Object.entries(getResultsToMeasurements(current))) {
+    if (getIsDerivedGroup(group)) continue
     const shift = detectComplexityShift(before[group], tiers)
     // Stryker disable next-line EqualityOperator: equivalent -- a shift always changes the class, so the two ranks are never equal and `<=` and `<` agree.
-    if (!shift.shifted || classRank(shift.currentClass) <= classRank(shift.previousClass)) continue
+    if (!shift.shifted || getClassRank(shift.currentClass) <= getClassRank(shift.previousClass))
+      continue
     gains.push({
       suite,
       group,
@@ -102,9 +105,9 @@ export function judgeGains(gains, records, now) {
       (record) =>
         record.suite === gain.suite &&
         record.group === gain.group &&
-        classRank(/** @type {string} */ (record.to)) >= classRank(gain.currentClass),
+        getClassRank(/** @type {string} */ (record.to)) >= getClassRank(gain.currentClass),
     )
-    const complete = matching.find((record) => missingFields(record, now).length === 0)
+    const complete = matching.find((record) => getMissingFields(record, now).length === 0)
     if (complete !== undefined) {
       accepted.push({ gain, id: String(complete.id) })
       continue
@@ -116,7 +119,7 @@ export function judgeGains(gains, records, now) {
       reason:
         first === undefined
           ? "no record accepts it"
-          : `${String(first.id)} is not complete (missing: ${missingFields(first, now).join(", ")})`,
+          : `${String(first.id)} is not complete (missing: ${getMissingFields(first, now).join(", ")})`,
     })
   }
   return { accepted, unaccepted }

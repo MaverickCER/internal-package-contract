@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `PinConsistency` check (see checks/pin-consistency.ts). Reads, offline,
 // package.json, package-lock.json and every `.github/workflows/*.yml` of the working directory.
 // Prints one JSON envelope: whether the check applies here and every pin that disagrees
@@ -7,22 +9,22 @@ import { existsSync, readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { checkPins } from "./pin-consistency.mjs"
 
-const root = process.cwd()
+const ROOT = process.cwd()
 const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined)
-const workflowDir = path.join(root, ".github", "workflows")
-const workflows = existsSync(workflowDir)
-  ? readdirSync(workflowDir)
+const WORKFLOW_DIR = path.join(ROOT, ".github", "workflows")
+const WORKFLOWS = existsSync(WORKFLOW_DIR)
+  ? readdirSync(WORKFLOW_DIR)
       .filter((name) => /\.ya?ml$/.test(name))
       .sort()
       .map((name) => ({
         file: `.github/workflows/${name}`,
-        text: readFileSync(path.join(workflowDir, name), "utf8"),
+        text: readFileSync(path.join(WORKFLOW_DIR, name), "utf8"),
       }))
   : []
 
 const { applies, problems } = checkPins({
-  packageJson: read(path.join(root, "package.json")) ?? "{}",
-  lockfile: read(path.join(root, "package-lock.json")),
-  workflows,
+  packageJson: read(path.join(ROOT, "package.json")) ?? "{}",
+  lockfile: read(path.join(ROOT, "package-lock.json")),
+  workflows: WORKFLOWS,
 })
 process.stdout.write(JSON.stringify({ ok: true, applies, problems }))

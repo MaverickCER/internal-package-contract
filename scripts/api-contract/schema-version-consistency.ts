@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type { ApiContractChange } from "./evidence-types.js"
 import type { NormalizedMember } from "./model-normalizer.js"
 
@@ -24,7 +26,7 @@ const LITERAL_TYPE_PATTERN = /^(-?\d+|"[^"]*"|'[^']*')$/
  * @param member - The normalized interface member to test.
  * @returns True if `member` is named `version` and its property type excerpt is a numeric or string literal.
  */
-function isVersionLiteralMember(member: NormalizedMember): boolean {
+function getIsVersionLiteralMember(member: NormalizedMember): boolean {
   return (
     member.name === "version" &&
     Boolean(member.propertyTypeExcerptText?.match(LITERAL_TYPE_PATTERN))
@@ -36,7 +38,7 @@ function isVersionLiteralMember(member: NormalizedMember): boolean {
  * @param parentCanonicalReference - The canonical reference of the containing interface.
  * @returns Every member directly nested under `parentCanonicalReference`.
  */
-function childrenOf(
+function getChildrenOf(
   map: ReadonlyMap<string, NormalizedMember>,
   parentCanonicalReference: string,
 ): readonly NormalizedMember[] {
@@ -47,7 +49,7 @@ function childrenOf(
  * @param member - The normalized member to reduce to its semantic identity.
  * @returns `member` without `fileUrlPath`, which records where the declaration lives, not what it declares: a pure file move must not read as a shape change here.
  */
-function semanticIdentity(member: NormalizedMember): Record<string, unknown> {
+function getSemanticIdentity(member: NormalizedMember): Record<string, unknown> {
   const rest: Record<string, unknown> = { ...member }
   delete rest["fileUrlPath"]
   return rest
@@ -56,10 +58,10 @@ function semanticIdentity(member: NormalizedMember): Record<string, unknown> {
 /**
  * @param a - A normalized member from one snapshot.
  * @param b - The corresponding normalized member from the other snapshot.
- * @returns True if `a` and `b` are structurally identical apart from `fileUrlPath` (see {@link semanticIdentity}).
+ * @returns True if `a` and `b` are structurally identical apart from `fileUrlPath` (see {@link getSemanticIdentity}).
  */
-function membersEqual(a: NormalizedMember, b: NormalizedMember): boolean {
-  return JSON.stringify(semanticIdentity(a)) === JSON.stringify(semanticIdentity(b))
+function getMembersEqual(a: NormalizedMember, b: NormalizedMember): boolean {
+  return JSON.stringify(getSemanticIdentity(a)) === JSON.stringify(getSemanticIdentity(b))
 }
 
 /**
@@ -78,11 +80,11 @@ export function detectSchemaVersionDrift(
     const baselineInterface = baseline.get(canonicalReference)
     if (baselineInterface?.kind !== "Interface") continue
 
-    const currentChildren = childrenOf(current, canonicalReference)
-    const baselineChildren = childrenOf(baseline, canonicalReference)
+    const currentChildren = getChildrenOf(current, canonicalReference)
+    const baselineChildren = getChildrenOf(baseline, canonicalReference)
 
-    const currentVersionMember = currentChildren.find(isVersionLiteralMember)
-    const baselineVersionMember = baselineChildren.find(isVersionLiteralMember)
+    const currentVersionMember = currentChildren.find(getIsVersionLiteralMember)
+    const baselineVersionMember = baselineChildren.find(getIsVersionLiteralMember)
     if (!currentVersionMember || !baselineVersionMember) continue
 
     const versionLiteralUnchanged =
@@ -104,7 +106,7 @@ export function detectSchemaVersionDrift(
     const removed = [...baselineByRef.keys()].filter((ref) => !currentByRef.has(ref))
     const changed = [...currentByRef.entries()].filter(([ref, member]) => {
       const previous = baselineByRef.get(ref)
-      return previous !== undefined && !membersEqual(previous, member)
+      return previous !== undefined && !getMembersEqual(previous, member)
     })
 
     if (added.length === 0 && removed.length === 0 && changed.length === 0) continue

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Environment, git and package-size metadata for a results file. Best-effort: anything that cannot be
 // determined on this platform is `null`, never a thrown error. The CPU model and Node version recorded here
 // are what gates.mjs reads to decide whether two runs are comparable.
@@ -14,7 +16,7 @@ import { gzipSync } from "node:zlib"
  * @param {(file: string, encoding: string) => string} read - reads a text file, like `readFileSync`.
  * @returns {number | null} the number of physical cores, or `null` where it cannot be determined.
  */
-export function physicalCores(platform, exec, read) {
+export function getPhysicalCores(platform, exec, read) {
   try {
     if (platform === "darwin") {
       return parseInt(exec("sysctl", ["-n", "hw.physicalcpu"], { encoding: "utf8" }), 10)
@@ -38,7 +40,7 @@ export function physicalCores(platform, exec, read) {
  * @typedef {object} System
  * @property {readonly { model?: string }[]} cpus - `os.cpus()`.
  * @property {string} arch - `process.arch`.
- * @property {number | null} physicalCores - see {@link physicalCores}.
+ * @property {number | null} physicalCores - see {@link getPhysicalCores}.
  * @property {string} platform - `process.platform`.
  * @property {string} release - `os.release()`.
  * @property {number} totalMemoryBytes - `os.totalmem()`.
@@ -74,7 +76,7 @@ export function collectEnvironment() {
   return describeEnvironment({
     cpus: os.cpus(),
     arch: process.arch,
-    physicalCores: physicalCores(process.platform, execFileSync, readFileSync),
+    physicalCores: getPhysicalCores(process.platform, execFileSync, readFileSync),
     platform: process.platform,
     release: os.release(),
     totalMemoryBytes: os.totalmem(),
@@ -88,7 +90,7 @@ export function collectEnvironment() {
  * @returns {{ gitCommit: string | null, gitBranch: string | null, gitDirty: boolean | null }}
  */
 export function collectGit(root) {
-  return gitState(root, execFileSync)
+  return getGitState(root, execFileSync)
 }
 
 /**
@@ -96,7 +98,7 @@ export function collectGit(root) {
  * @param {(command: string, args: string[], options: object) => string} exec - runs a command, like `execFileSync`.
  * @returns {{ gitCommit: string | null, gitBranch: string | null, gitDirty: boolean | null }}
  */
-export function gitState(root, exec) {
+export function getGitState(root, exec) {
   const run = (args) => {
     try {
       return exec("git", args, {

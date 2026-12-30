@@ -4,68 +4,82 @@ import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   buildVars,
-  initFlags,
+  getInitFlags,
   listTemplateFiles,
   parseInitArgs,
-  shaFromLockfile,
+  getShaFromLockfile,
 } from "../scripts/init-lib.mjs"
-import { repinWorkflowText, repinWorkflows, run } from "../scripts/repin-workflows.mjs"
+import { getRepinWorkflowText, getRepinWorkflows, run } from "../scripts/repin-workflows.mjs"
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
-const scratch = () => {
+const getScratch = () => {
   const root = mkdtempSync(path.join(tmpdir(), "ipc-repin-init-"))
-  roots.push(root)
+  ROOTS.push(root)
   return root
 }
 const SHA = "a".repeat(40)
 const OLD = "b".repeat(40)
-const uses = (dep: string, ref: string, file = "release.yml") =>
+const getUses = (dep: string, ref: string, file = "release.yml") =>
   `uses: Acme/${dep}/.github/workflows/${file}@${ref}`
 
-describe("repinWorkflowText()", () => {
+describe("getRepinWorkflowText()", () => {
+  it("names the repository by the unscoped part of a scoped npm name", () => {
+    const text =
+      "      uses: MaverickCER/internal-package-contract/.github/workflows/contract.yml@main # v0.21.0\n"
+    expect(
+      getRepinWorkflowText(text, "@maverickcer/internal-package-contract", SHA, "v0.22.0"),
+    ).toEqual({
+      text: `      uses: MaverickCER/internal-package-contract/.github/workflows/contract.yml@${SHA} # v0.22.0\n`,
+      changed: 1,
+    })
+  })
+
   it("rewrites the pin and its trailing comment, counting each line that changed", () => {
-    const text = `a:\n  ${uses("tool", OLD)} # v1.0.0\nb:\n  ${uses("tool", "main", "ci.yaml")}\nc:\n  ${uses("tool", `${SHA}`)} # v2.0.0\n`
-    const result = repinWorkflowText(text, "tool", SHA, "v2.0.0")
+    const text = `a:\n  ${getUses("tool", OLD)} # v1.0.0\nb:\n  ${getUses("tool", "main", "ci.yaml")}\nc:\n  ${getUses("tool", `${SHA}`)} # v2.0.0\n`
+    const result = getRepinWorkflowText(text, "tool", SHA, "v2.0.0")
     expect(result.changed).toBe(2)
     expect(result.text).toBe(
-      `a:\n  ${uses("tool", SHA)} # v2.0.0\nb:\n  ${uses("tool", SHA, "ci.yaml")} # v2.0.0\nc:\n  ${uses("tool", SHA)} # v2.0.0\n`,
+      `a:\n  ${getUses("tool", SHA)} # v2.0.0\nb:\n  ${getUses("tool", SHA, "ci.yaml")} # v2.0.0\nc:\n  ${getUses("tool", SHA)} # v2.0.0\n`,
     )
   })
 
   it("only touches the named dependency, taking its name literally", () => {
-    const text = `${uses("other", OLD)}\n${uses("tool-x", OLD)}\n${uses("toolx", OLD)}\n`
-    expect(repinWorkflowText(text, "tool", SHA, "v1")).toEqual({ text, changed: 0 })
-    const dotted = `${uses("a.b", OLD)}\n${uses("axb", OLD)}\n${uses("a+b", OLD)}\n`
-    const result = repinWorkflowText(dotted, "a.b", SHA, "v1")
+    const text = `${getUses("other", OLD)}\n${getUses("tool-x", OLD)}\n${getUses("toolx", OLD)}\n`
+    expect(getRepinWorkflowText(text, "tool", SHA, "v1")).toEqual({ text, changed: 0 })
+    const dotted = `${getUses("a.b", OLD)}\n${getUses("axb", OLD)}\n${getUses("a+b", OLD)}\n`
+    const result = getRepinWorkflowText(dotted, "a.b", SHA, "v1")
     expect(result.changed).toBe(1)
-    expect(result.text).toBe(`${uses("a.b", SHA)} # v1\n${uses("axb", OLD)}\n${uses("a+b", OLD)}\n`)
-    const plus = repinWorkflowText(dotted, "a+b", SHA, "v1")
+    expect(result.text).toBe(
+      `${getUses("a.b", SHA)} # v1\n${getUses("axb", OLD)}\n${getUses("a+b", OLD)}\n`,
+    )
+    const plus = getRepinWorkflowText(dotted, "a+b", SHA, "v1")
     expect(plus.changed).toBe(1)
     expect(
-      repinWorkflowText(`${uses("a(b)", OLD)}\n${uses("ab", OLD)}\n`, "a(b)", SHA, "v1").changed,
+      getRepinWorkflowText(`${getUses("a(b)", OLD)}\n${getUses("ab", OLD)}\n`, "a(b)", SHA, "v1")
+        .changed,
     ).toBe(1)
   })
 
   it("refuses anything but a full 40-hex SHA", () => {
     for (const bad of ["abc", "A".repeat(40), "a".repeat(39), "a".repeat(41), "g".repeat(40), ""]) {
-      expect(() => repinWorkflowText("x", "tool", bad, "v1"), bad).toThrow(
-        `Not a full commit SHA: ${JSON.stringify(bad)}`,
+      expect(() => getRepinWorkflowText("x", "tool", bad, "v1"), bad).toThrow(
+        `Not a full commit SHA: ${JSON.stringify(bad)}. Pass the 40-character commit SHA.`,
       )
     }
   })
 
   it("does not count a line that is already pinned exactly as asked", () => {
-    const text = `${uses("tool", SHA)} # v1\n`
-    expect(repinWorkflowText(text, "tool", SHA, "v1")).toEqual({ text, changed: 0 })
+    const text = `${getUses("tool", SHA)} # v1\n`
+    expect(getRepinWorkflowText(text, "tool", SHA, "v1")).toEqual({ text, changed: 0 })
   })
 })
 
-describe("repinWorkflows() and run()", () => {
-  const repo = (files: Record<string, string>) => {
-    const root = scratch()
+describe("getRepinWorkflows() and run()", () => {
+  const getRepo = (files: Record<string, string>) => {
+    const root = getScratch()
     mkdirSync(path.join(root, ".github/workflows"), { recursive: true })
     for (const [name, text] of Object.entries(files))
       writeFileSync(path.join(root, ".github/workflows", name), text)
@@ -75,8 +89,8 @@ describe("repinWorkflows() and run()", () => {
     readFileSync(path.join(root, ".github/workflows", name), "utf8")
 
   it("rewrites .yml and .yaml workflows that pin the dependency, and nothing else", () => {
-    const pinned = `${uses("tool", OLD)}\n`
-    const root = repo({
+    const pinned = `${getUses("tool", OLD)}\n`
+    const root = getRepo({
       "a.yml": pinned,
       "b.yaml": pinned,
       "c.yml": "name: nothing\n",
@@ -85,27 +99,30 @@ describe("repinWorkflows() and run()", () => {
       "f.txt": pinned,
       "g.myml": pinned,
     })
-    expect(repinWorkflows(root, "tool", SHA, "v1").sort()).toEqual([
+    expect(getRepinWorkflows(root, "tool", SHA, "v1").sort()).toEqual([
       path.join(".github", "workflows", "a.yml"),
       path.join(".github", "workflows", "b.yaml"),
     ])
-    expect(read(root, "a.yml")).toBe(`${uses("tool", SHA)} # v1\n`)
-    expect(read(root, "b.yaml")).toBe(`${uses("tool", SHA)} # v1\n`)
+    expect(read(root, "a.yml")).toBe(`${getUses("tool", SHA)} # v1\n`)
+    expect(read(root, "b.yaml")).toBe(`${getUses("tool", SHA)} # v1\n`)
     expect(read(root, "c.yml")).toBe("name: nothing\n")
     for (const untouched of ["d.yml.bak", "e.yaml.old", "f.txt", "g.myml"])
       expect(read(root, untouched), untouched).toBe(pinned)
   })
 
   it("has nothing to do without a workflows folder", () => {
-    expect(repinWorkflows(scratch(), "tool", SHA, "v1")).toEqual([])
+    expect(getRepinWorkflows(getScratch(), "tool", SHA, "v1")).toEqual([])
   })
 
   it("reports what it re-pinned, with a short SHA", () => {
-    const root = repo({ "a.yml": `${uses("tool", OLD)}\n` })
+    const root = getRepo({ "a.yml": `${getUses("tool", OLD)}\n` })
     const out: string[] = []
     const err: string[] = []
     expect(
-      run(["tool", SHA, "v1.2.3"], root, { out: (t) => out.push(t), err: (t) => err.push(t) }),
+      run(["tool", SHA, "v1.2.3"], root, {
+        writeOut: (t) => out.push(t),
+        writeError: (t) => err.push(t),
+      }),
     ).toBe(0)
     expect(out).toEqual([
       `Re-pinned ${path.join(".github", "workflows", "a.yml")} to aaaaaaa (v1.2.3).\n`,
@@ -113,15 +130,21 @@ describe("repinWorkflows() and run()", () => {
     expect(err).toEqual([])
     const again: string[] = []
     expect(
-      run(["tool", SHA, "v1.2.3"], root, { out: (t) => again.push(t), err: () => undefined }),
+      run(["tool", SHA, "v1.2.3"], root, {
+        writeOut: (t) => again.push(t),
+        writeError: () => undefined,
+      }),
     ).toBe(0)
     expect(again).toEqual(["No workflow pins this dependency; nothing re-pinned.\n"])
   })
 
   it("lists every workflow it re-pinned, comma separated", () => {
-    const root = repo({ "a.yml": `${uses("tool", OLD)}\n`, "b.yaml": `${uses("tool", OLD)}\n` })
+    const root = getRepo({
+      "a.yml": `${getUses("tool", OLD)}\n`,
+      "b.yaml": `${getUses("tool", OLD)}\n`,
+    })
     const out: string[] = []
-    run(["tool", SHA, "v1"], root, { out: (t) => out.push(t), err: () => undefined })
+    run(["tool", SHA, "v1"], root, { writeOut: (t) => out.push(t), writeError: () => undefined })
     expect(out).toEqual([
       `Re-pinned ${path.join(".github", "workflows", "a.yml")}, ${path.join(".github", "workflows", "b.yaml")} to aaaaaaa (v1).\n`,
     ])
@@ -139,7 +162,7 @@ describe("repinWorkflows() and run()", () => {
       const out: string[] = []
       const err: string[] = []
       expect(
-        run(argv, scratch(), { out: (t) => out.push(t), err: (t) => err.push(t) }),
+        run(argv, getScratch(), { writeOut: (t) => out.push(t), writeError: (t) => err.push(t) }),
         argv.join(","),
       ).toBe(1)
       expect(err).toEqual(["Usage: repin-workflows.mjs <dependency> <commit-sha> <release-tag>\n"])
@@ -148,20 +171,20 @@ describe("repinWorkflows() and run()", () => {
   })
 })
 
-describe("initFlags()", () => {
+describe("getInitFlags()", () => {
   it("drops the subcommand name when init is reached through the dispatcher", () => {
-    expect(initFlags(["node", "contract.mjs", "init", "--name", "demo", "--force"])).toEqual([
+    expect(getInitFlags(["node", "contract.mjs", "init", "--name", "demo", "--force"])).toEqual([
       "--name",
       "demo",
       "--force",
     ])
-    expect(initFlags(["node", "contract.mjs", "init"])).toEqual([])
+    expect(getInitFlags(["node", "contract.mjs", "init"])).toEqual([])
   })
 
   it("keeps every argument when init.mjs is run directly, even one whose value is the word init", () => {
-    expect(initFlags(["node", "scaffold.mjs", "--name", "demo"])).toEqual(["--name", "demo"])
-    expect(initFlags(["node", "scaffold.mjs", "--name", "init"])).toEqual(["--name", "init"])
-    expect(initFlags(["node", "scaffold.mjs"])).toEqual([])
+    expect(getInitFlags(["node", "scaffold.mjs", "--name", "demo"])).toEqual(["--name", "demo"])
+    expect(getInitFlags(["node", "scaffold.mjs", "--name", "init"])).toEqual(["--name", "init"])
+    expect(getInitFlags(["node", "scaffold.mjs"])).toEqual([])
   })
 })
 
@@ -248,6 +271,7 @@ describe("buildVars()", () => {
       year: "2030",
       ipcRef: "main",
       ipcSha: "",
+      ipcVersion: "main",
     })
     expect(
       buildVars({ name: "w", owner: "o", description: "Mine", ipcRef: "v1", ipcSha: "x" }),
@@ -257,13 +281,17 @@ describe("buildVars()", () => {
   })
 })
 
-describe("shaFromLockfile()", () => {
+describe("getShaFromLockfile()", () => {
   const lock = (resolved: unknown) =>
-    JSON.stringify({ packages: { "node_modules/internal-package-contract": { resolved } } })
+    JSON.stringify({
+      packages: { "node_modules/@maverickcer/internal-package-contract": { resolved } },
+    })
 
   it("reads the commit from the git dependency's resolved URL", () => {
     expect(
-      shaFromLockfile(lock(`git+ssh://git@github.com/Acme/internal-package-contract.git#${SHA}`)),
+      getShaFromLockfile(
+        lock(`git+ssh://git@github.com/Acme/internal-package-contract.git#${SHA}`),
+      ),
     ).toBe(SHA)
   })
 
@@ -275,7 +303,7 @@ describe("shaFromLockfile()", () => {
       "[]",
       "{}",
       JSON.stringify({ packages: {} }),
-      JSON.stringify({ packages: { "node_modules/internal-package-contract": {} } }),
+      JSON.stringify({ packages: { "node_modules/@maverickcer/internal-package-contract": {} } }),
       lock(undefined),
       lock(5),
       lock(null),
@@ -285,14 +313,14 @@ describe("shaFromLockfile()", () => {
       lock(`git+ssh://x#${"a".repeat(39)}`),
       lock(`git+ssh://x/${SHA}`),
     ]) {
-      expect(shaFromLockfile(text), String(text)).toBeUndefined()
+      expect(getShaFromLockfile(text), String(text)).toBeUndefined()
     }
   })
 })
 
 describe("listTemplateFiles()", () => {
   it("lists every file below the folder with posix paths, sorted as strings", () => {
-    const root = scratch()
+    const root = getScratch()
     for (const rel of ["a/z.txt", "a-b.txt", "b/c/d.txt", "root.txt", "A.txt"]) {
       mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
       writeFileSync(path.join(root, rel), "x")

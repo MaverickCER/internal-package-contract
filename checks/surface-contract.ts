@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `SurfaceContract`: the CLI, schema, action and workflow surface changed no more than the changesets
  * declare. That surface has three parts. First, the `--help` and exit code of each `bin` and of
@@ -32,9 +34,9 @@
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import type { SurfaceEvidence } from "../scripts/surface-contract/run.js"
-import { abnormalTermination, packageRoot, unparseableRationale } from "./shared.js"
+import { describeAbnormalTermination, PACKAGE_ROOT, formatUnparseableRationale } from "./shared.js"
 
-const script = path.join(packageRoot, "scripts", "surface-contract", "run.ts")
+const SCRIPT = path.join(PACKAGE_ROOT, "scripts", "surface-contract", "run.ts")
 const BASELINE = ".repo-contract/surface-contract/baseline.json"
 
 /**
@@ -104,15 +106,22 @@ export function evaluateSurfacePolicy(evidence: SurfaceEvidence): PolicyResult {
 }
 
 /** @returns the `SurfaceContract` check. */
-export function surfaceContract(): CheckDefinitionConfig {
+export function createSurfaceContractCheck(): CheckDefinitionConfig {
   return {
-    run: ["tsx", script],
+    run: ["tsx", SCRIPT],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
-      const terminated = abnormalTermination(result, "the surface-contract check")
+      const terminated = describeAbnormalTermination(result, "the surface-contract check")
       if (terminated) return { outcome: "fail", rationale: terminated }
       if (!result.output?.success) {
-        return { outcome: "fail", rationale: unparseableRationale("SurfaceContract:", result) }
+        return {
+          outcome: "fail",
+          rationale: formatUnparseableRationale(
+            "SurfaceContract:",
+            result,
+            " Run `npx tsx scripts/surface-contract/run.ts` by hand to see its output.",
+          ),
+        }
       }
       return evaluateSurfacePolicy(result.output.value as SurfaceEvidence)
     },

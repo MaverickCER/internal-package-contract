@@ -20,50 +20,51 @@ import { validateScorecardWorkflows } from "../../scripts/scorecard/validate.mjs
 import { resolvePages } from "../../scripts/accessibility-pages.mjs"
 import { inspectManaged } from "../../scripts/managed-files/inspect.mjs"
 import { readAdoption } from "../../scripts/adoption/mode.mjs"
-import { rulesetCoversBranch } from "../../scripts/github-repo.mjs"
-import { linkinatorArgs } from "../../scripts/docs-links-args.mjs"
-import { complexityGains } from "../../scripts/benchmark/complexity-gain.mjs"
+import { getRulesetCoversBranch } from "../../scripts/github-repo.mjs"
+import { getLinkinatorOptions } from "../../scripts/docs-links-args.mjs"
+import { getComplexityGains } from "../../scripts/benchmark/complexity-gain.mjs"
+import CHECKS_SUITE from "../performance-checks/suite.mjs"
 import { findRegions, replaceRegions } from "../../scripts/generate/regions.mjs"
-import { entryPointRows } from "../../scripts/generate/entry-points.mjs"
+import { getEntryPointRows } from "../../scripts/generate/entry-points.mjs"
 
 register()
-const glob = await import("../../runtime/glob.ts")
-const display = await import("../../runtime/display-path.ts")
-const bannerModule = await import("../../runtime/generated-banner.ts")
-const tsconfigPaths = await import("../../runtime/resolve-tsconfig-paths.ts")
-const noNodeFs = await import("../../runtime/no-node-fs.ts")
-const compilerApi = await import("../../runtime/compiler-api.ts")
-const typescriptModule = await import("../../runtime/typescript.ts")
+const GLOB = await import("../../runtime/glob.ts")
+const DISPLAY = await import("../../runtime/display-path.ts")
+const BANNER_MODULE = await import("../../runtime/generated-banner.ts")
+const TSCONFIG_PATHS = await import("../../runtime/resolve-tsconfig-paths.ts")
+const NO_NODE_FS = await import("../../runtime/no-node-fs.ts")
+const COMPILER_API = await import("../../runtime/compiler-api.ts")
+const TYPESCRIPT_MODULE = await import("../../runtime/typescript.ts")
 
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const ts = createRequire(import.meta.url)("typescript")
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const TS = createRequire(import.meta.url)("typescript")
 const SLOW = { warmupIterations: 1, minIterations: 3, maxIterations: 8, targetDurationMs: 1000 }
-const scratch = mkdtempSync(path.join(tmpdir(), "ipc-bench-"))
-const made = new Map()
+const SCRATCH = mkdtempSync(path.join(tmpdir(), "ipc-bench-"))
+const MADE = new Map()
 
 /** A fixture is written once per (kind, size) and shared by every sample. */
-function fixture(kind, n, write) {
+function getFixture(kind, n, write) {
   const key = `${kind}-${String(n)}`
-  if (!made.has(key)) {
-    const dir = path.join(scratch, key)
+  if (!MADE.has(key)) {
+    const dir = path.join(SCRATCH, key)
     mkdirSync(dir, { recursive: true })
     write(dir, n)
-    made.set(key, dir)
+    MADE.set(key, dir)
   }
-  return made.get(key)
+  return MADE.get(key)
 }
 function put(dir, file, text) {
   mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
   writeFileSync(path.join(dir, file), text)
 }
-const index = (i) => String(i).padStart(5, "0")
+const getIndex = (i) => String(i).padStart(5, "0")
 
 function writeRepo(dir, n) {
   put(dir, "package.json", "{}")
   for (let i = 0; i < n; i += 1) {
     put(
       dir,
-      `src/file-${index(i)}.ts`,
+      `src/file-${getIndex(i)}.ts`,
       `// eslint-disable-next-line no-console -- the reason this line may log, long enough to count\nexport const value${String(i)} = (): void => { console.log(${String(i)}) }\n`,
     )
   }
@@ -73,14 +74,14 @@ function writePrompts(dir, n) {
   for (let i = 0; i < n; i += 1) {
     put(
       dir,
-      `specs/decisions/${index(i)}-decision.md`,
+      `specs/decisions/${getIndex(i)}-decision.md`,
       `# Decision ${String(i)}\n\n<!-- ipc:prompt: say why -->\n\nBody.\n`,
     )
   }
 }
 function writePages(dir, n) {
   for (let i = 0; i < n; i += 1)
-    put(dir, `page-${index(i)}.html`, "<!doctype html><title>x</title>")
+    put(dir, `page-${getIndex(i)}.html`, "<!doctype html><title>x</title>")
 }
 
 function writePathsProject(dir, n) {
@@ -90,27 +91,46 @@ function writePathsProject(dir, n) {
   )
   put(dir, "tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths } }))
 }
-const memoryBuildFs = {
-  readFile: () => Promise.resolve(""),
+// Reads the fixture a benchmark wrote to disk; every write, folder and stat is answered without touching the disk.
+const MEMORY_BUILD_FS = {
+  readFile: (file) => Promise.resolve(readFileSync(file, "utf8")),
   writeFile: () => Promise.resolve(),
   mkdir: () => Promise.resolve(),
   readdir: () => Promise.resolve([]),
   stat: () => Promise.resolve({ isFile: () => true, size: 1 }),
   realpath: (p) => Promise.resolve(p),
 }
-const regionText = (n) =>
+/**
+ * A results document with one completed, linearly growing group per benchmark of the performance-checks suite (its
+ * functions and its end-to-end pair), at four sizes: the shape `getComplexityGains` reads from a real run.
+ */
+function getChecksSuiteResults() {
+  const groups = [
+    ...CHECKS_SUITE.functions.map((fn) => `fn:${fn.id}`),
+    "end-to-end:baseline",
+    "end-to-end:with-package",
+  ]
+  const tiers = Object.fromEntries(
+    [20, 40, 80, 160].map((n) => [
+      `n${String(n)}`,
+      { status: "completed", inputs: { n }, durationMs: { medianMs: n / 10 } },
+    ]),
+  )
+  return { results: Object.fromEntries(groups.map((group) => [group, { tiers }])) }
+}
+const getRegionText = (n) =>
   Array.from(
     { length: n },
     (_, i) =>
       `text ${String(i)}\n<!-- ipc:begin r${String(i)} -->\nold\n<!-- ipc:end r${String(i)} -->\n`,
   ).join("\n")
 
-const workflow = (i) =>
+const getWorkflow = (i) =>
   `name: w${String(i)}\non:\n  schedule:\n    - cron: "0 0 * * 0"\njobs:\n  test:\n    strategy:\n      matrix:\n        node-version: [18, 20, 22]\n    steps:\n      - uses: MaverickCER/internal-package-contract/.github/workflows/x.yml@${"a".repeat(40)} # v0.1.0\n`
-const scorecard = (i) =>
+const getScorecard = (i) =>
   `name: s${String(i)}\non:\n  schedule:\n    - cron: "0 0 * * 0"\npermissions:\n  id-token: write\njobs:\n  s:\n    steps:\n      - uses: ossf/scorecard-action@${"b".repeat(40)}\n        with:\n          publish_results: true\n`
 
-const UNIT = (what) => ({
+const getUnitVariable = (what) => ({
   name: what,
   how: "swept",
   description: `The tier axis: how many ${what} the input holds.`,
@@ -127,7 +147,7 @@ const RUNTIME = {
   value: "Node (V8)",
   description: "Measured on Node only.",
 }
-const SHAPE = (value) => ({
+const getShapeVariable = (value) => ({
   name: "input shape",
   how: "fixed",
   value,
@@ -136,9 +156,9 @@ const SHAPE = (value) => ({
 })
 
 const POOR_SCAN =
-  "Every contract run, pre-commit hook and pull request check would wait longer for the same verdict, in proportion to the size of the repository being checked."
+  "Every contract run, pre-commit hook and pull request check would wait longer for the same verdict. The wait grows in proportion to the size of the repository being checked."
 
-function fn(spec) {
+function getFn(spec) {
   return {
     poorPerformanceMeans: POOR_SCAN,
     sampling: SLOW,
@@ -146,7 +166,12 @@ function fn(spec) {
       callsPerOperation: 1,
       description: "Once per contract run that includes the check.",
     },
-    variables: [UNIT(spec.unit), SHAPE(spec.shape), ...(spec.disk ? [DISK] : []), RUNTIME],
+    variables: [
+      getUnitVariable(spec.unit),
+      getShapeVariable(spec.shape),
+      ...(spec.disk ? [DISK] : []),
+      RUNTIME,
+    ],
     ...Object.fromEntries(
       Object.entries(spec).filter(([key]) => !["unit", "shape", "disk"].includes(key)),
     ),
@@ -154,7 +179,7 @@ function fn(spec) {
 }
 
 export default defineSuite({
-  package: { name: "internal-package-contract" },
+  package: { name: "@maverickcer/internal-package-contract" },
   workload: {
     unit: "item",
     description:
@@ -167,7 +192,7 @@ export default defineSuite({
     baseline: {
       description: "Read every file of the repository as text; no package.",
       sampling: SLOW,
-      setup: (n) => ({ dir: path.join(fixture("repo", n, writeRepo), "src") }),
+      setup: (n) => ({ dir: path.join(getFixture("repo", n, writeRepo), "src") }),
       run: ({ dir }) =>
         readdirSync(dir).reduce(
           (bytes, name) => bytes + readFileSync(path.join(dir, name), "utf8").length,
@@ -177,18 +202,18 @@ export default defineSuite({
     withPackage: {
       description: "`scanRepository` finds every suppression directive in every file.",
       sampling: SLOW,
-      setup: (n) => ({ dir: fixture("repo", n, writeRepo) }),
-      run: ({ dir }) => scanRepository(dir, ts),
+      setup: (n) => ({ dir: getFixture("repo", n, writeRepo) }),
+      run: ({ dir }) => scanRepository(dir, TS),
     },
     variables: [
-      UNIT("source files"),
-      SHAPE("one TypeScript file with one documented suppression"),
+      getUnitVariable("source files"),
+      getShapeVariable("one TypeScript file with one documented suppression"),
       DISK,
       RUNTIME,
     ],
   },
   functions: [
-    fn({
+    getFn({
       id: "scan-repository",
       name: "scanRepository",
       why: "Runs once per contract run to govern every suppression comment in the repository, so it is the most expensive evidence collector on a large codebase.",
@@ -197,10 +222,10 @@ export default defineSuite({
       unit: "source files",
       shape: "one short TypeScript file with one suppression",
       disk: true,
-      setup: (n) => ({ dir: fixture("repo", n, writeRepo) }),
-      run: ({ dir }) => scanRepository(dir, ts),
+      setup: (n) => ({ dir: getFixture("repo", n, writeRepo) }),
+      run: ({ dir }) => scanRepository(dir, TS),
     }),
-    fn({
+    getFn({
       id: "scan-package-prompts",
       name: "scanPackage",
       why: "Runs at release time and on every contract run to find prompts a maintainer has not answered yet.",
@@ -209,10 +234,10 @@ export default defineSuite({
       unit: "decision records",
       shape: "one short record with one prompt",
       disk: true,
-      setup: (n) => ({ dir: fixture("prompts", n, writePrompts) }),
+      setup: (n) => ({ dir: getFixture("prompts", n, writePrompts) }),
       run: ({ dir }) => scanPackage(dir),
     }),
-    fn({
+    getFn({
       id: "find-prompts",
       name: "findPrompts",
       why: "The line scanner under `scanPackage`; every document passes through it.",
@@ -227,7 +252,7 @@ export default defineSuite({
       }),
       run: ({ text }) => findPrompts(text),
     }),
-    fn({
+    getFn({
       id: "validate-readme",
       name: "validateReadme",
       why: "Judges the layout of the README on every contract run.",
@@ -239,7 +264,7 @@ export default defineSuite({
       setup: (n) => ({ text: ["# name", ...Array.from({ length: n }, () => "text")].join("\n") }),
       run: ({ text }) => validateReadme(text),
     }),
-    fn({
+    getFn({
       id: "check-pins",
       name: "checkPins",
       why: "Compares the installed checks with every workflow that calls them, on every contract run in a consumer.",
@@ -251,19 +276,19 @@ export default defineSuite({
         input: {
           packageJson: JSON.stringify({
             devDependencies: {
-              "internal-package-contract": `github:MaverickCER/internal-package-contract#${"a".repeat(40)}`,
+              "@maverickcer/internal-package-contract": `github:MaverickCER/internal-package-contract#${"a".repeat(40)}`,
             },
           }),
           lockfile: "",
           workflows: Array.from({ length: n }, (_, i) => ({
             file: `w${String(i)}.yml`,
-            text: workflow(i),
+            text: getWorkflow(i),
           })),
         },
       }),
       run: ({ input }) => checkPins(input),
     }),
-    fn({
+    getFn({
       id: "judge-engine-matrix",
       name: "judgeEngineMatrix",
       why: "Decides whether the declared Node range is exercised by CI, on every contract run.",
@@ -271,10 +296,10 @@ export default defineSuite({
       complexityReason: "It reads the tested versions out of each workflow and merges them.",
       unit: "workflow files",
       shape: "one three-version matrix per file",
-      setup: (n) => ({ workflows: Array.from({ length: n }, (_, i) => workflow(i)) }),
+      setup: (n) => ({ workflows: Array.from({ length: n }, (_, i) => getWorkflow(i)) }),
       run: ({ workflows }) => judgeEngineMatrix({ engines: { node: ">=18" } }, workflows),
     }),
-    fn({
+    getFn({
       id: "validate-scorecard-workflows",
       name: "validateScorecardWorkflows",
       why: "Checks the Scorecard workflow publishes its result, on every contract run.",
@@ -285,12 +310,12 @@ export default defineSuite({
       setup: (n) => ({
         workflows: Array.from({ length: n }, (_, i) => ({
           name: `s${String(i)}.yml`,
-          text: scorecard(i),
+          text: getScorecard(i),
         })),
       }),
       run: ({ workflows }) => validateScorecardWorkflows(workflows),
     }),
-    fn({
+    getFn({
       id: "resolve-pages",
       name: "resolvePages",
       why: "Finds the pages the accessibility scan will open, before the slow part starts.",
@@ -299,10 +324,10 @@ export default defineSuite({
       unit: "pages",
       shape: "flat folder of HTML pages",
       disk: true,
-      setup: (n) => ({ dir: fixture("pages", n, writePages) }),
+      setup: (n) => ({ dir: getFixture("pages", n, writePages) }),
       run: ({ dir }) => resolvePages(dir),
     }),
-    fn({
+    getFn({
       id: "inspect-managed",
       name: "inspectManaged",
       why: "Compares every file this package owns in a consumer with the standard, on every contract run and every `sync`.",
@@ -312,17 +337,19 @@ export default defineSuite({
       unit: "files in the package (not read)",
       shape: "a package with no managed files yet (all missing)",
       disk: true,
-      setup: () => ({ dir: fixture("managed", 0, (d) => put(d, "package.json", '{"name":"x"}')) }),
+      setup: () => ({
+        dir: getFixture("managed", 0, (d) => put(d, "package.json", '{"name":"x"}')),
+      }),
       run: ({ dir }) =>
         inspectManaged({
           cwd: dir,
-          packageRoot,
+          packageRoot: PACKAGE_ROOT,
           pins: { ipcRef: "v0.1.0", ipcSha: "a".repeat(40) },
         }),
     }),
-    fn({
+    getFn({
       id: "glob-to-regexp",
-      name: "globToRegExp",
+      name: "convertGlobToRegExp",
       why: "Compiles every include and exclude pattern of the build tooling that consumers carry (`runtime/glob.ts`); it runs once per pattern per build.",
       expectedComplexity: "linear",
       complexityReason:
@@ -332,22 +359,22 @@ export default defineSuite({
       setup: (n) => ({
         pattern: Array.from({ length: n }, (_, i) => (i % 2 === 0 ? "a*" : "**")).join("/"),
       }),
-      run: ({ pattern }) => glob.globToRegExp(pattern),
+      run: ({ pattern }) => GLOB.convertGlobToRegExp(pattern),
     }),
-    fn({
+    getFn({
       id: "display-path",
-      name: "displayPath",
+      name: "formatDisplayPath",
       why: "Formats every path the tooling prints, so it runs once per reported finding.",
       expectedComplexity: "linear",
       complexityReason: "It normalizes and compares the path's characters against the root.",
       unit: "path segments",
       shape: "a path n directories deep under the root",
       setup: (n) => ({ file: `/repo/${Array.from({ length: n }, () => "d").join("/")}/f.ts` }),
-      run: ({ file }) => display.displayPath("/repo", file),
+      run: ({ file }) => DISPLAY.formatDisplayPath("/repo", file),
     }),
-    fn({
+    getFn({
       id: "is-generated-file",
-      name: "isGeneratedFile",
+      name: "getIsGeneratedFile",
       why: "Decides for every file a generator is about to overwrite whether it is its own output, so a hand-written file is never clobbered.",
       expectedComplexity: "constant",
       complexityReason:
@@ -359,16 +386,16 @@ export default defineSuite({
           { length: n },
           (_, i) => `export const v${String(i)} = ${String(i)}`,
         ).join("\n"),
-        banner: bannerModule.createGeneratedBanner(() => ({
+        banner: BANNER_MODULE.createGeneratedBanner(() => ({
           product: "x",
           guideUrl: "https://example.com",
           cliCommand: "npx x",
           reportRegenerateHint: "run the report script",
         })),
       }),
-      run: ({ banner, content }) => banner.isGeneratedFile(content),
+      run: ({ banner, content }) => banner.getIsGeneratedFile(content),
     }),
-    fn({
+    getFn({
       id: "read-adoption",
       name: "readAdoption",
       why: "Reads the adoption record on every contract run to decide which failures are advisory.",
@@ -379,7 +406,7 @@ export default defineSuite({
       shape: "a valid, unexpired record",
       disk: true,
       setup: (n) => ({
-        dir: fixture("adoption", n, (d, count) =>
+        dir: getFixture("adoption", n, (d, count) =>
           put(
             d,
             ".repo-contract/adoption.json",
@@ -394,9 +421,9 @@ export default defineSuite({
       }),
       run: ({ dir }) => readAdoption(dir),
     }),
-    fn({
+    getFn({
       id: "ruleset-covers-branch",
-      name: "rulesetCoversBranch",
+      name: "getRulesetCoversBranch",
       why: "Decides whether a repository's ruleset guards the default branch, once per ruleset the BranchProtection check reads.",
       expectedComplexity: "linear",
       complexityReason:
@@ -410,41 +437,41 @@ export default defineSuite({
           },
         },
       }),
-      run: ({ ruleset }) => rulesetCoversBranch(ruleset, "main"),
+      run: ({ ruleset }) => getRulesetCoversBranch(ruleset, "main"),
     }),
-    fn({
-      id: "linkinator-args",
-      name: "linkinatorArgs",
-      why: "Builds the link checker's command line once per DocsLinks run.",
+    getFn({
+      id: "linkinator-options",
+      name: "getLinkinatorOptions",
+      why: "Builds the link checker's options, with its request allowlist, once per DocsLinks run.",
       expectedComplexity: "constant",
-      complexityReason: "It assembles a fixed list of arguments from a few options.",
+      complexityReason:
+        "It spreads the crawl settings into one object with a fixed set of defaults.",
       unit: "documents (not read)",
       shape: "the default crawl",
       setup: () => ({}),
-      run: () => linkinatorArgs(["README.md", "--recurse", "--markdown"]),
+      run: () =>
+        getLinkinatorOptions(
+          { path: ["README.md"], recurse: true, markdown: true },
+          5173,
+          () => {},
+        ),
     }),
-    fn({
+    getFn({
       id: "complexity-gains",
-      name: "complexityGains",
+      name: "getComplexityGains",
       why: "Compares every benchmark group's measured growth with the last release's, on every contract run that has benchmark results.",
       expectedComplexity: "constant",
       complexityReason:
         "Its input is one suite's results, whose group count is fixed by the suite and not by the size of the repository.",
-      unit: "suites (the committed results of this package are the input)",
-      shape: "this package's own committed results, compared with themselves",
-      disk: true,
-      setup: () => {
-        const results = JSON.parse(
-          readFileSync(
-            path.join(packageRoot, "benchmarks/performance-checks/results.json"),
-            "utf8",
-          ),
-        )
-        return { results }
-      },
-      run: ({ results }) => complexityGains("performance-checks", results, results),
+      unit: "suites (one results document with the performance-checks suite's groups is the input)",
+      shape:
+        "a results document built in the run with every group of the performance-checks suite, compared with itself",
+      // Built here and not read from benchmarks/performance-checks/results.json: that file exists only after a
+      // benchmark run, so reading it made this benchmark depend on an earlier run.
+      setup: () => ({ results: getChecksSuiteResults() }),
+      run: ({ results }) => getComplexityGains("performance-checks", results, results),
     }),
-    fn({
+    getFn({
       id: "find-regions",
       name: "findRegions",
       why: "Finds every generated region in a document, for each document `generate` and the GeneratedRegions check read.",
@@ -452,10 +479,10 @@ export default defineSuite({
       complexityReason: "It reads each line once and matches it against the begin and end markers.",
       unit: "regions in the document",
       shape: "a region every four lines",
-      setup: (n) => ({ text: regionText(n) }),
+      setup: (n) => ({ text: getRegionText(n) }),
       run: ({ text }) => findRegions(text),
     }),
-    fn({
+    getFn({
       id: "replace-regions",
       name: "replaceRegions",
       why: "Rewrites every generated region of a document in one pass when `generate` runs.",
@@ -464,14 +491,14 @@ export default defineSuite({
       unit: "regions in the document",
       shape: "a region every four lines",
       setup: (n) => {
-        const text = regionText(n)
+        const text = getRegionText(n)
         return { text, regions: findRegions(text).regions }
       },
       run: ({ text, regions }) => replaceRegions(text, regions, (name) => `new ${name}`),
     }),
-    fn({
+    getFn({
       id: "entry-point-rows",
-      name: "entryPointRows",
+      name: "getEntryPointRows",
       why: "Builds the entry-point table of a package's documents from its exports and surface file, on every `generate`.",
       expectedComplexity: "linear",
       complexityReason: "It visits each published entry once and looks its description up.",
@@ -498,9 +525,9 @@ export default defineSuite({
           ),
         },
       }),
-      run: ({ pkg, surface }) => entryPointRows(pkg, surface),
+      run: ({ pkg, surface }) => getEntryPointRows(pkg, surface),
     }),
-    fn({
+    getFn({
       id: "load-tsconfig-paths",
       name: "loadTsconfigPaths",
       why: "Reads a consumer's tsconfig once per build-time scan, so every package that scans source pays it.",
@@ -510,10 +537,11 @@ export default defineSuite({
       unit: "path mappings in the tsconfig",
       shape: "wildcard mappings to one folder",
       disk: true,
-      setup: (n) => ({ dir: fixture("paths", n, writePathsProject) }),
-      run: ({ dir }) => tsconfigPaths.loadTsconfigPaths("bench", dir, undefined, memoryBuildFs),
+      setup: (n) => ({ dir: getFixture("paths", n, writePathsProject) }),
+      run: ({ dir }) =>
+        TSCONFIG_PATHS.loadTsconfigPaths({ product: "bench", root: dir, fs: MEMORY_BUILD_FS }),
     }),
-    fn({
+    getFn({
       id: "resolve-alias-import",
       name: "resolveAliasImport",
       why: "Resolves every aliased import a scan meets, so it runs once per distinct import in the scanned source.",
@@ -524,26 +552,25 @@ export default defineSuite({
       shape: "the last mapping matches; an uncached import",
       disk: true,
       setup: async (n) => {
-        const dir = fixture("paths", n, writePathsProject)
-        const { resolution } = await tsconfigPaths.loadTsconfigPaths(
-          "bench",
-          dir,
-          undefined,
-          memoryBuildFs,
-        )
+        const dir = getFixture("paths", n, writePathsProject)
+        const { resolution } = await TSCONFIG_PATHS.loadTsconfigPaths({
+          product: "bench",
+          root: dir,
+          fs: MEMORY_BUILD_FS,
+        })
         return { dir, resolution, specifier: `@a${String(n - 1)}/module` }
       },
       run: ({ dir, resolution, specifier }) =>
-        tsconfigPaths.resolveAliasImport(
+        TSCONFIG_PATHS.resolveAliasImport({
           specifier,
-          path.join(dir, "src/x.ts"),
+          importingFile: path.join(dir, "src/x.ts"),
           resolution,
-          tsconfigPaths.createAliasResolutionCache(),
-        ),
+          cache: TSCONFIG_PATHS.createAliasResolutionCache(),
+        }),
     }),
-    fn({
+    getFn({
       id: "path-mapping-options",
-      name: "pathMappingOptions",
+      name: "readPathMappingOptions",
       why: "Reads the two settings that decide whether aliases resolve, once per loaded tsconfig.",
       expectedComplexity: "constant",
       complexityReason: "It picks two fields off the options object.",
@@ -557,9 +584,9 @@ export default defineSuite({
           ),
         },
       }),
-      run: ({ options }) => tsconfigPaths.pathMappingOptions(options),
+      run: ({ options }) => TSCONFIG_PATHS.readPathMappingOptions(options),
     }),
-    fn({
+    getFn({
       id: "no-node-fs-rule",
       name: "createNoNodeFs (the lint rule)",
       why: "Runs on every import of every file the linter visits in a package that carries the rule.",
@@ -569,13 +596,18 @@ export default defineSuite({
       unit: "import declarations in the file",
       shape: "imports that are not of node:fs",
       setup: (n) => {
-        const rule = noNodeFs.createNoNodeFs({
-          docsUrl: (name) => `https://example.com/${name}`,
+        const rule = NO_NODE_FS.createNoNodeFs({
+          formatDocsUrl: (name) => `https://example.com/${name}`,
           adr: "ADR",
           guide: "GUIDE",
         })
         const visitor = rule.create(
-          { filename: "/repo/src/a.ts", options: [{ allow: [] }], report: () => undefined },
+          {
+            filename: "/repo/src/a.ts",
+            cwd: "/repo",
+            options: [{ allow: [] }],
+            report: () => undefined,
+          },
           [{ allow: [] }],
         )
         return {
@@ -588,7 +620,7 @@ export default defineSuite({
         return nodes.length
       },
     }),
-    fn({
+    getFn({
       id: "pick-compiler",
       name: "pickCompiler",
       why: "Chooses the TypeScript compiler a scanner parses with, once at import.",
@@ -597,9 +629,9 @@ export default defineSuite({
       unit: "modules loaded (not scaled)",
       shape: "the consumer's compiler has the classic API",
       setup: () => ({ load: () => ({ createSourceFile: () => undefined }) }),
-      run: ({ load }) => typescriptModule.pickCompiler(load),
+      run: ({ load }) => TYPESCRIPT_MODULE.pickCompiler(load),
     }),
-    fn({
+    getFn({
       id: "assert-compiler-api",
       name: "assertCompilerApi",
       why: "Guards every scanner entry point against a compiler that lacks the classic API.",
@@ -608,20 +640,20 @@ export default defineSuite({
       unit: "calls (not scaled)",
       shape: "a compiler with the API",
       setup: () => ({ compiler: { createSourceFile: () => undefined } }),
-      run: ({ compiler }) => compilerApi.assertCompilerApi("bench", compiler),
+      run: ({ compiler }) => COMPILER_API.assertCompilerApi("bench", compiler),
     }),
-    fn({
+    getFn({
       id: "absolute-path-from",
-      name: "absolutePathFrom",
+      name: "resolveAbsolutePath",
       why: "Turns a reported path back into an absolute one for the tooling that opens it.",
       expectedComplexity: "linear",
       complexityReason: "It resolves the path against the root, which reads each segment once.",
       unit: "path segments",
       shape: "a relative path n directories deep",
       setup: (n) => ({ file: `${Array.from({ length: n }, () => "d").join("/")}/f.ts` }),
-      run: ({ file }) => display.absolutePathFrom("/repo", file),
+      run: ({ file }) => DISPLAY.resolveAbsolutePath("/repo", file),
     }),
-    fn({
+    getFn({
       id: "banner-text",
       name: "generatedBanner, evidenceDisclaimer and evidenceProjectionNote",
       why: "Render the text every generated file carries, once per generated file.",
@@ -631,7 +663,7 @@ export default defineSuite({
       unit: "generated files (one banner each)",
       shape: "the options of a typical package",
       setup: () => ({
-        banner: bannerModule.createGeneratedBanner(() => ({
+        banner: BANNER_MODULE.createGeneratedBanner(() => ({
           product: "x",
           guideUrl: "https://example.com",
           cliCommand: "npx x",
@@ -639,9 +671,9 @@ export default defineSuite({
         })),
       }),
       run: ({ banner }) => [
-        banner.generatedBanner("ts"),
-        banner.evidenceDisclaimer(),
-        banner.evidenceProjectionNote("e.json"),
+        banner.formatGeneratedBanner("ts"),
+        banner.formatEvidenceDisclaimer(),
+        banner.formatEvidenceProjectionNote("e.json"),
         banner.reportRegenerateHint(),
       ],
     }),

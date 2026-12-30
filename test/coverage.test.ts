@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { COVERAGE_THRESHOLDS, coverage } from "../checks/coverage.js"
-import { makeContext, makeResult } from "./support.js"
+import { COVERAGE_THRESHOLDS, COVERAGE_CHECK } from "../checks/coverage.js"
+import { makeContext, makeResult, makeScopedContext } from "./support.js"
 
 let cwd: string
 
@@ -34,7 +34,7 @@ describe("coverage", () => {
       functions: { pct: 100 },
       branches: { pct: 90 },
     })
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale:
@@ -49,7 +49,7 @@ describe("coverage", () => {
       functions: { pct: 100 },
       branches: { pct: 90 },
     })
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
   })
 
@@ -61,7 +61,7 @@ describe("coverage", () => {
       functions: { pct: 100 },
       branches: { pct: 90 },
     })
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(
       `lines: 50% < ${String(COVERAGE_THRESHOLDS.lines)}% required (${shortfall.toFixed(2)} points short)`,
@@ -75,13 +75,13 @@ describe("coverage", () => {
       functions: { pct: 100 },
       branches: { pct: 90 },
     })
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "Coverage thresholds not met:",
-        "- lines: 50% < 80% required (30.00 points short)",
-        "- statements: 60% < 80% required (20.00 points short)",
+        "Coverage thresholds not met. Add tests until each metric reaches its threshold:",
+        "- lines: 50% < 80% required (30.00 points short). Add tests for the uncovered code.",
+        "- statements: 60% < 80% required (20.00 points short). Add tests for the uncovered code.",
       ].join("\n"),
     })
   })
@@ -100,7 +100,7 @@ describe("coverage", () => {
       }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale:
@@ -115,15 +115,15 @@ describe("coverage", () => {
       JSON.stringify({ total: {} }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toBe(
       [
-        "Coverage thresholds not met:",
-        "- lines: percentage missing or invalid",
-        "- statements: percentage missing or invalid",
-        "- functions: percentage missing or invalid",
-        "- branches: percentage missing or invalid",
+        "Coverage thresholds not met. Add tests until each metric reaches its threshold:",
+        "- lines: percentage missing or invalid. Add the json-summary reporter to the coverage config.",
+        "- statements: percentage missing or invalid. Add the json-summary reporter to the coverage config.",
+        "- functions: percentage missing or invalid. Add the json-summary reporter to the coverage config.",
+        "- branches: percentage missing or invalid. Add the json-summary reporter to the coverage config.",
       ].join("\n"),
     )
   })
@@ -142,13 +142,13 @@ describe("coverage", () => {
       }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "Coverage thresholds not met:",
-        "- lines: percentage missing or invalid",
-        "- statements: 50% < 80% required (30.00 points short)",
+        "Coverage thresholds not met. Add tests until each metric reaches its threshold:",
+        "- lines: percentage missing or invalid. Add the json-summary reporter to the coverage config.",
+        "- statements: 50% < 80% required (30.00 points short). Add tests for the uncovered code.",
       ].join("\n"),
     })
   })
@@ -167,7 +167,7 @@ describe("coverage", () => {
       }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("lines: percentage missing or invalid")
   })
@@ -179,7 +179,7 @@ describe("coverage", () => {
       functions: { pct: 100 },
       branches: { pct: 90 },
     })
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("lines: percentage missing or invalid")
   })
@@ -193,7 +193,7 @@ describe("coverage", () => {
       '{"total":{"lines":{"pct":1e999},"statements":{"pct":95},"functions":{"pct":100},"branches":{"pct":90}}}',
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("lines: percentage missing or invalid")
   })
@@ -207,7 +207,7 @@ describe("coverage", () => {
       }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("lines: percentage missing or invalid")
   })
@@ -215,10 +215,11 @@ describe("coverage", () => {
   it("fails when coverage-summary.json has no total section", async () => {
     mkdirSync(path.join(process.cwd(), "coverage"), { recursive: true })
     writeFileSync(path.join(process.cwd(), "coverage/coverage-summary.json"), "{}", "utf8")
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Coverage: coverage-summary.json has no `total` section.",
+      rationale:
+        "Coverage: coverage-summary.json has no `total` section. Run `npm run test:coverage` to write it again.",
     })
   })
 
@@ -229,15 +230,16 @@ describe("coverage", () => {
       JSON.stringify({ total: "not an object" }),
       "utf8",
     )
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Coverage: coverage-summary.json has no `total` section.",
+      rationale:
+        "Coverage: coverage-summary.json has no `total` section. Run `npm run test:coverage` to write it again.",
     })
   })
 
   it("warns (does not fail) when Tests already failed and produced no summary", async () => {
-    const result = await coverage.policy(
+    const result = await COVERAGE_CHECK.policy(
       makeContext(makeResult(), {
         evidence: {
           version: 1,
@@ -250,12 +252,13 @@ describe("coverage", () => {
     )
     expect(result).toEqual({
       outcome: "warn",
-      rationale: "Coverage: not evaluated, because the `Tests` run did not pass (see `Tests`).",
+      rationale:
+        "Coverage: not evaluated, because the `Tests` run did not pass (see `Tests`). Fix `Tests` first, then run the check again.",
     })
   })
 
   it("fails (not warn) when Tests exited 0 but the summary is still missing", async () => {
-    const result = await coverage.policy(
+    const result = await COVERAGE_CHECK.policy(
       makeContext(makeResult(), {
         evidence: {
           version: 1,
@@ -271,14 +274,14 @@ describe("coverage", () => {
   })
 
   it("fails when no summary exists and Tests is not known to have failed", async () => {
-    const result = await coverage.policy(makeContext(makeResult()))
+    const result = await COVERAGE_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("no coverage/coverage-summary.json")
   })
 })
 
 describe("coverage -- a narrowed run", () => {
-  const narrowed = (tests: string[]) => ({
+  const getNarrowed = (tests: string[]) => ({
     scope: {
       schemaVersion: 1 as const,
       scope: "affected" as const,
@@ -291,14 +294,14 @@ describe("coverage -- a narrowed run", () => {
   })
 
   it("does not weigh the package-wide aggregate, and says why, without reading any summary", async () => {
-    const result = await coverage.policy({
+    const result = await COVERAGE_CHECK.policy({
       ...makeContext(makeResult()),
-      ...narrowed(["test/a.test.ts", "test/b.test.ts"]),
-    } as never)
+      ...getNarrowed(["test/a.test.ts", "test/b.test.ts"]),
+    })
     expect(result).toEqual({
       outcome: "warn",
       rationale:
-        "Coverage: not evaluated: this run covers the 2 test file(s) a change affects, so the package-wide aggregate would say nothing about the package; a full run checks it.",
+        "Coverage: not evaluated: this run covers the 2 test file(s) a change affects, so the package-wide aggregate would say nothing about the package; a full run checks it. Run `internal-package-contract --scope full` to check it.",
     })
   })
 
@@ -309,10 +312,17 @@ describe("coverage -- a narrowed run", () => {
       functions: { pct: 10 },
       branches: { pct: 10 },
     })
-    const result = await coverage.policy({
-      ...makeContext(makeResult()),
-      scope: { scope: "full" },
-    } as never)
+    const result = await COVERAGE_CHECK.policy(
+      makeScopedContext(makeResult(), {
+        schemaVersion: 1,
+        scope: "full",
+        reason: "r",
+        changedFiles: [],
+        tests: ["test/a.test.ts"],
+        sources: [],
+        mutate: [],
+      }),
+    )
     expect(result.outcome).toBe("fail")
   })
 })

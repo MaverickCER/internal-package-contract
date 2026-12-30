@@ -4,34 +4,34 @@ import {
   classifyGroup,
   detectComplexityShift,
   SHIFT_MARGIN,
-  movedByMargin,
+  getMovedByMargin,
   estimateGrowthExponent,
   FIT_WINDOW,
-  fitGrowth,
+  getFitGrowth,
   MIN_R_SQUARED,
-  inputTotal,
-  snapExponentToClass,
+  getInputTotal,
+  getSnapExponentToClass,
   type TierMeasurements,
 } from "../scripts/benchmark/classify-complexity.mjs"
 
-describe("inputTotal", () => {
+describe("getInputTotal", () => {
   it("sums every finite numeric value in an inputs object, regardless of key names", () => {
-    expect(inputTotal({ contracts: 10, variables: 100 })).toBe(110)
-    expect(inputTotal({ itemCount: 2000 })).toBe(2000)
-    expect(inputTotal({ files: 10, parseWarnings: 2, extra: 5 })).toBe(17)
+    expect(getInputTotal({ contracts: 10, variables: 100 })).toBe(110)
+    expect(getInputTotal({ itemCount: 2000 })).toBe(2000)
+    expect(getInputTotal({ files: 10, parseWarnings: 2, extra: 5 })).toBe(17)
   })
 
   it("ignores non-numeric and non-finite values", () => {
-    expect(inputTotal({ a: 1, b: "not a number", c: 2 })).toBe(3)
-    expect(inputTotal({ a: Number.NaN, b: 5 })).toBe(5)
-    expect(inputTotal({ a: Number.POSITIVE_INFINITY, b: 5 })).toBe(5)
+    expect(getInputTotal({ a: 1, b: "not a number", c: 2 })).toBe(3)
+    expect(getInputTotal({ a: Number.NaN, b: 5 })).toBe(5)
+    expect(getInputTotal({ a: Number.POSITIVE_INFINITY, b: 5 })).toBe(5)
   })
 
   it("returns undefined for a missing/non-object inputs, or one with no usable numeric values", () => {
-    expect(inputTotal(undefined)).toBeUndefined()
-    expect(inputTotal(null)).toBeUndefined()
-    expect(inputTotal({})).toBeUndefined()
-    expect(inputTotal({ a: "x" })).toBeUndefined()
+    expect(getInputTotal(undefined)).toBeUndefined()
+    expect(getInputTotal(null)).toBeUndefined()
+    expect(getInputTotal({})).toBeUndefined()
+    expect(getInputTotal({ a: "x" })).toBeUndefined()
   })
 })
 
@@ -72,7 +72,7 @@ describe("buildSizeSeries", () => {
   })
 })
 
-describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic series)", () => {
+describe("estimateGrowthExponent + getSnapExponentToClass (ground-truth synthetic series)", () => {
   it("doubling medianMs when input size doubles is linear (exponent exactly 1)", () => {
     const series = [
       { size: 100, medianMs: 1 },
@@ -80,7 +80,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     ]
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(1, 10)
-    expect(snapExponentToClass(exponent!)).toBe("linear")
+    expect(getSnapExponentToClass(exponent!)).toBe("linear")
   })
 
   it("quadrupling medianMs when input size doubles is quadratic (exponent exactly 2)", () => {
@@ -90,7 +90,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     ]
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(2, 10)
-    expect(snapExponentToClass(exponent!)).toBe("quadratic")
+    expect(getSnapExponentToClass(exponent!)).toBe("quadratic")
   })
 
   it("flat medianMs across growing size is constant (exponent exactly 0)", () => {
@@ -101,7 +101,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     ]
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(0, 10)
-    expect(snapExponentToClass(exponent!)).toBe("constant")
+    expect(getSnapExponentToClass(exponent!)).toBe("constant")
   })
 
   it("a realistic O(log n) series (medianMs = ln(size) across a 10/100/1000 ladder) classifies as logarithmic", () => {
@@ -116,7 +116,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     const series = sizes.map((size) => ({ size, medianMs: Math.log(size) }))
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(0.2385606273598312, 10)
-    expect(snapExponentToClass(exponent!)).toBe("logarithmic")
+    expect(getSnapExponentToClass(exponent!)).toBe("logarithmic")
   })
 
   it("a realistic O(n log n) series (medianMs = size * ln(size)) classifies as linearithmic", () => {
@@ -124,7 +124,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     const series = sizes.map((size) => ({ size, medianMs: size * Math.log(size) }))
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(1.238560627359831, 10)
-    expect(snapExponentToClass(exponent!)).toBe("linearithmic")
+    expect(getSnapExponentToClass(exponent!)).toBe("linearithmic")
   })
 
   it("a series far worse than quadratic (medianMs = size^4) classifies as cubic-or-worse", () => {
@@ -134,7 +134,7 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
     ]
     const exponent = estimateGrowthExponent(series)
     expect(exponent).toBeCloseTo(4, 10)
-    expect(snapExponentToClass(exponent!)).toBe("cubic-or-worse")
+    expect(getSnapExponentToClass(exponent!)).toBe("cubic-or-worse")
   })
 
   it("returns null for fewer than 2 points", () => {
@@ -152,21 +152,21 @@ describe("estimateGrowthExponent + snapExponentToClass (ground-truth synthetic s
   })
 })
 
-describe("snapExponentToClass tie-breaking", () => {
+describe("getSnapExponentToClass tie-breaking", () => {
   it("an exact midpoint between constant(0) and logarithmic(0.3) -- 0.15 -- breaks toward the lower/simpler class (constant)", () => {
-    expect(snapExponentToClass(0.15)).toBe("constant")
+    expect(getSnapExponentToClass(0.15)).toBe("constant")
   })
 
   it("an exact midpoint between quadratic(2) and cubic-or-worse(3) -- 2.5 -- breaks toward the lower/simpler class (quadratic)", () => {
-    expect(snapExponentToClass(2.5)).toBe("quadratic")
+    expect(getSnapExponentToClass(2.5)).toBe("quadratic")
   })
 
   it("a near-tie just above the midpoint snaps to the higher class", () => {
-    expect(snapExponentToClass(2.50001)).toBe("cubic-or-worse")
+    expect(getSnapExponentToClass(2.50001)).toBe("cubic-or-worse")
   })
 
   it("a near-tie just below the midpoint snaps to the lower class", () => {
-    expect(snapExponentToClass(2.49999)).toBe("quadratic")
+    expect(getSnapExponentToClass(2.49999)).toBe("quadratic")
   })
 })
 
@@ -228,11 +228,11 @@ describe("detectComplexityShift", () => {
     // 10 sizes; the exponent is 1.13 (linearithmic) before and about 1.03 (linear) after: 0.1 of movement,
     // which is run-to-run noise, not a change in the algorithm.
     const sizes = [20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]
-    const tiers = (exponent: number) =>
+    const getTiers = (exponent: number) =>
       Object.fromEntries(
         sizes.map((n) => [`n${String(n)}`, { medianMs: n ** exponent / 1e4, inputs: { n } }]),
       )
-    const shift = detectComplexityShift(tiers(1.13), tiers(1.03))
+    const shift = detectComplexityShift(getTiers(1.13), getTiers(1.03))
     expect(shift.previousClass).toBe("linearithmic")
     expect(shift.currentClass).toBe("linear")
     expect(shift.shifted).toBe(false)
@@ -242,18 +242,18 @@ describe("detectComplexityShift", () => {
   })
 
   it("counts a move of exactly the margin, in either direction, and nothing smaller", () => {
-    expect(movedByMargin(1, 1 + SHIFT_MARGIN)).toBe(true)
-    expect(movedByMargin(1 + SHIFT_MARGIN, 1)).toBe(true)
-    expect(movedByMargin(1, 1 + SHIFT_MARGIN - 0.01)).toBe(false)
+    expect(getMovedByMargin(1, 1 + SHIFT_MARGIN)).toBe(true)
+    expect(getMovedByMargin(1 + SHIFT_MARGIN, 1)).toBe(true)
+    expect(getMovedByMargin(1, 1 + SHIFT_MARGIN - 0.01)).toBe(false)
   })
 
   it("does not flag a large exponent move that stays inside one class", () => {
     const sizes = [20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]
-    const tiers = (exponent: number) =>
+    const getTiers = (exponent: number) =>
       Object.fromEntries(
         sizes.map((n) => [`n${String(n)}`, { medianMs: n ** exponent / 1e4, inputs: { n } }]),
       )
-    const shift = detectComplexityShift(tiers(1.7), tiers(2.4))
+    const shift = detectComplexityShift(getTiers(1.7), getTiers(2.4))
     expect(shift.previousClass).toBe("quadratic")
     expect(shift.currentClass).toBe("quadratic")
     expect(shift.shifted).toBe(false)
@@ -261,12 +261,14 @@ describe("detectComplexityShift", () => {
 
   it("flags a shift once the exponent has moved by the margin and the class changed", () => {
     const sizes = [20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]
-    const tiers = (exponent: number) =>
+    const getTiers = (exponent: number) =>
       Object.fromEntries(
         sizes.map((n) => [`n${String(n)}`, { medianMs: n ** exponent / 1e4, inputs: { n } }]),
       )
-    expect(detectComplexityShift(tiers(1.0), tiers(1.0 + SHIFT_MARGIN + 0.1)).shifted).toBe(true)
-    expect(detectComplexityShift(tiers(1.0), tiers(2.0)).shifted).toBe(true)
+    expect(detectComplexityShift(getTiers(1.0), getTiers(1.0 + SHIFT_MARGIN + 0.1)).shifted).toBe(
+      true,
+    )
+    expect(detectComplexityShift(getTiers(1.0), getTiers(2.0)).shifted).toBe(true)
   })
 
   it("does not flag a shift when both classifications agree", () => {
@@ -306,61 +308,61 @@ describe("detectComplexityShift", () => {
   })
 })
 
-describe("fitGrowth() and the asymptotic fit", () => {
+describe("getFitGrowth() and the asymptotic fit", () => {
   const ladder = [20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240]
-  const tiers = (cost: (n: number) => number): TierMeasurements =>
+  const getTiers = (cost: (n: number) => number): TierMeasurements =>
     Object.fromEntries(ladder.map((n) => [`n${String(n)}`, { medianMs: cost(n), inputs: { n } }]))
 
   it("fits only the largest sizes once the ladder is longer than the window", () => {
     expect(FIT_WINDOW).toBe(5)
     const series = ladder.map((size) => ({ size, medianMs: size }))
-    expect(fitGrowth(series)?.points).toBe(FIT_WINDOW)
-    expect(fitGrowth(series.slice(0, 4))?.points).toBe(4)
+    expect(getFitGrowth(series)?.points).toBe(FIT_WINDOW)
+    expect(getFitGrowth(series.slice(0, 4))?.points).toBe(4)
   })
 
   it("reports a function that is linear for large inputs as linear despite a large fixed per-call cost", () => {
     // 0.5 ms of fixed overhead plus 0.001 ms per item: a single power law across all ten sizes reads this
     // as sub-linear ("logarithmic") because the overhead dominates the small end.
-    const cost = (n: number) => 0.5 + 0.001 * n
+    const getCost = (n: number) => 0.5 + 0.001 * n
     const wholeLadder = estimateGrowthExponent(
-      ladder.map((size) => ({ size, medianMs: cost(size) })),
+      ladder.map((size) => ({ size, medianMs: getCost(size) })),
     )
     expect(wholeLadder).toBeLessThan(0.7)
-    expect(classifyGroup(tiers(cost)).complexityClass).toBe("linear")
+    expect(classifyGroup(getTiers(getCost)).complexityClass).toBe("linear")
   })
 
   it("classifies quadratic and constant series correctly, with their fit quality", () => {
-    const quadratic = classifyGroup(tiers((n) => (n * n) / 1e6))
+    const quadratic = classifyGroup(getTiers((n) => (n * n) / 1e6))
     expect(quadratic.complexityClass).toBe("quadratic")
     expect(quadratic.rSquared).toBeCloseTo(1, 6)
-    const constant = classifyGroup(tiers(() => 0.05))
+    const constant = classifyGroup(getTiers(() => 0.05))
     expect(constant.complexityClass).toBe("constant")
   })
 
   it("treats noise around a flat line as flat (constant), whatever its R-squared", () => {
-    const noisy = classifyGroup(tiers((n) => 0.05 * (1 + 0.2 * Math.sin(n))))
+    const noisy = classifyGroup(getTiers((n) => 0.05 * (1 + 0.2 * Math.sin(n))))
     expect(noisy.complexityClass).toBe("constant")
   })
 
   it("gives no class, saying why, when the cost moves but not along a power law", () => {
     // A cliff: flat, then 50x at the largest size (a cache or GC cliff), not a growth rate.
-    const cliff = classifyGroup(tiers((n) => (n < 5000 ? 1 : n < 10000 ? 1.05 : 50)))
+    const cliff = classifyGroup(getTiers((n) => (n < 5000 ? 1 : n < 10000 ? 1.05 : 50)))
     expect(MIN_R_SQUARED).toBe(0.8)
     expect(cliff.complexityClass).toBeNull()
     expect(cliff).toMatchObject({ reason: "poor-fit" })
     expect(cliff.rSquared).toBeLessThan(MIN_R_SQUARED)
   })
 
-  it("fitGrowth is null with no size variation, and R-squared is 1 for a perfectly flat series", () => {
-    expect(fitGrowth([{ size: 10, medianMs: 1 }])).toBeNull()
+  it("getFitGrowth is null with no size variation, and R-squared is 1 for a perfectly flat series", () => {
+    expect(getFitGrowth([{ size: 10, medianMs: 1 }])).toBeNull()
     expect(
-      fitGrowth([
+      getFitGrowth([
         { size: 10, medianMs: 1 },
         { size: 10, medianMs: 2 },
       ]),
     ).toBeNull()
     expect(
-      fitGrowth([
+      getFitGrowth([
         { size: 10, medianMs: 2 },
         { size: 20, medianMs: 2 },
       ]),

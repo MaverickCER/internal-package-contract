@@ -1,17 +1,22 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `BenchmarkCoverage`: every public function with several inputs is benchmarked across all of them.
  *
  * Reads: the API the branch ships, which lists the public functions and their signatures. Each
  * target under `.repo-contract/api-contract/`, at any depth, comes from the `current.*` files
  * ApiContract writes on every run. A target with no `current.*` falls back to its committed
- * `baseline.*`. So it runs after `ApiContract`. Then each suite's committed `results.json`, whose
- * `analysis.coverage` says what the benchmark swept, varied, held fixed or left out, and why. Both
- * through `scripts/check-benchmark-coverage.mjs` and `scripts/benchmark/coverage/scan.mjs`. Nothing
- * is measured and no build is needed.
+ * `baseline.*`. So it runs after `ApiContract`. Then each suite's own `suite.mjs`, which imports the
+ * built package and says what each benchmark swept, varied, held fixed or left out, and why. Committed
+ * results lag a suite edited since, so a suite's `results.json` (`analysis.coverage`) is read only
+ * for a suite folder with no `suite.mjs`. Both through `scripts/check-benchmark-coverage.mjs` and
+ * `scripts/benchmark/coverage/scan.mjs`. Nothing is measured.
  *
- * Fails on a function, or one of its inputs, that no benchmark accounts for. Fails when a suite's
- * results predate `analysis.coverage`; `benchmark --render` rewrites them without measuring. Never
- * warns. Passes with no API target: there are no public functions to cover.
+ * Fails on a function, or one of its inputs, that no benchmark accounts for. Fails on any `suite.mjs`
+ * that cannot be loaded, such as one `defineSuite` refuses, with or without an API target; its results
+ * never stand in for it. Fails when a suite read from its results has results that predate
+ * `analysis.coverage`; `benchmark --render` rewrites them without measuring. Never warns. Otherwise
+ * passes with no API target: there are no public functions to cover.
  *
  * Exceptions: none in a registry. A function is listed under the suite's `notBenchmarked` with the
  * reason.
@@ -20,23 +25,23 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-benchmark-coverage.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-benchmark-coverage.mjs")
 
 interface CoverageReport {
   readonly ok: boolean
   readonly state: "no-api" | "no-coverage" | "checked"
   readonly suites: readonly string[]
   readonly functions: number
-  readonly findings: readonly { readonly message: string }[]
-  readonly stale: readonly string[]
+  readonly findings?: readonly { readonly kind?: string; readonly message: string }[]
+  readonly stale?: readonly string[]
 }
 
 /** @returns the `BenchmarkCoverage` check. */
-export function benchmarkCoverageCheck(): CheckDefinitionConfig {
+export function createBenchmarkCoverageCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<CoverageReport>(
@@ -45,7 +50,22 @@ export function benchmarkCoverageCheck(): CheckDefinitionConfig {
         "BenchmarkCoverage:",
       )
       if (!envelope.ok) return envelope.result
-      const { state, suites, functions, findings, stale } = envelope.value
+      const { state, suites, functions, findings = [], stale = [] } = envelope.value
+      // A suite.mjs that cannot be loaded is reported in every state: its committed results never stand in for it.
+      const unloadable = findings.filter((finding) => finding.kind === "unloadable")
+      if (state !== "checked" && unloadable.length > 0) {
+        return {
+          outcome: "fail",
+          rationale: [
+            `BenchmarkCoverage: ${String(unloadable.length)} benchmark suite(s) could not be loaded. Fix each so \`node --input-type=module -e 'await import("./benchmarks/<name>/suite.mjs")'\` loads it:`,
+            ...unloadable.map((finding) => `- ${finding.message}`),
+            ...stale.map(
+              (suite) =>
+                `- benchmarks/${suite}/results.json does not say what it covers: re-render it with \`benchmark --render\``,
+            ),
+          ].join("\n"),
+        }
+      }
       if (state === "no-api") {
         return {
           outcome: "pass",
@@ -66,7 +86,7 @@ export function benchmarkCoverageCheck(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            `BenchmarkCoverage: ${String(findings.length)} gap(s) between the public functions that take several inputs and the benchmarks that cover them:`,
+            `BenchmarkCoverage: ${String(findings.length)} gap(s) between the public functions that take several inputs and the benchmarks that cover them. Add a benchmark for each, or record why it is not covered:`,
             ...findings.map((finding) => `- ${finding.message}`),
           ].join("\n"),
         }

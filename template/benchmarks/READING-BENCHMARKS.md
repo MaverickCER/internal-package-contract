@@ -120,7 +120,7 @@ What the numbers **are** good for:
   run-to-run noise.
 - **Shape, not only level**. A change in growth class (O(n) becoming O(n²)) is a much bigger signal
   than a 15% shift in a timing. It is also far less sensitive to the machine than a time is, because it
-  is a ratio between sizes on the same run. It still assumes the same sizes, workload and runtime.
+  is a ratio between sizes on the same run. It assumes the same sizes, workload and runtime.
 - **Relative cost between functions**. Which function dominates the overhead is usually the same on
   any machine, even when the absolute times are not.
 - **Order of magnitude**. Microseconds, milliseconds or seconds per operation: that distinction is
@@ -138,8 +138,8 @@ What the numbers **are** good for:
   noisier than either. The history page therefore shows it for reading only and gives it no complexity
   class. The pull-request summary does not report a class shift for it. Read the baseline and
   with-package groups, and the "What the package adds" table, instead.
-- **A relative cost is still a measurement.** Dividing by the baseline removes much of the machine,
-  not all of it. Compilation, garbage collection and contention on the runner still move it. Below the
+- **A relative cost is a measurement.** Dividing by the baseline removes much of the machine,
+  not all of it. Compilation, garbage collection and contention on the runner move it. Below the
   timer-noise floor the percentage is not shown.
 - **One run per commit is not a repeat.** The history holds one measurement for each recorded commit.
   A trend is more convincing than a point; a single point moving is ordinary noise.
@@ -173,8 +173,8 @@ If a section reads as vague, that is a documentation bug: open an issue or fix i
 ## History, pull requests and the history page
 
 When a pull request touches benchmarked code, CI re-runs the suite and posts a summary. The summary shows
-the end-to-end change first, then any function whose growth class shifted, then ordinary timing movements
-beyond their thresholds. Three gates can fail the run. None of them compares a raw time with another run's,
+first any function whose growth class shifted, then the result of the gates. After those come each example's
+end-to-end change and the timing movements beyond their thresholds. Three gates can fail the run. None of them compares a raw time with another run's,
 because two runs are on different machines.
 
 Two compare the measured growth class, which describes the shape of the curve and not the speed of the

@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The mutation badge a package publishes beside its coverage badge, and the details file beside it.
 //
-//   node node_modules/internal-package-contract/scripts/run-mutation-badge.mjs [--report reports/mutation/mutation.json] [--out docs/mutation-badge.json]
+//   node node_modules/@maverickcer/internal-package-contract/scripts/run-mutation-badge.mjs [--report reports/mutation/mutation.json] [--out docs/mutation-badge.json]
 //
 // Reads a Stryker JSON report. The score is the share of applicable mutants the tests detect. Killed,
 // RuntimeError and CompileError count as detected. Ignored mutants leave the denominator. Survived, NoCoverage
@@ -10,10 +12,11 @@
 // does a report with no applicable mutant. An unknown argument exits 2. This is a publishing helper, not a
 // contract check: the `Mutation` check, not this badge, decides whether a score is acceptable.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 import { MUTATION_MEANING } from "./meaning.mjs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 const DETECTED = new Set(["Killed", "RuntimeError", "CompileError"])
 const APPLICABLE = new Set([...DETECTED, "Survived", "NoCoverage", "Timeout"])
@@ -24,7 +27,7 @@ const USAGE =
  * @param {{ files?: Record<string, { mutants?: { status: string }[] }> }} report - a Stryker JSON report.
  * @returns {number | undefined} the score in percent, or undefined when no mutant was applicable.
  */
-export function mutationScore(report) {
+export function getMutationScore(report) {
   // Stryker disable next-line ArrayDeclaration: equivalent -- an element without a recognised status is filtered out below.
   const mutants = Object.values(report.files ?? {}).flatMap((file) => file.mutants ?? [])
   const applicable = mutants.filter((mutant) => APPLICABLE.has(mutant.status))
@@ -38,7 +41,7 @@ export function mutationScore(report) {
  * @param {number} percent
  * @returns {{ schemaVersion: 1, label: string, message: string, color: string }} a shields.io endpoint badge.
  */
-export function mutationBadge(percent) {
+export function getMutationBadge(percent) {
   const color = percent >= 95 ? "brightgreen" : percent >= 80 ? "yellow" : "red"
   return {
     schemaVersion: 1,
@@ -50,12 +53,12 @@ export function mutationBadge(percent) {
 
 /**
  * @param {{ files?: Record<string, { mutants?: { status: string }[] }> }} report - a Stryker JSON report.
- * @param {number} percent - the score {@link mutationScore} gave it.
+ * @param {number} percent - the score {@link getMutationScore} gave it.
  * @returns {object} the same score, what it is, and how many mutants of each status it is made of.
  */
-export function mutationDetails(report, percent) {
+export function getMutationDetails(report, percent) {
   /** @type {Record<string, number>} */
-  const byStatus = {}
+  const byStatus = Object.create(null)
   for (const file of Object.values(report.files ?? {})) {
     for (const mutant of file.mutants ?? [])
       byStatus[mutant.status] = (byStatus[mutant.status] ?? 0) + 1
@@ -80,7 +83,7 @@ export function mutationDetails(report, percent) {
  * @param {string} badge - where the badge is written.
  * @returns {string} where its details go, beside it: `mutation-badge.json` has `mutation.json`, and any other name gets `.details.json`.
  */
-export function detailsPathOf(badge) {
+export function getDetailsPathOf(badge) {
   return /-badge\.json$/.test(badge)
     ? badge.replace(/-badge\.json$/, ".json")
     : badge.replace(/(?:\.json)?$/, ".details.json")
@@ -95,8 +98,12 @@ function parseArgs(argv) {
   // An iterator, so a flag takes the next argument as its value without an index to advance.
   const items = argv[Symbol.iterator]()
   for (const arg of items) {
-    if (arg === "--report" || arg === "--out") args[arg.slice(2)] = items.next().value
-    else args.errors.push(arg)
+    if (arg === "--report" || arg === "--out") {
+      const next = items.next()
+      // A flag with nothing after it is refused, not read as a path of `undefined`.
+      if (next.done === true) args.errors.push(`${arg} needs a path after it`)
+      else args[arg.slice(2)] = next.value
+    } else args.errors.push(`unknown argument: ${arg}`)
   }
   return args
 }
@@ -104,13 +111,13 @@ function parseArgs(argv) {
 /**
  * @param {readonly string[]} argv
  * @param {string} cwd - the package root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @returns {number} the exit code.
  */
 export function run(argv, cwd, io) {
   const args = parseArgs(argv)
   if (args.errors.length > 0) {
-    io.err(`[mutation-badge] unknown argument: ${args.errors[0]}\n${USAGE}`)
+    io.writeError(`[mutation-badge] ${args.errors[0]}\n${USAGE}`)
     return 2
   }
   const reportPath = path.resolve(cwd, args.report)
@@ -118,24 +125,24 @@ export function run(argv, cwd, io) {
   try {
     report = JSON.parse(readFileSync(reportPath).toString())
   } catch {
-    io.err(
+    io.writeError(
       `[mutation-badge] ${args.report} is missing or not JSON. Run the mutation suite first, so the badge is never written from nothing.\n`,
     )
     return 1
   }
-  const percent = mutationScore(report)
+  const percent = getMutationScore(report)
   if (percent === undefined) {
-    io.err(
+    io.writeError(
       `[mutation-badge] ${args.report} has no applicable mutants, so there is nothing to score.\n`,
     )
     return 1
   }
   const outPath = path.resolve(cwd, args.out)
   mkdirSync(path.dirname(outPath), { recursive: true })
-  writeFileSync(outPath, `${JSON.stringify(mutationBadge(percent), null, 2)}\n`)
-  const detailsPath = detailsPathOf(outPath)
-  writeFileSync(detailsPath, `${JSON.stringify(mutationDetails(report, percent), null, 2)}\n`)
-  io.out(
+  writeFileAtomic(outPath, `${JSON.stringify(getMutationBadge(percent), null, 2)}\n`)
+  const detailsPath = getDetailsPathOf(outPath)
+  writeFileAtomic(detailsPath, `${JSON.stringify(getMutationDetails(report, percent), null, 2)}\n`)
+  io.writeOut(
     `[mutation-badge] wrote ${args.out} and ${path.relative(path.resolve(cwd), detailsPath).split(path.sep).join("/")} (${percent.toFixed(1)}%)\n`,
   )
   return 0

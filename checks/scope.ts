@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * How a policy learns that the run was narrowed to what a change affects (`--scope affected`). The
  * run loop hands every policy the scope document as `ctx.scope`. `Tests`, `Coverage`, `Crap` and
@@ -13,7 +15,7 @@ import type { ScopeDocument } from "../scripts/affected-scope.mjs"
  * @param ctx - the context a policy was called with.
  * @returns the scope when the run was narrowed to what a change affects, otherwise `undefined`.
  */
-export function narrowedScope(ctx: object): ScopeDocument | undefined {
+export function readNarrowedScope(ctx: object): ScopeDocument | undefined {
   const { scope } = ctx as { scope?: ScopeDocument }
   return scope?.scope === "affected" ? scope : undefined
 }

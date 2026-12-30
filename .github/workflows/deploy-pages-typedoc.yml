@@ -38,9 +38,14 @@ on:
         type: string
         default: ""
       node-version:
+        description: The Node version the site is built with.
         required: false
         type: string
         default: "22"
+
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
 
 jobs:
   deploy:

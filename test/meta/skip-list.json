@@ -1,0 +1,117 @@
+[
+  {
+    "file": "test/actionlint-export.test.ts",
+    "title": "runs as a script: `-version` reaches actionlint, and its code comes back",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/actionlint-shellcheck.test.ts",
+    "title": "does not take a file the system cannot run as found",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/actionlint.test.ts",
+    "title": "keeps the unpacked tar.gz binary executable",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/check-branch-protection.test.ts",
+    "title": "check-branch-protection.mjs",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/code-scanning-alerts.test.ts",
+    "title": "code-scanning-alerts.mjs",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/hooks.test.ts",
+    "title": "are executable",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/network-guard-exact.test.ts",
+    "title": "the one-day cache",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/network-guard.test.ts",
+    "title": "the one-day cache",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/run-lock.test.ts",
+    "title": "releases the lock on %s, then lets the signal end the process",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/security-dev-deps.test.ts",
+    "title": "audits the whole tree and the production tree and prints both",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/security-dev-deps.test.ts",
+    "title": "reports an audit that could not reach the registry, so the check fails",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/security-dev-deps.test.ts",
+    "title": "reports output that is not JSON as an error, not a crash",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/smoke-floor.test.ts",
+    "title": "smoke-floor in a consumer",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/socket-package-score.test.ts",
+    "title": "socket-package-score.mjs",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/socket-score-cache-exact.test.ts",
+    "title": "alias POSIX_ONLY",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/socket-score-cache.test.ts",
+    "title": "getIsTrustedDir()",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/socket-score-cache.test.ts",
+    "title": "readCached() / writeCached()",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/spawn-injection.test.ts",
+    "title": "refuses a changed file whose name a command line would read",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/typedoc-config-check.test.ts",
+    "title": "reports a configuration it may not read, rather than failing on it",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/unit/coderabbitai/review-exact.test.ts",
+    "title": "reports a registry it can read but not write back, keeping the findings",
+    "condition": "process.getuid?.() === 0 || process.platform === \"win32\""
+  },
+  {
+    "file": "test/workspaces.test.ts",
+    "title": "opens no folder deeper than a pattern reaches, and never .git",
+    "condition": "process.platform === \"win32\" || process.getuid?.() === 0"
+  },
+  {
+    "file": "test/write-file-atomic.test.ts",
+    "title": "keeps an existing file's mode",
+    "condition": "process.platform === \"win32\""
+  },
+  {
+    "file": "test/write-file-atomic.test.ts",
+    "title": "sets the mode it is given",
+    "condition": "process.platform === \"win32\""
+  }
+]

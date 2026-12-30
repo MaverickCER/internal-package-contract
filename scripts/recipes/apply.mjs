@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // `internal-package-contract add`: runs a recipe against the current directory.
 //
 //   internal-package-contract add export <name>            write the files
@@ -10,10 +12,11 @@
 // with the package's own Prettier when it has one.
 
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
 import { planAddCheck } from "./add-check.mjs"
 import { planAddExport } from "./add-export.mjs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 const USAGE =
   "Usage: internal-package-contract add export <name> [--dry-run]\n       internal-package-contract add check <Name> [--dry-run]\n"
@@ -34,7 +37,7 @@ const INPUTS = [
  * @param {string[]} paths
  * @returns {string[]} the paths among `paths` that have uncommitted changes (empty outside a git repository).
  */
-function uncommitted(cwd, paths) {
+function getUncommitted(cwd, paths) {
   const result = spawnSync("git", ["status", "--porcelain", "--", ...paths], {
     cwd,
     encoding: "utf8",
@@ -51,23 +54,24 @@ function uncommitted(cwd, paths) {
  * @param {string[]} problems
  * @returns {string} what is said when a recipe cannot run: every problem, and that nothing was written.
  */
-function refusal(problems) {
+function getRefusal(problems) {
   return `[add] nothing was written:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n`
 }
 
 /**
- * @param {readonly string[]} argv - what follows `add`.
- * @param {string} cwd - the package root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
- * @param {{ format?: (paths: string[]) => void, spawn?: typeof spawnSync }} [hooks] - test seams for the formatting step.
+ * @param {object} options
+ * @param {readonly string[]} options.argv - what follows `add`.
+ * @param {string} options.cwd - the package root.
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} options.io
+ * @param {{ format?: (paths: string[]) => void, spawn?: typeof spawnSync }} [options.hooks] - test seams for the formatting step.
  * @returns {number} the exit code.
  */
-export function run(argv, cwd, io, hooks = {}) {
+export function run({ argv, cwd, io, hooks = {} }) {
   const [recipe, name, ...flags] = argv
   const dryRun = flags.includes("--dry-run")
   if (recipe === "check") return addCheck({ name, flags, cwd, io, hooks })
   if (recipe !== "export" || name === undefined || flags.some((flag) => flag !== "--dry-run")) {
-    io.err(
+    io.writeError(
       `[add] ${recipe === "export" ? "expected: add export <name> [--dry-run]" : `unknown recipe: ${recipe ?? "(none given)"}. Available: export, check.`}\n${USAGE}`,
     )
     return 2
@@ -86,22 +90,22 @@ export function run(argv, cwd, io, hooks = {}) {
   )
   const plan = planAddExport({ name, files })
   if (plan.problems.length > 0) {
-    io.err(refusal(plan.problems))
+    io.writeError(getRefusal(plan.problems))
     return 1
   }
 
-  io.out(`${dryRun ? "Would write" : "Writing"}:\n`)
+  io.writeOut(`${dryRun ? "Would write" : "Writing"}:\n`)
   for (const { path: file, created } of plan.writes) {
-    io.out(`  ${created ? "create" : "update"}  ${file}\n`)
+    io.writeOut(`  ${created ? "create" : "update"}  ${file}\n`)
   }
   if (dryRun) return 0
 
-  const dirty = uncommitted(
+  const dirty = getUncommitted(
     cwd,
     plan.writes.map((write) => write.path),
   )
   if (dirty.length > 0) {
-    io.err(
+    io.writeError(
       `[add] nothing was written: these files have uncommitted changes, which a failed run could not tell apart from its own. Commit or stash them first:\n${dirty.map((file) => `- ${file}`).join("\n")}\n`,
     )
     return 1
@@ -113,23 +117,23 @@ export function run(argv, cwd, io, hooks = {}) {
       const full = path.join(cwd, write.path)
       const original = write.created ? undefined : files[write.path]
       mkdirSync(path.dirname(full), { recursive: true })
-      writeFileSync(full, write.text)
+      writeFileAtomic(full, write.text)
       done.push({ full, original })
     }
   } catch (error) {
     for (const { full, original } of done) {
       if (original === undefined) rmSync(full)
-      else writeFileSync(full, original)
+      else writeFileAtomic(full, original)
     }
-    io.err(
+    io.writeError(
       `[add] a write failed, and every file was put back: ${error instanceof Error ? error.message : String(error)}\n`,
     )
     return 1
   }
 
-  const format = hooks.format ?? defaultFormat(cwd, hooks.spawn ?? spawnSync)
+  const format = hooks.format ?? getDefaultFormat(cwd, hooks.spawn ?? spawnSync)
   format(plan.writes.map((write) => write.path))
-  io.out(
+  io.writeOut(
     `\nNext: write the export in src/${name}/index.ts, set the bump in .changeset/add-${name}-export.md, then run \`npm run docs:api:report\` and \`internal-package-contract update-baseline\`.\n` +
       (files["docs/surface.json"] === undefined
         ? ""
@@ -139,7 +143,7 @@ export function run(argv, cwd, io, hooks = {}) {
 }
 
 /** Formats what was written with the package's own Prettier, when it has one; a missing one is not an error. */
-function defaultFormat(cwd, spawn) {
+function getDefaultFormat(cwd, spawn) {
   return (paths) => {
     spawn("npx", ["--no-install", "prettier", "--write", ...paths], { cwd, stdio: "ignore" })
   }
@@ -147,37 +151,39 @@ function defaultFormat(cwd, spawn) {
 
 /**
  * `add check <Name>`: names an optional check in package.json, with its settings written out.
- * @param {{ name: string | undefined, flags: string[], cwd: string, io: { out: (text: string) => void, err: (text: string) => void }, hooks: { format?: (paths: string[]) => void, spawn?: typeof spawnSync } }} input
+ * @param {{ name: string | undefined, flags: string[], cwd: string, io: { writeOut: (text: string) => void, writeError: (text: string) => void }, hooks: { format?: (paths: string[]) => void, spawn?: typeof spawnSync } }} input
  * @returns {number} the exit code.
  */
 function addCheck({ name, flags, cwd, io, hooks }) {
   if (name === undefined || flags.some((flag) => flag !== "--dry-run")) {
-    io.err(`[add] expected: add check <Name> [--dry-run]\n${USAGE}`)
+    io.writeError(`[add] expected: add check <Name> [--dry-run]\n${USAGE}`)
     return 2
   }
   const file = path.join(cwd, "package.json")
   const before = existsSync(file) ? readFileSync(file).toString() : undefined
   const plan = planAddCheck({ name, packageJson: before })
   if (plan.problems.length > 0) {
-    io.err(refusal(plan.problems))
+    io.writeError(getRefusal(plan.problems))
     return 1
   }
   if (plan.already === true) {
-    io.out(`${name} is already turned on in package.json.\n`)
+    io.writeOut(`${name} is already turned on in package.json.\n`)
     return 0
   }
-  io.out(`${flags.includes("--dry-run") ? "Would write" : "Writing"}:\n  update  package.json\n`)
+  io.writeOut(
+    `${flags.includes("--dry-run") ? "Would write" : "Writing"}:\n  update  package.json\n`,
+  )
   if (flags.includes("--dry-run")) return 0
-  if (uncommitted(cwd, ["package.json"]).length > 0) {
-    io.err(
+  if (getUncommitted(cwd, ["package.json"]).length > 0) {
+    io.writeError(
       "[add] nothing was written: package.json has uncommitted changes, which a failed run could not tell apart from its own. Commit or stash them first.\n",
     )
     return 1
   }
-  writeFileSync(file, plan.text)
-  const format = hooks.format ?? defaultFormat(cwd, hooks.spawn ?? spawnSync)
+  writeFileAtomic(file, plan.text)
+  const format = hooks.format ?? getDefaultFormat(cwd, hooks.spawn ?? spawnSync)
   format(["package.json"])
-  io.out(
+  io.writeOut(
     `\nNext: read the settings written under "internal-package-contract" in package.json and change what differs for this package, then run \`npm run contract\`.\n`,
   )
   return 0

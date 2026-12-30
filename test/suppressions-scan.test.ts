@@ -189,7 +189,7 @@ describe("scanSource()", () => {
     const moved = scan(`\n\n\n// unrelated\n${body}`)[0]
     expect(moved?.line).not.toBe(at?.line)
     expect(moved?.id).toBe(at?.id)
-    expect(at?.id).toMatch(/^suppression:eslint:no-console:src\/a\.ts:[0-9a-f]{12}$/)
+    expect(at?.id).toMatch(/^suppression:eslint:no-console:src\/a\.ts:[0-9a-f]{64}$/)
     const changed = scan(body.replace("console.log(1)", "console.warn(1)"))[0]
     expect(changed?.id).not.toBe(at?.id)
   })

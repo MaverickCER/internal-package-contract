@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The JSON shape check.ts prints and checks/api-contract.ts reads. The policy re-derives nothing from source,
  * TypeScript or git: what is here is the whole input to the verdict.
@@ -102,6 +104,11 @@ export interface ApiContractTargetResult {
   readonly baselineVersion?: string | undefined
   /** Deterministic, generated from `diff`/`impact`/`initialBaseline`: never hand-authored per scenario. */
   readonly summary: string
+  /**
+   * The scoped name of each member this change removes that the baseline (the last release) did not mark
+   * `@deprecated`. Present only when there is one. See deprecation.ts.
+   */
+  readonly removedWithoutDeprecation?: readonly string[] | undefined
 }
 
 /**
@@ -152,5 +159,7 @@ export interface ApiContractEvidence {
    * scripts/baseline-guard.mjs). A baseline moves only with a release; empty otherwise.
    */
   readonly editedBaselines: readonly string[]
+  /** `[<target>] <name>` for each removal that no release deprecated first. Present only when there is one. */
+  readonly removedWithoutDeprecation?: readonly string[] | undefined
   readonly changesets: ChangesetAnalysisEvidence
 }

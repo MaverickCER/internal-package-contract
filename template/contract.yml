@@ -20,13 +20,93 @@ permissions:
   contents: read
 
 jobs:
+  # Reads what the package asks of CI, from package.json:
+  #   "internal-package-contract": { "ci": { "services": ["postgres16", "mongodb8"], "codeScanning": true } }
+  # A service the package does not list gets an empty image, and GitHub starts no container for it.
+  ci-options:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      postgres-image: ${{ steps.read.outputs.postgres-image }}
+      mongodb-image: ${{ steps.read.outputs.mongodb-image }}
+      code-scanning: ${{ steps.read.outputs.code-scanning }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - id: read
+        # Each image is pinned by digest, so a moved tag cannot change what the tests run against.
+        run: >-
+          node -e "const fs = require('node:fs');
+          const SERVICES = { postgres16: 'docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93', mongodb8: 'docker.io/library/mongo@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c' };
+          const ci = (JSON.parse(fs.readFileSync('package.json', 'utf8'))['internal-package-contract'] || {}).ci || {};
+          const asked = ci.services === undefined ? [] : ci.services;
+          const unknown = Array.isArray(asked) ? asked.filter((name) => !Object.hasOwn(SERVICES, name)) : [String(asked)];
+          if (unknown.length > 0) {
+            console.error('::error::package.json internal-package-contract.ci.services names ' + unknown.join(', ') + ', which this workflow does not offer. Use one of: ' + Object.keys(SERVICES).join(', ') + '.');
+            process.exit(1);
+          }
+          if (ci.codeScanning !== undefined && typeof ci.codeScanning !== 'boolean') {
+            console.error('::error::package.json internal-package-contract.ci.codeScanning must be true or false. Set it to one of them, or remove it.');
+            process.exit(1);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'postgres-image=' + (asked.includes('postgres16') ? SERVICES.postgres16 : '') + '\n' + 'mongodb-image=' + (asked.includes('mongodb8') ? SERVICES.mongodb8 : '') + '\n' + 'code-scanning=' + (ci.codeScanning === true ? 'true' : '') + '\n');"
+
   contract:
+    needs: ci-options
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # CodeScanning reads this ref's code-scanning alerts with the workflow token.
       security-events: read
+    # Started only for a package that lists the service (see ci-options). Tests reach Postgres through
+    # CONTRACT_TEST_PG_URL and CONTRACT_TEST_PSQL, and MongoDB through CONTRACT_TEST_MONGODB_URL. Each is empty
+    # otherwise, so a suite that skips without them stays green on every other runner.
+    services:
+      postgres:
+        image: ${{ needs.ci-options.outputs.postgres-image }}
+        env:
+          POSTGRES_USER: contract
+          POSTGRES_DB: contract
+          # The container lives for this job only and listens on the runner alone.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U contract"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CONTRACT_TEST_PG_URL: ${{ needs.ci-options.outputs.postgres-image != '' && 'postgresql://contract@localhost:5432/contract' || '' }}
+      CONTRACT_TEST_PSQL: ${{ needs.ci-options.outputs.postgres-image != '' && '/usr/bin/psql' || '' }}
+      CONTRACT_TEST_MONGODB_URL: ${{ needs.ci-options.outputs.mongodb-image != '' && 'mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true' || '' }}
     steps:
+      - name: Install the Postgres client
+        if: needs.ci-options.outputs.postgres-image != ''
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends postgresql-client
+      # Transactions need a replica set, and a service container cannot pass mongod's --replSet, so this step
+      # starts MongoDB itself: one member, listening on the runner alone, for this job only.
+      - name: Start MongoDB as a one-member replica set
+        if: needs.ci-options.outputs.mongodb-image != ''
+        env:
+          MONGODB_IMAGE: ${{ needs.ci-options.outputs.mongodb-image }}
+        run: |
+          docker run --detach --name contract-mongodb --publish 127.0.0.1:27017:27017 "$MONGODB_IMAGE" --replSet rs0 --bind_ip_all
+          for _ in $(seq 1 60); do
+            # grep reads a here-string, not a pipe: with pipefail, grep -q stopping early can fail the pipe (SC2337).
+            if grep -qx 1 <<< "$(docker exec contract-mongodb mongosh --quiet --eval "try { rs.status().ok } catch (error) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] }).ok }" 2>/dev/null)" &&
+              grep -qx true <<< "$(docker exec contract-mongodb mongosh --quiet --eval "db.hello().isWritablePrimary" 2>/dev/null)"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs contract-mongodb
+          echo "::error::MongoDB did not become a writable replica set primary within 120 seconds. Rerun the job; if it fails again, read the container log printed above."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # commitlint needs the base branch
@@ -62,8 +142,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The package declares `engines.node >=22`; the contract above runs on 24, so prove the declared
-  # floor itself by building and testing on it.
+  # Runs the packed package on exactly the lowest Node.js that `engines.node` allows. A line such as `22.x` would set up
+  # the newest 22, so the floor itself would never run. The toolchain needs a newer Node.js than most floors, so the
+  # job builds and packs on 24. `node-floor` reads the exact minimum from engines.node (it fails on a range with no
+  # lower bound) and writes a fresh consumer in a new folder under the OS temp folder, refusing one with a node_modules
+  # in any folder above it, from which an uninstalled package could load. That consumer holds the tarball and each
+  # `nodeFloor.consumerDependencies` entry from package.json "internal-package-contract", at its package-lock.json
+  # version. The rest runs on the floor: the install, `exports.mjs`, which loads every export but those
+  # `nodeFloor.skipExports` names (each with a reason, printed above) and fails when a dual entry's import and require
+  # sides export different names, and the package's own
+  # `scripts/smoke-floor.mjs`, which `node-floor` requires. The smoke script runs from the checkout, takes the consumer
+  # folder, and loads the package only through that folder's node_modules. `EngineMatrix` counts this job as testing
+  # the floor.
   node-floor:
     runs-on: ubuntu-latest
     permissions:
@@ -74,7 +164,38 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22.x
+          node-version: 24.x
+      - run: npm ci
+      - run: npm run build --if-present
+      - id: floor
+        run: npm run contract -- node-floor --output "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.floor.outputs.version }}
+      - name: The floor is the Node.js that runs
+        run: test "$(node --version)" = "v${{ steps.floor.outputs.version }}"
+      - name: Install the packed package on the floor
+        working-directory: ${{ steps.floor.outputs.consumer }}
+        run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Load every export on the floor
+        working-directory: ${{ steps.floor.outputs.consumer }}
+        run: node exports.mjs
+      - name: Run the package's smoke script on the floor
+        run: node scripts/smoke-floor.mjs "${{ steps.floor.outputs.consumer }}"
+
+  # Node.js 26 is the Active LTS line in the release schedule the standard records (runtime/ci-jobs.ts), so the
+  # package builds and tests on it too. The managed `ci-jobs-test` fails when a supported line is missing.
+  node-26:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.x
       - run: npm ci
       - run: npm run build --if-present
       - run: npm test
@@ -98,13 +219,61 @@ jobs:
       - run: npm ci
       - run: npx --yes -p typescript@7 tsc --noEmit -p tsconfig.json
 
+  # Uploads the contract's findings (reports/contract/report.sarif) to GitHub code scanning, which shows a finding at
+  # the first file and line it names and does not show one that names none (docs/ci.md). Its steps run only for a package that asks with `"ci": { "codeScanning": true }`, which
+  # needs code scanning turned on for the repository, and not for a fork's pull request, which gets no write token.
+  # The job itself always runs, so `required` sees it succeed either way.
+  code-scanning:
+    needs: [ci-options, contract]
+    if: always() && needs.contract.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      UPLOAD: ${{ needs.ci-options.outputs.code-scanning == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.UPLOAD == 'true'
+        with:
+          name: contract-report
+          path: reports/contract
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        if: env.UPLOAD == 'true'
+        with:
+          sarif_file: reports/contract/report.sarif
+          category: contract
+
+  # The contract on Windows, so path separators, line endings and process-kill differences show before a release.
+  # It runs the same `npm run contract` as the job above, minus `Mutation`, `Accessibility`, `SecuritySocket` and
+  # `GithubActions`: those need a long run, a system Chrome, a token and shellcheck (not on GitHub's Windows image),
+  # and the Linux job already runs them. Delete this job only
+  # if the package cannot support Windows, and say so in SUPPORT.md.
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # commitlint needs the base branch
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+      - run: npm ci
+      - run: npm run contract -- --scope auto --skip Mutation,Accessibility,SecuritySocket,GithubActions
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # The one status check that stands for every job above except `contract`. GitHub treats a skipped or
   # cancelled required job as passing, and cannot name a matrix job as one context. So this job runs
   # `if: always()` and fails unless each job it needs finished `success`. Add every new job to `needs`;
   # the `ci-jobs-test` managed copy fails a package whose ci.yml has a job this list omits. It blocks a
   # merge only once the ruleset names `required` (see the top of this file).
   required:
-    needs: [node-floor, typescript-7]
+    needs: [ci-options, code-scanning, node-floor, node-26, typescript-7, windows]
     if: always()
     runs-on: ubuntu-latest
     permissions:

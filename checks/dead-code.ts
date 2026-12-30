@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `DeadCode`: no unused file, export or dependency, as knip sees them.
  *
@@ -31,7 +33,7 @@ const CONFIG_CANDIDATES = [
  * @param options.exemptUnusedDevDependencies - devDependency names knip cannot see are used (passed through to the preset).
  * @returns the `DeadCode` check.
  */
-export function deadCode(
+export function createDeadCodeCheck(
   options: { readonly exemptUnusedDevDependencies?: readonly string[] } = {},
 ): CheckDefinitionConfig {
   const preset = deadCodePreset(options)

@@ -9,3 +9,11 @@ template/package
 
 # Official schemas, byte for byte as published (template/standards/README.md); reformatting would break their pinned SHA-256.
 template/standards/*.json
+
+# Example files the schema tests validate; their text is the fixture.
+/test/fixtures/schemas/
+
+# Byte copies whose SHA-256 a provenance file pins, and generated output a --check mode compares; reformatting
+# either would only make that comparison fail.
+security/corpora/error-cap-redaction-corpus.json
+docs/errors/errors.json

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `PromptBlocks`: no document still carries a question the scaffold left for its author.
  *
@@ -16,9 +18,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-prompt-blocks.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-prompt-blocks.mjs")
 
 interface PromptReport {
   readonly ok: boolean
@@ -28,9 +30,9 @@ interface PromptReport {
 }
 
 /** @returns the `PromptBlocks` check. */
-export function promptBlocksCheck(): CheckDefinitionConfig {
+export function createPromptBlocksCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<PromptReport>(

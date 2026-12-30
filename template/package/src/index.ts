@@ -7,6 +7,6 @@
  * Placeholder export so a freshly scaffolded package builds and tests green.
  * @returns the package name.
  */
-export function packageName(): string {
+export function getPackageName(): string {
   return "{{name}}"
 }

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "@types/node",
+    "major": 26,
+    "reason": "The Node.js types follow the oldest Node.js release the package supports (engines.node is >=24), so code that type-checks here runs on Node.js 24. The types move to a new major when engines.node does."
+  },
+  {
+    "name": "typescript",
+    "major": 7,
+    "reason": "TypeScript 7's main entry point exports its version and no compiler API, which the checks parse and type-check source with. The tools this package ships do not take it either: typescript-eslint 8.79.0 accepts typescript below 6.1.0, TypeDoc 0.28.20 accepts up to 6.0, and API Extractor 7.61.3 depends on 6.0.3. A package that uses this one can install TypeScript 7 itself. Move when those three accept it."
+  }
+]

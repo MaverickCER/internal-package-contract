@@ -24,19 +24,25 @@
   "ignore": ["template/**", "coverage/**", "reports/**", ".stryker-tmp/**"],
   "ignoreDependencies": [
     "@arethetypeswrong/cli",
+    "@blueoak/list",
     "@commitlint/cli",
     "@commitlint/config-conventional",
     "@danibram/crap4ts",
+    "@microsoft/tsdoc",
+    "@secretlint/secretlint-rule-pattern",
     "@secretlint/secretlint-rule-preset-recommend",
     "@socketsecurity/cli",
-    "github-actionlint",
+    "correct-license-metadata",
     "jscpd",
-    "licensee",
-    "linkinator",
     "markdownlint-cli2",
+    "npm-license-corrections",
     "publint",
     "puppeteer-core",
-    "secretlint",
-    "typedoc"
-  ]
+    "spdx-expression-parse",
+    "spdx-osi",
+    "spdx-whitelisted",
+    "typedoc",
+    "typedoc-plugin-markdown"
+  ],
+  "ignoreBinaries": ["jq", "shellcheck"]
 }

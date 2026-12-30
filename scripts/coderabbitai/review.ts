@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The script behind the `CodeRabbit` check; checks/coderabbitai.ts runs it with `tsx`. Only the JSON evidence
 // goes to stdout.
 //
@@ -20,7 +22,6 @@
 
 import { sync as spawnSync } from "cross-spawn"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { StandardSchemaV1 } from "repo-contract/helpers"
 import {
@@ -37,6 +38,7 @@ import {
   createCoderabbitStub,
   deriveCoderabbitExceptionId,
 } from "./registry.js"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 /** Where a consumer's CodeRabbit exception registry lives: the standard `.repo-contract/exceptions/*.json` location every repo-contract v0.4.0+ registry shares. */
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/coderabbit.json"
@@ -56,7 +58,7 @@ type CoderabbitCliResult =
     }
   | { readonly status: "error"; readonly message: string }
 
-const registrySchema: StandardSchemaV1<unknown, readonly CoderabbitExceptionRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly CoderabbitExceptionRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -87,7 +89,7 @@ export type GitRunner = (args: string[]) => GitResult
  * @returns A runner that spawns the real `git` there.
  * @internal Exported for direct unit coverage.
  */
-export function gitIn(cwd?: string): GitRunner {
+export function getGitIn(cwd?: string): GitRunner {
   return (args) => spawnSync("git", args, { encoding: "utf8", cwd }) as unknown as GitResult
 }
 
@@ -101,7 +103,7 @@ export function gitIn(cwd?: string): GitRunner {
  * @returns `true` if `HEAD` is detached (not on a named branch).
  * @internal Exported for direct unit coverage.
  */
-export function isDetachedHead(git: GitRunner = gitIn()): boolean {
+export function getIsDetachedHead(git: GitRunner = getGitIn()): boolean {
   const result = git(["symbolic-ref", "-q", "HEAD"])
   // A real spawn failure (git itself missing) is not this function's concern: `coderabbit`
   // itself would fail identically and far more informatively. Only a *successful* git invocation
@@ -115,7 +117,7 @@ export function isDetachedHead(git: GitRunner = gitIn()): boolean {
  * @returns `true` if `git status` reports any.
  * @internal Exported for direct unit coverage.
  */
-export function hasUncommittedEdits(git: GitRunner = gitIn()): boolean {
+export function getHasUncommittedEdits(git: GitRunner = getGitIn()): boolean {
   const result = git(["status", "--porcelain", "--untracked-files=no"])
   return !result.error && result.status === 0 && result.stdout.trim().length > 0
 }
@@ -126,7 +128,7 @@ export function hasUncommittedEdits(git: GitRunner = gitIn()): boolean {
  * @returns the ref name.
  * @internal Exported for direct unit coverage.
  */
-export function defaultBaseRef(git: GitRunner = gitIn()): string {
+export function getDefaultBaseRef(git: GitRunner = getGitIn()): string {
   const remote = git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"])
   return !remote.error && remote.status === 0 ? "origin/main" : "main"
 }
@@ -293,7 +295,7 @@ export interface CliSpawnResult {
  * @returns why it could not run here, when the output says so, else `undefined`.
  * @internal Exported for direct unit coverage.
  */
-export function unavailableReason(
+export function getUnavailableReason(
   output: string,
 ): "git-context-unavailable" | "not-signed-in" | "network-unreachable" | undefined {
   if (
@@ -356,7 +358,7 @@ export function interpretCliResult(result: CliSpawnResult): CoderabbitCliResult 
     const stderrDetail = result.stderr.trim()
     // The CLI could not get what it needs from this machine (no branch to diff, no sign-in, no network). That says
     // nothing about the code, so it is "did not run", not a failed review.
-    const unavailable = unavailableReason(`${stderrDetail}\n${result.stdout}`)
+    const unavailable = getUnavailableReason(`${stderrDetail}\n${result.stdout}`)
     if (unavailable !== undefined) return { status: "unavailable", reason: unavailable }
     const ended = `coderabbit review --agent ended without a "complete" event (exit code ${String(result.status)})`
     return {
@@ -371,17 +373,17 @@ export function interpretCliResult(result: CliSpawnResult): CoderabbitCliResult 
 /** What {@link runCoderabbitCli} reads from its surroundings, injectable so it can be tested without the real CLI, git or CI. */
 export interface CliDependencies {
   readonly env: Readonly<Record<string, string | undefined>>
-  readonly isDetachedHead: () => boolean
-  readonly hasUncommittedEdits: () => boolean
-  readonly defaultBaseRef: () => string
+  readonly getIsDetachedHead: () => boolean
+  readonly getHasUncommittedEdits: () => boolean
+  readonly getDefaultBaseRef: () => string
   readonly spawn: (command: string, args: string[], options: object) => CliSpawnResult
 }
 
 const REAL_DEPENDENCIES: CliDependencies = {
   env: process.env,
-  isDetachedHead: () => isDetachedHead(),
-  hasUncommittedEdits: () => hasUncommittedEdits(),
-  defaultBaseRef: () => defaultBaseRef(),
+  getIsDetachedHead: () => getIsDetachedHead(),
+  getHasUncommittedEdits: () => getHasUncommittedEdits(),
+  getDefaultBaseRef: () => getDefaultBaseRef(),
   // The options always request `encoding: "utf8"`, so stdout and stderr are strings.
   spawn: (command, args, options) => spawnSync(command, args, options) as unknown as CliSpawnResult,
 }
@@ -400,13 +402,13 @@ export function runCoderabbitCli(deps: CliDependencies = REAL_DEPENDENCIES): Cod
     return { status: "not-applicable", reason: "ci", expectedProvider: "coderabbit-github-app" }
   }
 
-  if (deps.isDetachedHead()) {
+  if (deps.getIsDetachedHead()) {
     return { status: "unavailable", reason: "git-context-unavailable" }
   }
 
   const result = deps.spawn(
     "coderabbit",
-    reviewArguments(deps.hasUncommittedEdits(), deps.defaultBaseRef()),
+    reviewArguments(deps.getHasUncommittedEdits(), deps.getDefaultBaseRef()),
     {
       encoding: "utf8",
       // A real review of a small local diff completes in ~1-2 min against an observed real run.
@@ -433,7 +435,7 @@ type NotReviewedCli = Exclude<CoderabbitCliResult, { status: "reviewed" }>
  * @param cli - the non-reviewed CLI result.
  * @returns the evidence without its registry fields.
  */
-function notReviewedEvidence(cli: NotReviewedCli) {
+function getNotReviewedEvidence(cli: NotReviewedCli) {
   if (cli.status === "not-applicable") {
     return {
       status: cli.status,
@@ -454,7 +456,7 @@ function notReviewedEvidence(cli: NotReviewedCli) {
  * @param loaded - the registry load result.
  * @returns the complete evidence.
  */
-function withRegistry<T extends object>(
+function wrapWithRegistry<T extends object>(
   base: T,
   loaded: { ok: true; records: readonly unknown[] } | { ok: false; errors: readonly string[] },
 ) {
@@ -479,9 +481,9 @@ export async function runCoderabbitReview(
 ): Promise<CoderabbitEvidence> {
   const cli = runCoderabbitCli(deps)
   const registryPath = path.join(root, REGISTRY_RELATIVE_PATH)
-  const loaded = await loadExceptionRegistry({ path: registryPath, schema: registrySchema })
+  const loaded = await loadExceptionRegistry({ path: registryPath, schema: REGISTRY_SCHEMA })
 
-  if (cli.status !== "reviewed") return withRegistry(notReviewedEvidence(cli), loaded)
+  if (cli.status !== "reviewed") return wrapWithRegistry(getNotReviewedEvidence(cli), loaded)
 
   // CodeRabbit occasionally streams a byte-identical finding twice; those collapse to one id.
   // Deduping here (not in parseAgentStream) keeps the `complete` event's own findings-count check
@@ -510,7 +512,7 @@ export async function runCoderabbitReview(
   if (!persisted.ok) return { ...empty, registryError: [persisted.rationale] }
 
   const { activeRecords, staleRecords, newStubIds } = persisted.registry
-  const activeExceptions: Record<string, CoderabbitExceptionRecord> = {}
+  const activeExceptions = Object.create(null) as Record<string, CoderabbitExceptionRecord>
   for (const record of activeRecords) activeExceptions[record.id] = record
 
   return {
@@ -529,7 +531,7 @@ export async function runCoderabbitReview(
 // module body must stay import-safe. Mirrors repo-contract's own
 // scripts/coderabbitai/review.ts guard.
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, LogicalOperator, EqualityOperator, MethodExpression: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (getIsEntryPoint(import.meta.url)) {
   const evidence = await runCoderabbitReview(process.cwd())
   process.stdout.write(JSON.stringify(evidence))
 }

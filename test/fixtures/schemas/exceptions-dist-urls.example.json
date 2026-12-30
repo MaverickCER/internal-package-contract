@@ -1,0 +1,21 @@
+{
+  "exceptions": [
+    {
+      "id": "dist-url:https://example.com/docs",
+      "version": 2,
+      "justification": "A documentation link.",
+      "alternatives": "None fit.",
+      "remediation": "Remove it when upstream fixes it.",
+      "method": "independent-human-review",
+      "exceptionType": "accepted-risk",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "url": "https://example.com/docs"
+    }
+  ]
+}

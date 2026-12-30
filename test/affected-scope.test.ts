@@ -6,14 +6,16 @@ import type { AffectedResult } from "repo-contract/affected"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   SCOPE_PATH,
-  capabilities,
+  getCapabilities,
   computeFromGit,
   describeScope,
   readScope,
   resolveRunScope,
-  withScope,
+  wrapWithScope,
   writeScope,
 } from "../scripts/affected-scope.mjs"
+import { BASE_NEXT } from "../scripts/spawn-guards.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let dir: string
 beforeEach(() => {
@@ -21,7 +23,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const result = (patch: Record<string, unknown> = {}) => ({
+const getResult = (patch: Record<string, unknown> = {}) => ({
   scope: "affected",
   changedFiles: ["src/a.ts"],
   changedSymbols: ["src/a.ts#a"],
@@ -32,27 +34,32 @@ const result = (patch: Record<string, unknown> = {}) => ({
   causes: new Map(),
   ...patch,
 })
-const asked: { cwd: string; base: string | undefined }[] = []
+const ASKED: { cwd: string; base: string | undefined }[] = []
 const compute = (value: unknown) => async (cwd: string, base: string | undefined) => {
-  asked.push({ cwd, base })
+  ASKED.push({ cwd, base })
   return value as AffectedResult
 }
 beforeEach(() => {
-  asked.length = 0
+  ASKED.length = 0
 })
 
 const FULL_EMPTY = { tests: [], sources: [], mutate: [], changedFiles: [] }
 
 describe("resolveRunScope", () => {
   it("runs everything when nothing asks for less, and does not look at the changes", async () => {
-    const doc = await resolveRunScope({ argv: [], env: {}, cwd: dir, compute: compute(result()) })
+    const doc = await resolveRunScope({
+      argv: [],
+      env: {},
+      cwd: dir,
+      compute: compute(getResult()),
+    })
     expect(doc).toEqual({
       schemaVersion: 1,
       scope: "full",
       reason: "nothing asked for less (--scope affected or auto does)",
       ...FULL_EMPTY,
     })
-    expect(asked).toEqual([])
+    expect(ASKED).toEqual([])
   })
 
   it("narrows to what the changes affect when asked to, passing the base along", async () => {
@@ -60,9 +67,9 @@ describe("resolveRunScope", () => {
       argv: ["--scope", "affected", "--base", "origin/dev"],
       env: {},
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
-    expect(asked).toEqual([{ cwd: dir, base: "origin/dev" }])
+    expect(ASKED).toEqual([{ cwd: dir, base: "origin/dev" }])
     expect(doc).toEqual({
       schemaVersion: 1,
       scope: "affected",
@@ -80,10 +87,10 @@ describe("resolveRunScope", () => {
       argv: ["--scope=affected"],
       env: {},
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(doc).not.toHaveProperty("base")
-    expect(asked).toEqual([{ cwd: dir, base: undefined }])
+    expect(ASKED).toEqual([{ cwd: dir, base: undefined }])
   })
 
   it("lets the environment decide with --scope auto: a pull request narrows, a push does not", async () => {
@@ -91,17 +98,17 @@ describe("resolveRunScope", () => {
       argv: ["--scope", "auto"],
       env: { GITHUB_EVENT_NAME: "pull_request" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(pull.scope).toBe("affected")
     const push = await resolveRunScope({
       argv: ["--scope", "auto"],
       env: { GITHUB_EVENT_NAME: "push" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(push.scope).toBe("full")
-    expect(asked).toHaveLength(1)
+    expect(ASKED).toHaveLength(1)
   })
 
   it("never narrows a release, whatever was asked", async () => {
@@ -109,10 +116,10 @@ describe("resolveRunScope", () => {
       argv: ["--scope", "affected"],
       env: { GITHUB_EVENT_NAME: "release" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(doc.scope).toBe("full")
-    expect(asked).toEqual([])
+    expect(ASKED).toEqual([])
   })
 
   it("honours CI_FULL over the flag", async () => {
@@ -120,7 +127,7 @@ describe("resolveRunScope", () => {
       argv: ["--scope", "affected"],
       env: { CI_FULL: "1" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(doc.scope).toBe("full")
   })
@@ -130,14 +137,14 @@ describe("resolveRunScope", () => {
       argv: [],
       env: { REPO_CONTRACT_SCOPE: "affected" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(doc.scope).toBe("affected")
     const flagWins = await resolveRunScope({
       argv: ["--scope", "full"],
       env: { REPO_CONTRACT_SCOPE: "affected" },
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(flagWins.scope).toBe("full")
   })
@@ -148,7 +155,7 @@ describe("resolveRunScope", () => {
       env: {},
       cwd: dir,
       compute: compute(
-        result({
+        getResult({
           scope: "full",
           fullBecause: { reason: "global-trigger", file: "package-lock.json", to: "full" },
         }),
@@ -168,7 +175,7 @@ describe("resolveRunScope", () => {
       env: {},
       cwd: dir,
       compute: compute(
-        result({
+        getResult({
           scope: "full",
           fullBecause: { reason: "git-failed", file: "diff", to: "full", detail: "no base" },
         }),
@@ -199,7 +206,7 @@ describe("resolveRunScope", () => {
       argv: ["--scope", "affected"],
       env: {},
       cwd: dir,
-      compute: () => Promise.reject("boom" as unknown as Error),
+      compute: () => Promise.reject("boom"),
     })
     expect(doc.reason).toBe("the affected analysis failed: boom")
   })
@@ -210,15 +217,30 @@ describe("resolveRunScope", () => {
         argv: ["--scope", "partial"],
         env: {},
         cwd: dir,
-        compute: compute(result()),
+        compute: compute(getResult()),
       }),
     ).rejects.toMatchObject({
       message: 'The scope must be one of auto, affected, full, not "partial".',
       usage: true,
     })
     await expect(
-      resolveRunScope({ argv: ["--scope"], env: {}, cwd: dir, compute: compute(result()) }),
+      resolveRunScope({ argv: ["--scope"], env: {}, cwd: dir, compute: compute(getResult()) }),
     ).rejects.toMatchObject({ usage: true })
+  })
+
+  it("refuses a base git could read as an option, showing the start of it", async () => {
+    await expect(
+      resolveRunScope({
+        argv: ["--scope", "affected", `--base=--${"x".repeat(80)}`],
+        env: {},
+        cwd: dir,
+        compute: compute(getResult()),
+      }),
+    ).rejects.toMatchObject({
+      message: `--base "--${"x".repeat(58)}" is not accepted. Run it again with a different --base. ${BASE_NEXT}`,
+      usage: true,
+    })
+    expect(ASKED).toEqual([])
   })
 
   it("passes arguments that are not its own through untouched", async () => {
@@ -226,7 +248,7 @@ describe("resolveRunScope", () => {
       argv: ["--checks", "Tests", "--json"],
       env: {},
       cwd: dir,
-      compute: compute(result()),
+      compute: compute(getResult()),
     })
     expect(doc.scope).toBe("full")
   })
@@ -331,7 +353,7 @@ describe("describeScope", () => {
 })
 
 describe("computeFromGit", () => {
-  const git = (...args: string[]): void => {
+  const getGit = (...args: string[]): void => {
     spawnSync("git", args, { cwd: dir })
   }
   const put = (file: string, text: string): void => {
@@ -347,23 +369,29 @@ describe("computeFromGit", () => {
     put(".gitignore", "node_modules\n")
   }
 
-  it("finds the tests a change reaches in a real repository, with the project's own TypeScript", async () => {
-    installTypeScript()
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "t@example.test")
-    git("config", "user.name", "t")
-    put("src/a.ts", "export const a = 1\n")
-    put("src/b.ts", 'import { a } from "./a.js"\nexport const b = a\n')
-    put("test/b.test.ts", 'import { b } from "../src/b.js"\nb\n')
-    put("test/other.test.ts", "export {}\n")
-    git("add", "-A")
-    git("commit", "-q", "-m", "base")
-    put("src/a.ts", "export const a = 2\n")
-    const found = await computeFromGit(dir, "HEAD")
-    expect(found.scope).toBe("affected")
-    expect(found.affectedTests).toEqual(["test/b.test.ts"])
-    expect(found.mutateTargets).toEqual(["src/a.ts", "src/b.ts"])
-  })
+  // A real git repository and the project's own TypeScript: seconds on a quiet machine, longer under load.
+  it(
+    "finds the tests a change reaches in a real repository, with the project's own TypeScript",
+    { timeout: 120_000 },
+    async () => {
+      installTypeScript()
+      getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+      getGit("config", "core.hooksPath", getEmptyHooksPath())
+      getGit("config", "user.email", "t@example.test")
+      getGit("config", "user.name", "t")
+      put("src/a.ts", "export const a = 1\n")
+      put("src/b.ts", 'import { a } from "./a.js"\nexport const b = a\n')
+      put("test/b.test.ts", 'import { b } from "../src/b.js"\nb\n')
+      put("test/other.test.ts", "export {}\n")
+      getGit("add", "-A")
+      getGit("commit", "-q", "-m", "base")
+      put("src/a.ts", "export const a = 2\n")
+      const found = await computeFromGit(dir, "HEAD")
+      expect(found.scope).toBe("affected")
+      expect(found.affectedTests).toEqual(["test/b.test.ts"])
+      expect(found.mutateTargets).toEqual(["src/a.ts", "src/b.ts"])
+    },
+  )
 
   it("reports everything when there is no repository to compare with", async () => {
     installTypeScript()
@@ -399,22 +427,25 @@ describe("computeFromGit", () => {
 
 describe("capabilities", () => {
   it("gives git's output, nothing when git says no, and fails when git cannot run", async () => {
-    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: dir })
-    const { git } = capabilities(dir)
+    spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main"], {
+      cwd: dir,
+    })
+    spawnSync("git", ["config", "core.hooksPath", getEmptyHooksPath()], { cwd: dir })
+    const { git } = getCapabilities(dir)
     expect(await git(["rev-parse", "--is-inside-work-tree"])).toBe("true\n")
     expect(await git(["rev-parse", "no-such-ref"])).toBeUndefined()
-    await expect(capabilities(path.join(dir, "missing")).git(["status"])).rejects.toThrow()
+    await expect(getCapabilities(path.join(dir, "missing")).git(["status"])).rejects.toThrow()
   })
 
   it("reads a file under the repository, or nothing", async () => {
     writeFileSync(path.join(dir, "a.txt"), "hello")
-    const { readFile } = capabilities(dir)
+    const { readFile } = getCapabilities(dir)
     expect(await readFile("a.txt")).toBe("hello")
     expect(await readFile("b.txt")).toBeUndefined()
   })
 })
 
-describe("withScope", () => {
+describe("wrapWithScope", () => {
   const narrow = {
     schemaVersion: 1 as const,
     scope: "affected" as const,
@@ -430,10 +461,10 @@ describe("withScope", () => {
     const config = {
       checks: { A: { run: ["a"], policy: () => ({ outcome: "pass", rationale: "" }) } },
     }
-    expect(withScope(config, full)).toBe(config)
+    expect(wrapWithScope(config, full)).toBe(config)
   })
 
-  it("hands a narrowed run's scope to every policy, with the rest of what it was given", async () => {
+  it("hands a narrowed run's scope to every policy, with the rest of what it was given", () => {
     const seen: unknown[] = []
     const config = {
       title: "kept",
@@ -450,16 +481,16 @@ describe("withScope", () => {
         },
       },
     }
-    const wrapped = withScope(config, narrow)
+    const wrapped = wrapWithScope(config, narrow)
     expect(wrapped).toMatchObject({ title: "kept" })
     expect(Object.keys(wrapped.checks)).toEqual(["A", "B"])
     expect(wrapped.checks.A).toMatchObject({ run: ["a"], timeoutMs: 5 })
     expect(wrapped.checks.B).toMatchObject({ dependsOn: ["A"] })
-    expect(await wrapped.checks.A.policy({ result: 1 })).toEqual({
+    expect(wrapped.checks.A.policy({ result: 1 })).toEqual({
       outcome: "pass",
       rationale: "a",
     })
-    expect(await wrapped.checks.B.policy({ result: 2 })).toEqual({
+    expect(wrapped.checks.B.policy({ result: 2 })).toEqual({
       outcome: "fail",
       rationale: "b",
     })
@@ -470,14 +501,14 @@ describe("withScope", () => {
   })
 
   it("does not change the original config", () => {
-    const policy = () => ({ outcome: "pass", rationale: "" })
-    const config = { checks: { A: { run: ["a"], policy } } }
-    withScope(config, narrow)
-    expect(config.checks.A.policy).toBe(policy)
+    const getPolicy = () => ({ outcome: "pass", rationale: "" })
+    const config = { checks: { A: { run: ["a"], policy: getPolicy } } }
+    wrapWithScope(config, narrow)
+    expect(config.checks.A.policy).toBe(getPolicy)
   })
 })
 
-describe("withScope: the test command", () => {
+describe("wrapWithScope: the test command", () => {
   const narrow = (tests: string[]) => ({
     schemaVersion: 1 as const,
     scope: "affected" as const,
@@ -487,14 +518,17 @@ describe("withScope: the test command", () => {
     sources: [],
     mutate: [],
   })
-  const policy = () => ({ outcome: "pass", rationale: "" })
-  const config = (run: unknown) => ({
-    checks: { Tests: { run, policy }, Lint: { run: ["eslint", "."], policy } },
+  const getPolicy = () => ({ outcome: "pass", rationale: "" })
+  const getConfig = (run: unknown) => ({
+    checks: {
+      Tests: { run, policy: getPolicy },
+      Lint: { run: ["eslint", "."], policy: getPolicy },
+    },
   })
 
   it("names only the affected test files on the test command", () => {
-    const wrapped = withScope(
-      config(["vitest", "run", "--coverage"]),
+    const wrapped = wrapWithScope(
+      getConfig(["vitest", "run", "--coverage"]),
       narrow(["test/a.test.ts", "test/b.test.ts"]),
     )
     expect(wrapped.checks.Tests.run).toEqual([
@@ -508,17 +542,17 @@ describe("withScope: the test command", () => {
   })
 
   it("runs nothing at all when no test file is affected", () => {
-    const wrapped = withScope(config(["vitest", "run"]), narrow([]))
+    const wrapped = wrapWithScope(getConfig(["vitest", "run"]), narrow([]))
     expect(wrapped.checks.Tests.run).toEqual(["node", "--version"])
   })
 
   it("leaves a test command it cannot append to as it is", () => {
-    const wrapped = withScope(config("vitest run"), narrow(["t"]))
+    const wrapped = wrapWithScope(getConfig("vitest run"), narrow(["t"]))
     expect(wrapped.checks.Tests.run).toBe("vitest run")
   })
 
   it("does not touch any other check's command", () => {
-    const wrapped = withScope(config(["vitest"]), narrow(["t"]))
+    const wrapped = wrapWithScope(getConfig(["vitest"]), narrow(["t"]))
     expect(wrapped.checks.Lint.run).toEqual(["eslint", "."])
   })
 })

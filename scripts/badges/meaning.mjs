@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What each published figure means, said where the figure is published.
 //
 // A badge is one number and a colour. A reader who sees "coverage 98.4%" cannot tell which coverage measure it

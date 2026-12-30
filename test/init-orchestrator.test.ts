@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { run } from "../scripts/init/existing.mjs"
 import { run as setup } from "../scripts/init/run.mjs"
 
-const packageRoot = path.resolve(import.meta.dirname, "..")
+const PACKAGE_ROOT = path.resolve(import.meta.dirname, "..")
 const SHA = "b".repeat(40)
 let dir: string
 beforeEach(() => {
@@ -18,7 +18,7 @@ const write = (rel: string, text: string): void => {
   writeFileSync(path.join(dir, rel), text)
 }
 const read = (rel: string): string => readFileSync(path.join(dir, rel), "utf8")
-const pkg = (over: Record<string, unknown> = {}) =>
+const getPkg = (over: Record<string, unknown> = {}) =>
   write(
     "package.json",
     JSON.stringify(
@@ -43,7 +43,7 @@ const lock = () =>
     "package-lock.json",
     JSON.stringify({
       packages: {
-        "node_modules/internal-package-contract": {
+        "node_modules/@maverickcer/internal-package-contract": {
           resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
         },
       },
@@ -56,7 +56,7 @@ interface Options {
   tag?: string
   failOn?: string
 }
-const harness = ({
+const getHarness = ({
   dirty = "",
   remote = "git@github.com:Acme/widgets.git\n",
   tag = "refs/tags/v0.12.0",
@@ -69,9 +69,9 @@ const harness = ({
     out,
     err,
     calls,
-    io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) },
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
     hooks: {
-      packageRoot,
+      packageRoot: PACKAGE_ROOT,
       spawn: (command: string, args: string[], cwd: string) => {
         calls.push([command, ...args])
         expect(cwd).toBe(dir)
@@ -88,66 +88,66 @@ const harness = ({
     },
   }
 }
-const bin = (file: string) => `node_modules/internal-package-contract/bin/${file}`
+const getBin = (file: string) => `node_modules/@maverickcer/internal-package-contract/bin/${file}`
 
 describe("init in an existing package: refusals", () => {
   it("explains a bad argument, with the usage", () => {
-    const h = harness()
-    expect(run(["--nope"], dir, h.io, h.hooks)).toBe(2)
+    const h = getHarness()
+    expect(run({ argv: ["--nope"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toContain("unknown argument: --nope")
-    expect(run(["--tag"], dir, h.io, h.hooks)).toBe(2)
-    expect(run(["--tag", "main"], dir, h.io, h.hooks)).toBe(2)
+    expect(run({ argv: ["--tag"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
+    expect(run({ argv: ["--tag", "main"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toContain("main is not a release tag such as v0.12.0.")
     expect(h.err.join("")).toContain("Usage: internal-package-contract init")
-    expect(run(["--owner", "--dry-run"], dir, h.io, h.hooks)).toBe(2)
+    expect(run({ argv: ["--owner", "--dry-run"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
   })
   it("needs a package.json that is JSON and has a name", () => {
-    const h = harness()
-    expect(run([], dir, h.io, h.hooks)).toBe(1)
+    const h = getHarness()
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
     expect(h.err.join("")).toContain("there is no package.json here")
     write("package.json", "{ nope")
-    expect(run([], dir, h.io, h.hooks)).toBe(1)
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
     expect(h.err.join("")).toContain("package.json is not valid JSON.")
     write("package.json", "{}")
-    expect(run([], dir, h.io, h.hooks)).toBe(1)
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
     expect(h.err.join("")).toContain("package.json has no name.")
     expect(h.calls).toEqual([])
   })
   it("finishes the setup of a package that already uses the standard, without moving its pin or starting adoption mode", () => {
     for (const where of ["devDependencies", "dependencies"]) {
       const spec = "github:MaverickCER/internal-package-contract#v0.9.0"
-      pkg({ [where]: { "internal-package-contract": spec } })
-      const h = harness({ tag: "" })
-      expect(run([], dir, h.io, h.hooks)).toBe(0)
+      getPkg({ [where]: { "@maverickcer/internal-package-contract": spec } })
+      const h = getHarness({ tag: "" })
+      expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
       const manifest = JSON.parse(read("package.json"))
-      expect((manifest.devDependencies ?? {})["internal-package-contract"]).toBe(
+      expect((manifest.devDependencies ?? {})["@maverickcer/internal-package-contract"]).toBe(
         where === "devDependencies" ? spec : undefined,
       )
       expect(existsSync(path.join(dir, ".repo-contract/adoption.json"))).toBe(false)
       expect(h.out.join("")).toContain(
-        `[init] @acme/widgets, owned by Acme:\n  - keep internal-package-contract where it is (${spec}) and add whatever is missing`,
+        `[init] @acme/widgets, owned by Acme:\n  - keep @maverickcer/internal-package-contract where it is (${spec}) and add whatever is missing`,
       )
       expect(h.calls[0]).toEqual(["npm", "install", "--ignore-scripts"])
       rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
     }
   })
   it("needs to know the owner, and a release to pin", () => {
-    pkg()
-    const noOwner = harness({ remote: "" })
-    expect(run([], dir, noOwner.io, noOwner.hooks)).toBe(1)
+    getPkg()
+    const noOwner = getHarness({ remote: "" })
+    expect(run({ argv: [], cwd: dir, io: noOwner.io, hooks: noOwner.hooks })).toBe(1)
     expect(noOwner.err.join("")).toContain("cannot tell who owns the repository")
-    const noTag = harness({ tag: "" })
-    expect(run([], dir, noTag.io, noTag.hooks)).toBe(1)
+    const noTag = getHarness({ tag: "" })
+    expect(run({ argv: [], cwd: dir, io: noTag.io, hooks: noTag.hooks })).toBe(1)
     expect(noTag.err.join("")).toContain(
-      "could not find a release of MaverickCER/internal-package-contract. Pass --tag vX.Y.Z.",
+      "could not find a release of @maverickcer/internal-package-contract. Run `npx @maverickcer/internal-package-contract doctor` first to see whether git and the network answer, then pass --tag vX.Y.Z.",
     )
-    const badTag = harness({ tag: "refs/tags/latest" })
-    expect(run([], dir, badTag.io, badTag.hooks)).toBe(1)
+    const badTag = getHarness({ tag: "refs/tags/latest" })
+    expect(run({ argv: [], cwd: dir, io: badTag.io, hooks: badTag.hooks })).toBe(1)
   })
   it("refuses to start over uncommitted changes, naming them", () => {
-    pkg()
-    const h = harness({ dirty: " M src/a.ts\n?? notes.md\n" })
-    expect(run([], dir, h.io, h.hooks)).toBe(1)
+    getPkg()
+    const h = getHarness({ dirty: " M src/a.ts\n?? notes.md\n" })
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
     expect(h.err.join("")).toBe(
       "[init] commit or stash these first, so the adoption is a diff you can review and undo:\n- src/a.ts\n- notes.md\n",
     )
@@ -157,63 +157,67 @@ describe("init in an existing package: refusals", () => {
 
 describe("init in an existing package: --spec", () => {
   it("pins the dependency to exactly what it names, without looking for a release", () => {
-    pkg()
-    const h = harness({ tag: "" })
-    expect(run(["--spec", "file:/work/ipc"], dir, h.io, h.hooks)).toBe(0)
-    expect(JSON.parse(read("package.json")).devDependencies["internal-package-contract"]).toBe(
-      "file:/work/ipc",
-    )
-    expect(h.out.join("")).toContain("to internal-package-contract file:/work/ipc:")
+    getPkg()
+    const h = getHarness({ tag: "" })
+    expect(run({ argv: ["--spec", "file:/work/ipc"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
+    expect(
+      JSON.parse(read("package.json")).devDependencies["@maverickcer/internal-package-contract"],
+    ).toBe("file:/work/ipc")
+    expect(h.out.join("")).toContain("to @maverickcer/internal-package-contract file:/work/ipc:")
   })
   it("cannot be combined with --tag", () => {
-    const h = harness()
-    expect(run(["--spec", "x", "--tag", "v1.0.0"], dir, h.io, h.hooks)).toBe(2)
+    const h = getHarness()
+    expect(
+      run({ argv: ["--spec", "x", "--tag", "v1.0.0"], cwd: dir, io: h.io, hooks: h.hooks }),
+    ).toBe(2)
     expect(h.err.join("")).toContain("--tag and --spec cannot be combined.")
   })
   it("is passed on by setup", () => {
-    pkg()
-    const h = harness({ tag: "" })
-    expect(setup(["--spec", "file:/x", "--dry-run"], dir, h.io, h.hooks)).toBe(0)
+    getPkg()
+    const h = getHarness({ tag: "" })
+    expect(
+      setup({ argv: ["--spec", "file:/x", "--dry-run"], cwd: dir, io: h.io, hooks: h.hooks }),
+    ).toBe(0)
     expect(h.out.join("")).toContain("file:/x")
   })
 })
 
 describe("init in an existing package: repository settings", () => {
   it("leaves them alone unless asked, and lets init apply them with --github", () => {
-    pkg()
-    const off = harness()
-    run([], dir, off.io, off.hooks)
+    getPkg()
+    const off = getHarness()
+    run({ argv: [], cwd: dir, io: off.io, hooks: off.hooks })
     expect(off.calls.find((call) => call[1]?.endsWith("scaffold.mjs"))).toEqual([
       "node",
-      bin("scaffold.mjs"),
+      getBin("scaffold.mjs"),
       "--no-github",
     ])
     rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
-    pkg()
-    const on = harness()
-    run(["--github"], dir, on.io, on.hooks)
+    getPkg()
+    const on = getHarness()
+    run({ argv: ["--github"], cwd: dir, io: on.io, hooks: on.hooks })
     expect(on.calls.find((call) => call[1]?.endsWith("scaffold.mjs"))).toEqual([
       "node",
-      bin("scaffold.mjs"),
+      getBin("scaffold.mjs"),
     ])
   })
   it("is passed on by setup, for an existing package and for a new one", () => {
-    pkg()
-    const existing = harness()
-    setup(["--github"], dir, existing.io, existing.hooks)
+    getPkg()
+    const existing = getHarness()
+    setup({ argv: ["--github"], cwd: dir, io: existing.io, hooks: existing.hooks })
     expect(existing.calls.find((call) => call[1]?.endsWith("scaffold.mjs"))).toEqual([
       "node",
-      bin("scaffold.mjs"),
+      getBin("scaffold.mjs"),
     ])
     rmSync(path.join(dir, "package.json"))
-    const fresh = harness()
-    setup(["--name", "n", "--github"], dir, fresh.io, fresh.hooks)
+    const fresh = getHarness()
+    setup({ argv: ["--name", "n", "--github"], cwd: dir, io: fresh.io, hooks: fresh.hooks })
     expect(fresh.calls.some((call) => call.includes("--no-github"))).toBe(false)
   })
   it("carries on when the managed-file step cannot write a file yet, and says so", () => {
-    pkg()
-    const h = harness({ failOn: "sync --apply" })
-    expect(run([], dir, h.io, h.hooks)).toBe(0)
+    getPkg()
+    const h = getHarness({ failOn: "sync --apply" })
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.out.join("")).toContain(
       '"write the managed files the package lacks" did not finish; `doctor` at the end says what is left.',
     )
@@ -222,9 +226,12 @@ describe("init in an existing package: repository settings", () => {
 
 describe("init in an existing package: comprehensive", () => {
   it("adds the scripts, tools and overrides the standard's checks need, and none the package has", () => {
-    pkg({ scripts: { test: "mine", build: "mine-build" }, devDependencies: { vitest: "^1.0.0" } })
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    getPkg({
+      scripts: { test: "mine", build: "mine-build" },
+      devDependencies: { vitest: "^1.0.0" },
+    })
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     const manifest = JSON.parse(read("package.json"))
     expect(manifest.scripts.test).toBe("mine")
     expect(manifest.scripts.build).toBe("mine-build")
@@ -232,20 +239,20 @@ describe("init in an existing package: comprehensive", () => {
     expect(manifest.scripts["test:coverage"]).toBeDefined()
     expect(manifest.devDependencies.vitest).toBe("^1.0.0")
     expect(manifest.devDependencies.prettier).toBeDefined()
-    expect(manifest.devDependencies["internal-package-contract"]).toBe(
-      "github:MaverickCER/internal-package-contract#v0.12.0",
-    )
-    expect(manifest.overrides).toBeDefined()
+    // The standard is on npm, so an existing package gets the release's caret range.
+    expect(manifest.devDependencies["@maverickcer/internal-package-contract"]).toBe("^0.12.0")
+    // The template asks for no overrides, so none are added and no empty object is left behind.
+    expect(manifest.overrides).toBeUndefined()
     expect(h.out.join("")).toMatch(
       /\[init\] added to package\.json: \d+ scripts, \d+ devDependencies, \d+ overrides/,
     )
   })
   it("adds every config, document and template the package lacks, and none it has", () => {
-    pkg()
+    getPkg()
     write("tsconfig.json", '{"mine":true}')
     write("knip.json", '{"mine":true}')
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     for (const file of [
       "eslint.config.js",
       "prettier.config.mjs",
@@ -272,15 +279,16 @@ describe("init in an existing package: comprehensive", () => {
     expect(read("knip.json")).toBe('{"mine":true}')
     expect(read("LICENSE")).toContain(`Copyright (c) ${String(new Date().getFullYear())} Acme`)
   })
-  it("never adds the package's own source, tests, benchmark suite or API report", () => {
-    pkg()
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+  it("never adds the package's own source, tests, benchmark suite, API report or node-floor smoke script", () => {
+    getPkg()
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     for (const file of [
       "src/index.ts",
       "test/index.test.ts",
       "benchmarks/suite.mjs",
       "docs/api-report/README.md",
+      "scripts/smoke-floor.mjs",
     ]) {
       expect(existsSync(path.join(dir, file)), file).toBe(false)
     }
@@ -289,9 +297,9 @@ describe("init in an existing package: comprehensive", () => {
 
 describe("init in an existing package: adoption mode", () => {
   it("starts every package in adoption mode, with nothing enforced and ninety days to go", () => {
-    pkg()
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    getPkg()
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     const adoption = JSON.parse(read(".repo-contract/adoption.json"))
     expect(adoption.version).toBe(1)
     expect(adoption.enforce).toEqual([])
@@ -302,8 +310,8 @@ describe("init in an existing package: adoption mode", () => {
     )
   })
   it("--strict skips it, and an adoption file the package has is kept", () => {
-    pkg()
-    run(["--strict"], dir, harness().io, harness().hooks)
+    getPkg()
+    run({ argv: ["--strict"], cwd: dir, io: getHarness().io, hooks: getHarness().hooks })
     expect(existsSync(path.join(dir, ".repo-contract/adoption.json"))).toBe(false)
     rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
     write(
@@ -311,22 +319,22 @@ describe("init in an existing package: adoption mode", () => {
       '{"version":1,"startedAt":"2026-01-01","expiresAt":"2026-02-01","enforce":["Lint"]}',
     )
     write("package.json", JSON.stringify({ name: "@acme/widgets", exports: {} }))
-    run([], dir, harness().io, harness().hooks)
+    run({ argv: [], cwd: dir, io: getHarness().io, hooks: getHarness().hooks })
     expect(JSON.parse(read(".repo-contract/adoption.json")).enforce).toEqual(["Lint"])
   })
   it("is passed on by setup", () => {
-    pkg()
-    setup(["--strict"], dir, harness().io, harness().hooks)
+    getPkg()
+    setup({ argv: ["--strict"], cwd: dir, io: getHarness().io, hooks: getHarness().hooks })
     expect(existsSync(path.join(dir, ".repo-contract/adoption.json"))).toBe(false)
   })
 })
 
 describe("init in an existing package: --docs", () => {
   it("replaces a shared document that differs with the standard's, and enrols it", () => {
-    pkg()
+    getPkg()
     write("SUPPORT.md", "my own support text\n")
-    const h = harness()
-    expect(run(["--docs"], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(run({ argv: ["--docs"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(read("SUPPORT.md")).toContain("How to get help with `@acme/widgets`")
     expect(read("SUPPORT.md").startsWith("<!-- Managed by internal-package-contract.")).toBe(true)
     expect(JSON.parse(read("package.json"))["internal-package-contract"].copies).toEqual([
@@ -339,21 +347,21 @@ describe("init in an existing package: --docs", () => {
     expect(h.out.join("")).not.toContain("differs from the standard's")
   })
   it("is passed on by setup", () => {
-    pkg()
-    const h = harness()
-    setup(["--docs"], dir, h.io, h.hooks)
+    getPkg()
+    const h = getHarness()
+    setup({ argv: ["--docs"], cwd: dir, io: h.io, hooks: h.hooks })
     expect(read("RELEASING.md").startsWith("<!-- Managed by")).toBe(true)
   })
 })
 
 describe("init in an existing package: a dry run", () => {
   it("prints the plan and changes nothing", () => {
-    pkg()
+    getPkg()
     const before = read("package.json")
-    const h = harness()
-    expect(run(["--dry-run"], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(run({ argv: ["--dry-run"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.out.join("")).toContain(
-      "@acme/widgets, owned by Acme, to internal-package-contract v0.12.0:",
+      "@acme/widgets, owned by Acme, to @maverickcer/internal-package-contract v0.12.0:",
     )
     expect(h.out.join("")).toContain("and its repository")
     expect(h.out.join("")).toContain("dry run: nothing was changed.")
@@ -368,14 +376,13 @@ describe("init in an existing package: the run", () => {
       "package.json",
       JSON.stringify({ name: "demo", version: "1.0.0", scripts: { test: "t" } }, null, "\t"),
     )
-    const h = harness()
-    expect(run([], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     const text = read("package.json")
     expect(text.startsWith('{\n\t"name"')).toBe(true)
     const manifest = JSON.parse(text)
-    expect(manifest.devDependencies["internal-package-contract"]).toBe(
-      "github:MaverickCER/internal-package-contract#v0.12.0",
-    )
+    // The standard is on npm, so an existing package gets the release's caret range.
+    expect(manifest.devDependencies["@maverickcer/internal-package-contract"]).toBe("^0.12.0")
     expect(manifest.scripts.test).toBe("t")
     expect(manifest.scripts.contract).toBe("internal-package-contract")
     expect(manifest.repository).toEqual({
@@ -384,38 +391,40 @@ describe("init in an existing package: the run", () => {
     })
   })
   it("keeps a repository the package has, and prefers --owner over the remote", () => {
-    pkg({ repository: { type: "git", url: "git+https://github.com/Corp/widgets.git" } })
-    const h = harness()
-    expect(run([], dir, h.io, h.hooks)).toBe(0)
+    getPkg({ repository: { type: "git", url: "git+https://github.com/Corp/widgets.git" } })
+    const h = getHarness()
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(JSON.parse(read("package.json")).repository.url).toBe(
       "git+https://github.com/Corp/widgets.git",
     )
     expect(h.out.join("")).toContain("owned by Corp")
     rmSync(path.join(dir, ".github"), { recursive: true, force: true })
-    pkg()
-    const flagged = harness()
-    run(["--owner", "Other"], dir, flagged.io, flagged.hooks)
+    getPkg()
+    const flagged = getHarness()
+    run({ argv: ["--owner", "Other"], cwd: dir, io: flagged.io, hooks: flagged.hooks })
     expect(flagged.out.join("")).toContain("owned by Other")
   })
   it("installs, scaffolds, syncs, generates, and ends with doctor, in that order", () => {
-    pkg()
-    const h = harness()
-    expect(run([], dir, h.io, h.hooks)).toBe(0)
+    getPkg()
+    const h = getHarness()
+    expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.calls).toEqual([
       ["npm", "install", "--ignore-scripts"],
-      ["node", bin("scaffold.mjs"), "--no-github"],
-      ["node", bin("contract.mjs"), "sync", "--apply"],
-      ["node", bin("contract.mjs"), "generate"],
-      ["node", bin("contract.mjs"), "env"],
-      ["node", bin("contract.mjs"), "doctor"],
+      ["node", getBin("scaffold.mjs"), "--no-github"],
+      ["node", getBin("contract.mjs"), "sync", "--apply"],
+      ["node", getBin("contract.mjs"), "generate"],
+      ["node", getBin("contract.mjs"), "env"],
+      ["node", getBin("contract.mjs"), "doctor"],
     ])
-    expect(h.out.join("")).toContain("[init] done. Review the changes, then run `npm run contract`")
+    expect(h.out.join("")).toContain(
+      "[init] done. Next:\n  1. npm run contract\n  2. git status\n  3. https://github.com",
+    )
   })
   it("writes the shared documents the package lacks, enrols them, and names one that differs", () => {
-    pkg()
+    getPkg()
     write("SUPPORT.md", "my own support text\n")
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     expect(read("RELEASING.md")).toContain("# Releasing @acme/widgets")
     expect(read("RELEASING.md").startsWith("<!-- Managed by internal-package-contract.")).toBe(true)
     expect(read("CODE_OF_CONDUCT.md")).toContain(
@@ -432,9 +441,9 @@ describe("init in an existing package: the run", () => {
     )
   })
   it("enrols a document that already is the standard's, and none of the documents when every one differs", () => {
-    pkg()
-    const first = harness()
-    run([], dir, first.io, first.hooks)
+    getPkg()
+    const first = getHarness()
+    run({ argv: [], cwd: dir, io: first.io, hooks: first.hooks })
     const manifest = JSON.parse(read("package.json"))
     expect(manifest["internal-package-contract"].copies).toHaveLength(4)
     rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
@@ -442,8 +451,8 @@ describe("init in an existing package: the run", () => {
       "package.json",
       JSON.stringify({ ...manifest, devDependencies: {}, "internal-package-contract": undefined }),
     )
-    const again = harness()
-    run([], dir, again.io, again.hooks)
+    const again = getHarness()
+    run({ argv: [], cwd: dir, io: again.io, hooks: again.hooks })
     expect(JSON.parse(read("package.json"))["internal-package-contract"].copies).toHaveLength(4)
     expect(again.out.join("")).not.toContain("differs from the standard's")
     for (const file of ["CODE_OF_CONDUCT.md", "SUPPORT.md", "RELEASING.md"]) write(file, "own\n")
@@ -455,14 +464,14 @@ describe("init in an existing package: the run", () => {
         "internal-package-contract": undefined,
       }),
     )
-    const none = harness()
-    run([], dir, none.io, none.hooks)
+    const none = getHarness()
+    run({ argv: [], cwd: dir, io: none.io, hooks: none.hooks })
     expect(JSON.parse(read("package.json"))["internal-package-contract"].copies).toEqual([
       "typedoc-markdown",
     ])
   })
   it("enrols a shared file the package carries unchanged, keeps the copies it listed, and leaves a changed one alone", () => {
-    pkg()
+    getPkg()
     write(
       "package.json",
       JSON.stringify({
@@ -474,10 +483,10 @@ describe("init in an existing package: the run", () => {
     mkdirSync(path.join(dir, "benchmarks"), { recursive: true })
     write(
       "benchmarks/budgets.mjs",
-      readFileSync(path.join(packageRoot, "template/package/benchmarks/budgets.mjs"), "utf8"),
+      readFileSync(path.join(PACKAGE_ROOT, "template/package/benchmarks/budgets.mjs"), "utf8"),
     )
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     const own = JSON.parse(read("package.json"))["internal-package-contract"]
     expect(own.other).toBe(1)
     expect(own.copies).toEqual([
@@ -491,24 +500,24 @@ describe("init in an existing package: the run", () => {
     expect(read(".editorconfig")).toBe("root = true\n# mine\n")
   })
   it("lists nothing when the package has no shared file or document in the standard's text", () => {
-    pkg()
+    getPkg()
     for (const file of ["CODE_OF_CONDUCT.md", "SUPPORT.md", "RELEASING.md"]) write(file, "own\n")
     write(".editorconfig", "own\n")
     write("typedoc.markdown.json", "{}\n")
     // The standard's template text, unrendered and without its header, is not a managed document.
     write(
       "CODE_OF_CONDUCT.md",
-      readFileSync(path.join(packageRoot, "template/package/CODE_OF_CONDUCT.md"), "utf8"),
+      readFileSync(path.join(PACKAGE_ROOT, "template/package/CODE_OF_CONDUCT.md"), "utf8"),
     )
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     expect(JSON.parse(read("package.json"))["internal-package-contract"]).toBeUndefined()
   })
   it("drafts docs/surface.json from the exports, and gives AGENTS.md its API map", () => {
-    pkg()
+    getPkg()
     mkdirSync(path.join(dir, "src", "build"), { recursive: true })
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     const surface = JSON.parse(read("docs/surface.json"))
     expect(Object.keys(surface.entries)).toEqual([".", "./build"])
     expect(surface.entries["./build"].source).toBe("src/build/")
@@ -517,28 +526,28 @@ describe("init in an existing package: the run", () => {
     expect(read("AGENTS.md")).toContain("Rules for AI coding agents working in `@acme/widgets`")
   })
   it("adds the API map to an AGENTS.md the package has, without touching the rest, and only once", () => {
-    pkg()
+    getPkg()
     write("AGENTS.md", "# Mine\n\nrules\n")
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     expect(read("AGENTS.md")).toBe(
       "# Mine\n\nrules\n\n## Public API map\n\n<!-- ipc:begin entry-points -->\n<!-- ipc:end entry-points -->\n",
     )
     const text = read("AGENTS.md")
     rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
     write("package.json", JSON.stringify({ name: "@acme/widgets", exports: {} }))
-    const again = harness()
-    run([], dir, again.io, again.hooks)
+    const again = getHarness()
+    run({ argv: [], cwd: dir, io: again.io, hooks: again.hooks })
     expect(read("AGENTS.md")).toBe(text)
   })
   it("keeps what a hand-written API map says, seeding the surface from it and generating the table", () => {
-    pkg()
+    getPkg()
     write(
       "AGENTS.md",
       "# Mine\n\n## Public API map\n\n| Export | Source | Environment | Purpose |\n| --- | --- | --- | --- |\n| `@acme/widgets` | `src/core/` | isomorphic | the runtime |\n| `@acme/widgets/build` | `src/build/` | Node-only | tooling |\n\nafter\n",
     )
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     const surface = JSON.parse(read("docs/surface.json"))
     expect(surface.entries["."]).toMatchObject({
       source: "src/core/",
@@ -558,83 +567,92 @@ describe("init in an existing package: the run", () => {
     )
   })
   it("leaves a hand-written table alone when the package already has a surface source or a region", () => {
-    pkg()
+    getPkg()
     const table = "| Export | Purpose |\n| --- | --- |\n| `@acme/widgets` | x |\n"
     write("AGENTS.md", `# Mine\n\n${table}`)
     write("docs/surface.json", '{"entries":{}}')
-    run([], dir, harness().io, harness().hooks)
+    run({ argv: [], cwd: dir, io: getHarness().io, hooks: getHarness().hooks })
     expect(read("AGENTS.md")).toContain(table)
     rmSync(path.join(dir, "docs"), { recursive: true })
     write(
       "AGENTS.md",
       `# Mine\n\n<!-- ipc:begin entry-points -->\n<!-- ipc:end entry-points -->\n\n${table}`,
     )
-    run([], dir, harness().io, harness().hooks)
+    run({ argv: [], cwd: dir, io: getHarness().io, hooks: getHarness().hooks })
     expect(read("AGENTS.md")).toContain(table)
   })
   it("regenerates the landing page of a package that has one, and only then", () => {
-    pkg()
+    getPkg()
     write("docs/site.json", "{}")
-    const h = harness()
-    run([], dir, h.io, h.hooks)
-    expect(h.calls).toContainEqual(["node", bin("contract.mjs"), "site"])
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
+    expect(h.calls).toContainEqual(["node", getBin("contract.mjs"), "site"])
     rmSync(path.join(dir, "docs"), { recursive: true })
-    const none = harness()
-    run([], dir, none.io, none.hooks)
+    const none = getHarness()
+    run({ argv: [], cwd: dir, io: none.io, hooks: none.hooks })
     expect(none.calls.some((call) => call.includes("site"))).toBe(false)
   })
   it("keeps a docs/surface.json the package has", () => {
-    pkg()
+    getPkg()
     write("docs/surface.json", '{"entries":{}}')
-    const h = harness()
-    run([], dir, h.io, h.hooks)
+    const h = getHarness()
+    run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })
     expect(read("docs/surface.json")).toBe('{"entries":{}}')
   })
   it("stops at the first step that fails, and says how to undo the run", () => {
-    pkg()
-    for (const failOn of ["install", "scaffold.mjs", "generate"]) {
-      const h = harness({ failOn })
-      expect(run([], dir, h.io, h.hooks)).toBe(1)
+    getPkg()
+    for (const failOn of ["install", "scaffold.mjs"]) {
+      const h = getHarness({ failOn })
+      expect(run({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
       expect(h.err.join("")).toContain("stopped:")
       expect(h.err.join("")).toContain("git restore .")
       rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
-      pkg()
+      getPkg()
     }
   })
 })
 
 describe("init in a new directory", () => {
   it("adopts a package that is here, passing its options on", () => {
-    pkg()
-    const h = harness()
-    expect(setup(["--owner", "Other", "--tag", "v0.12.0", "--dry-run"], dir, h.io, h.hooks)).toBe(0)
-    expect(h.out.join("")).toContain("owned by Other, to internal-package-contract v0.12.0")
+    getPkg()
+    const h = getHarness()
+    expect(
+      setup({
+        argv: ["--owner", "Other", "--tag", "v0.12.0", "--dry-run"],
+        cwd: dir,
+        io: h.io,
+        hooks: h.hooks,
+      }),
+    ).toBe(0)
+    expect(h.out.join("")).toContain(
+      "owned by Other, to @maverickcer/internal-package-contract v0.12.0",
+    )
     expect(h.out.join("")).toContain("dry run")
   })
   it("will not describe a new package where one already is", () => {
-    pkg()
-    const h = harness()
-    expect(setup(["--name", "x"], dir, h.io, h.hooks)).toBe(2)
+    getPkg()
+    const h = getHarness()
+    expect(setup({ argv: ["--name", "x"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toContain("only for a new package")
   })
   it("needs a name to start a new package, and understands only its own options", () => {
-    const h = harness()
-    expect(setup([], dir, h.io, h.hooks)).toBe(2)
+    const h = getHarness()
+    expect(setup({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toContain("there is no package.json here")
-    expect(setup(["--nope"], dir, h.io, h.hooks)).toBe(2)
-    expect(setup(["--name"], dir, h.io, h.hooks)).toBe(2)
-    expect(setup(["--name", ""], dir, h.io, h.hooks)).toBe(2)
+    expect(setup({ argv: ["--nope"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
+    expect(setup({ argv: ["--name"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
+    expect(setup({ argv: ["--name", ""], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toContain("--name needs a value.")
   })
   it("scaffolds, installs, scaffolds again with the pin, generates and ends with doctor", () => {
-    const h = harness()
+    const h = getHarness()
     expect(
-      setup(
-        ["--name", "@acme/new", "--owner", "Acme", "--description", "A thing"],
-        dir,
-        h.io,
-        h.hooks,
-      ),
+      setup({
+        argv: ["--name", "@acme/new", "--owner", "Acme", "--description", "A thing"],
+        cwd: dir,
+        io: h.io,
+        hooks: h.hooks,
+      }),
     ).toBe(0)
     const init = [
       "--name",
@@ -647,22 +665,22 @@ describe("init in a new directory", () => {
     ]
     expect(h.calls).toEqual([
       ["git", "init", "-q"],
-      ["node", path.join(packageRoot, "bin", "scaffold.mjs"), ...init],
+      ["node", path.join(PACKAGE_ROOT, "bin", "scaffold.mjs"), ...init],
       ["npm", "install", "--ignore-scripts"],
-      ["node", bin("scaffold.mjs"), ...init],
-      ["node", bin("contract.mjs"), "generate"],
-      ["node", bin("contract.mjs"), "env"],
-      ["node", bin("contract.mjs"), "doctor"],
+      ["node", getBin("scaffold.mjs"), ...init],
+      ["node", getBin("contract.mjs"), "generate"],
+      ["node", getBin("contract.mjs"), "env"],
+      ["node", getBin("contract.mjs"), "doctor"],
     ])
     expect(h.out.join("")).toContain("[init] done.")
   })
   it("does not start a second repository, and omits the options it was not given", () => {
     mkdirSync(path.join(dir, ".git"))
-    const h = harness()
-    setup(["--name", "new"], dir, h.io, h.hooks)
+    const h = getHarness()
+    setup({ argv: ["--name", "new"], cwd: dir, io: h.io, hooks: h.hooks })
     expect(h.calls[0]).toEqual([
       "node",
-      path.join(packageRoot, "bin", "scaffold.mjs"),
+      path.join(PACKAGE_ROOT, "bin", "scaffold.mjs"),
       "--name",
       "new",
       "--no-github",
@@ -670,85 +688,93 @@ describe("init in a new directory", () => {
     expect(h.calls.some((call) => call[0] === "git")).toBe(false)
   })
   it("stops at the first step that fails", () => {
-    const h = harness({ failOn: "install" })
-    expect(setup(["--name", "new"], dir, h.io, h.hooks)).toBe(1)
-    expect(h.err.join("")).toBe('[init] stopped: "install" failed.\n')
+    const h = getHarness({ failOn: "install" })
+    expect(setup({ argv: ["--name", "new"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
+    expect(h.err.join("")).toBe(
+      `[init] stopped: "install" failed. Run \`npx @maverickcer/internal-package-contract doctor\` first to see whether git, Node and the network are in order, then fix what the step printed and run init again.\n`,
+    )
     expect(h.calls.at(-1)).toEqual(["npm", "install", "--ignore-scripts"])
   })
   it("says what it would do on a dry run, and does nothing", () => {
-    const h = harness()
-    expect(setup(["--name", "new", "--dry-run"], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(
+      setup({ argv: ["--name", "new", "--dry-run"], cwd: dir, io: h.io, hooks: h.hooks }),
+    ).toBe(0)
     expect(h.out.join("")).toContain("would scaffold new here")
     expect(h.calls).toEqual([])
   })
 
   it("with no flags, passes on none of them: no repository settings, no replaced documents, adoption mode on", () => {
-    pkg()
+    getPkg()
     write("SUPPORT.md", "my own support text\n")
-    const h = harness()
-    expect(setup([], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(setup({ argv: [], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.calls.find((call) => call[1]?.endsWith("scaffold.mjs"))).toEqual([
       "node",
-      bin("scaffold.mjs"),
+      getBin("scaffold.mjs"),
       "--no-github",
     ])
     expect(read("SUPPORT.md")).toBe("my own support text\n")
     expect(existsSync(path.join(dir, ".repo-contract/adoption.json"))).toBe(true)
   })
   it("passes --docs and --strict on, and takes them as options and not as unknown arguments", () => {
-    pkg()
+    getPkg()
     write("SUPPORT.md", "my own support text\n")
-    const h = harness()
-    expect(setup(["--docs", "--strict"], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(setup({ argv: ["--docs", "--strict"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.err.join("")).toBe("")
     expect(read("SUPPORT.md")).toContain("How to get help with")
     expect(existsSync(path.join(dir, ".repo-contract/adoption.json"))).toBe(false)
   })
   it("says exactly which arguments it does not understand, each once, even when one follows another", () => {
-    const h = harness()
-    expect(setup(["--bogus", "value", "--other"], dir, h.io, h.hooks)).toBe(2)
+    const h = getHarness()
+    expect(
+      setup({ argv: ["--bogus", "value", "--other"], cwd: dir, io: h.io, hooks: h.hooks }),
+    ).toBe(2)
     expect(h.err.join("")).toBe(
-      "[init] unknown argument: --bogus unknown argument: value unknown argument: --other\nUsage: internal-package-contract init [--name <package>] [--owner <owner>] [--description <text>] [--tag vX.Y.Z | --spec <dependency spec>] [--github] [--docs] [--strict] [--dry-run]\n",
+      "[init] unknown argument: --bogus unknown argument: value unknown argument: --other\nUsage: internal-package-contract init [--name <package>] [--owner <owner>] [--description <text>] [--tag vX.Y.Z | --spec <dependency spec>] [--github] [--docs] [--strict] [--root] [--dry-run [--json]]\n",
     )
   })
   it("says which option has no value, for every option that needs one", () => {
     for (const option of ["--name", "--owner", "--description", "--tag", "--spec"]) {
       for (const argv of [[option], [option, ""]]) {
-        const h = harness()
-        expect(setup(argv, dir, h.io, h.hooks)).toBe(2)
+        const h = getHarness()
+        expect(setup({ argv, cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
         expect(h.err.join("")).toContain(`${option} needs a value.`)
       }
     }
   })
   it("refuses --description, as well as --name, for a package that already exists", () => {
-    pkg()
-    const h = harness()
-    expect(setup(["--description", "x"], dir, h.io, h.hooks)).toBe(2)
+    getPkg()
+    const h = getHarness()
+    expect(setup({ argv: ["--description", "x"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(2)
     expect(h.err.join("")).toBe(
       "[init] this directory already has a package.json, so it is brought under the standard as it is; --name and --description are only for a new package.\n",
     )
   })
   it("pins the release it was told to, not the latest one", () => {
-    pkg()
-    const h = harness()
-    expect(setup(["--tag", "v0.9.0", "--dry-run"], dir, h.io, h.hooks)).toBe(0)
+    getPkg()
+    const h = getHarness()
+    expect(
+      setup({ argv: ["--tag", "v0.9.0", "--dry-run"], cwd: dir, io: h.io, hooks: h.hooks }),
+    ).toBe(0)
     expect(h.out.join("")).toContain("internal-package-contract v0.9.0")
     expect(h.out.join("")).not.toContain("v0.12.0")
   })
   it("gives a new package exactly the options it was given, and the repository settings only on request", () => {
-    const h = harness()
-    setup(["--name", "n", "--github"], dir, h.io, h.hooks)
+    const h = getHarness()
+    setup({ argv: ["--name", "n", "--github"], cwd: dir, io: h.io, hooks: h.hooks })
     expect(h.calls[1]).toEqual([
       "node",
-      path.join(packageRoot, "bin", "scaffold.mjs"),
+      path.join(PACKAGE_ROOT, "bin", "scaffold.mjs"),
       "--name",
       "n",
     ])
-    expect(h.calls[3]).toEqual(["node", bin("scaffold.mjs"), "--name", "n"])
+    expect(h.calls[3]).toEqual(["node", getBin("scaffold.mjs"), "--name", "n"])
   })
   it("says each step before it runs it, and what it did at the end", () => {
-    const h = harness()
-    expect(setup(["--name", "n"], dir, h.io, h.hooks)).toBe(0)
+    const h = getHarness()
+    expect(setup({ argv: ["--name", "n"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(0)
     expect(h.out.join("")).toBe(
       [
         "[init] start a git repository",
@@ -759,7 +785,10 @@ describe("init in a new directory", () => {
         "[init] document the environment",
         "",
         "",
-        "[init] done. Answer the prompts, review the files, run `npm run contract`, and make the first commit.",
+        "[init] done. Next:",
+        "  1. npm run contract",
+        "  2. git status",
+        "  3. https://github.com/MaverickCER/internal-package-contract#adopt-it",
         "",
       ].join("\n"),
     )
@@ -769,18 +798,20 @@ describe("init in a new directory", () => {
       ["init -q", "start a git repository"],
       [path.join("bin", "scaffold.mjs"), "scaffold the package"],
       ["install", "install"],
-      ["node_modules/internal-package-contract", "scaffold what needed the pin"],
+      ["node_modules/@maverickcer/internal-package-contract", "scaffold what needed the pin"],
       ["generate", "generate the API map"],
     ] as const) {
-      const h = harness({ failOn })
-      expect(setup(["--name", "n"], dir, h.io, h.hooks)).toBe(1)
-      expect(h.err.join(""), failOn).toBe(`[init] stopped: "${label}" failed.\n`)
+      const h = getHarness({ failOn })
+      expect(setup({ argv: ["--name", "n"], cwd: dir, io: h.io, hooks: h.hooks })).toBe(1)
+      expect(h.err.join(""), failOn).toBe(
+        `[init] stopped: "${label}" failed. Run \`npx @maverickcer/internal-package-contract doctor\` first to see whether git, Node and the network are in order, then fix what the step printed and run init again.\n`,
+      )
       rmSync(path.join(dir, "node_modules"), { recursive: true, force: true })
     }
   })
   it("pins the dependency to --spec between the first scaffold and the install", () => {
     const calls: string[] = []
-    const h = harness()
+    const h = getHarness()
     const hooks = {
       ...h.hooks,
       spawn: (command: string, args: string[]) => {
@@ -794,18 +825,20 @@ describe("init in a new directory", () => {
         return 0
       },
     }
-    expect(setup(["--name", "n", "--spec", "file:/x"], dir, h.io, hooks)).toBe(0)
-    expect(h.out.join("")).toContain("[init] pin internal-package-contract to file:/x\n")
+    expect(setup({ argv: ["--name", "n", "--spec", "file:/x"], cwd: dir, io: h.io, hooks })).toBe(0)
+    expect(h.out.join("")).toContain(
+      "[init] pin @maverickcer/internal-package-contract to file:/x\n",
+    )
     expect(JSON.parse(read("package.json")).devDependencies).toEqual({
       other: "1.0.0",
-      "internal-package-contract": "file:/x",
+      "@maverickcer/internal-package-contract": "file:/x",
     })
     expect(read("package.json").endsWith("}\n")).toBe(true)
     expect(calls.findIndex((call) => call.startsWith("npm install"))).toBeGreaterThan(1)
   })
   it("does not pin anything when it was not given --spec", () => {
-    const h = harness()
-    setup(["--name", "n"], dir, h.io, h.hooks)
-    expect(h.out.join("")).not.toContain("pin internal-package-contract")
+    const h = getHarness()
+    setup({ argv: ["--name", "n"], cwd: dir, io: h.io, hooks: h.hooks })
+    expect(h.out.join("")).not.toContain("pin @maverickcer/internal-package-contract")
   })
 })

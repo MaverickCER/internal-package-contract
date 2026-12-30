@@ -15,10 +15,14 @@
 #            updates the "chore: version packages" PR and dispatches CI on it. A person merges it;
 #            nothing here does (a PR that crosses a major version is also flagged on the run).
 #   build    contents read only. Installs with `--ignore-scripts`, so no dependency install script
-#            runs. Runs the package's own `verify` gate and packs the tarball that will be published.
-#   publish  id-token + contents write, but checks out nothing and installs nothing. It downloads the
-#            tarball `build` made and publishes exactly that file with provenance. It creates the git
-#            tags through the API. The only code it runs is a version-pinned npm.
+#            runs. Runs the package's own `verify` gate, packs the tarball that will be published, and
+#            writes a CycloneDX 1.6 JSON SBOM of that tarball with the production dependencies the
+#            lockfile resolves.
+#   publish  id-token + attestations + contents write, but checks out nothing and installs nothing. It
+#            downloads the tarball `build` made, publishes exactly that file with npm provenance, and
+#            signs a GitHub build-provenance attestation for the same file with Sigstore. It attaches the
+#            SBOM to the GitHub Release. It creates the git tags through the API. The only code it runs
+#            is a version-pinned npm.
 name: Release (reusable)
 
 on:
@@ -40,6 +44,12 @@ on:
           rather than `latest` because this job holds the publishing identity.
         type: string
         default: "11.21.0"
+      owner-approves-major-1:
+        description: >-
+          Set to true only on the package owner's say-so. Without it, a version of 1.0.0 or later is not
+          published: a package leaves 0.x only when its owner decides it promises a stable interface.
+        type: boolean
+        default: false
     outputs:
       version:
         description: The version just published by this run; empty if nothing was published.
@@ -50,6 +60,10 @@ on:
           highest-severity changeset actually consumed to produce it. Empty if
           nothing was published.
         value: ${{ jobs.publish.outputs.bump-type }}
+
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
 
 jobs:
   version:
@@ -84,7 +98,7 @@ jobs:
       # release commit. It runs from the consumer's own installed devDependency, so every consumer
       # shares one implementation.
       - name: Auto-generate changesets for any commit missing one
-        run: node node_modules/internal-package-contract/scripts/generate-changeset-from-commits.mjs
+        run: node node_modules/@maverickcer/internal-package-contract/scripts/generate-changeset-from-commits.mjs
 
       - name: Create or update the Release Pull Request
         id: changesets
@@ -191,6 +205,19 @@ jobs:
             echo "should-publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # A package is 0.x until its owner says it promises a stable interface. The owner says so by passing
+      # `owner-approves-major-1: true` from the caller workflow. Without it, 1.0.0 or later stops here, before
+      # anything is verified or published.
+      - name: Refuse a 1.0.0 or later version the owner has not approved
+        if: steps.info.outputs.should-publish == 'true' && !inputs.owner-approves-major-1
+        env:
+          VERSION: ${{ steps.info.outputs.version }}
+        run: |
+          if [ "${VERSION%%.*}" != "0" ]; then
+            echo "::error title=Version $VERSION needs the owner::A package stays below 1.0.0 until its owner approves the major version. Lower the version in the release pull request, or have the owner pass owner-approves-major-1: true from the caller workflow."
+            exit 1
+          fi
+
       # The gate that used to run as `prepublishOnly` inside the publishing job. Running it here, with
       # no credentials, keeps the same bar without handing the publishing identity to it.
       - name: Verify
@@ -240,13 +267,14 @@ jobs:
           echo "::error title=No passing contract run::No workflow run on a commit with this tree finished its \`contract\` job (and its \`required\` job, where it has one) with success. The release commit never passed its own contract; merge it through a pull request whose contract check is green."
           exit 1
 
-      # A released package must not ship a document that still asks its author a question. The same check
-      # only warns during development; `IPC_RELEASE=1` is what turns it into a failure.
-      - name: Check that no prompt is left unanswered
+      # A released package must not ship a document that still asks its author a question, nor a range on a sibling
+      # package that excludes its latest version. Both checks are softer during development: an unanswered prompt
+      # warns, and a registry that does not answer leaves a range "not verified". `IPC_RELEASE=1` makes each a failure.
+      - name: Check that no prompt is left unanswered and every sibling range is current
         if: steps.info.outputs.should-publish == 'true'
         env:
           IPC_RELEASE: "1"
-        run: npx internal-package-contract --checks PromptBlocks
+        run: npx internal-package-contract --checks PromptBlocks,SiblingRanges
 
       - name: Pack the tarball to publish
         if: steps.info.outputs.should-publish == 'true'
@@ -264,13 +292,59 @@ jobs:
           set -eu
           set -- "$RUNNER_TEMP"/release/*.tgz
           [ "$#" -eq 1 ] || { echo "::error::Expected exactly one tarball, found $#."; exit 1; }
-          node node_modules/internal-package-contract/scripts/check-packed-consumer.mjs --strict --tarball "$1"
+          node node_modules/@maverickcer/internal-package-contract/scripts/check-packed-consumer.mjs --strict --tarball "$1"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.info.outputs.should-publish == 'true'
         with:
           name: release-tarball
           path: ${{ runner.temp }}/release/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+      # The SBOM lists the package and, from the lockfile beside it, the production dependencies it
+      # resolves. Syft is asked for CycloneDX 1.6 JSON by name (`cyclonedx-json@1.6`), so the format and
+      # spec version are recorded in the file (`bomFormat`, `specVersion`) and do not move with Syft's
+      # default. The tarball is unpacked into its own folder; the scan reads files and runs none of them.
+      - name: Unpack the tarball for the SBOM
+        if: steps.info.outputs.should-publish == 'true'
+        run: |
+          set -eu
+          set -- "$RUNNER_TEMP"/release/*.tgz
+          [ "$#" -eq 1 ] || { echo "::error::Expected exactly one tarball, found $#."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sbom-source"
+          tar -xzf "$1" -C "$RUNNER_TEMP/sbom-source" --strip-components=1
+          if [ -f package-lock.json ]; then
+            cp package-lock.json "$RUNNER_TEMP/sbom-source/package-lock.json"
+          else
+            echo "::notice::No package-lock.json: the SBOM lists the package without its dependencies. Commit the lockfile so a release carries them."
+          fi
+
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        if: steps.info.outputs.should-publish == 'true'
+        with:
+          path: ${{ runner.temp }}/sbom-source
+          format: cyclonedx-json@1.6
+          syft-version: v1.58.0
+          output-file: ${{ runner.temp }}/sbom/sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Check the SBOM format
+        if: steps.info.outputs.should-publish == 'true'
+        run: |
+          set -eu
+          [ "$(jq -r '.bomFormat + " " + .specVersion' "$RUNNER_TEMP/sbom/sbom.cdx.json")" = "CycloneDX 1.6" ] || {
+            echo "::error::The SBOM is not CycloneDX 1.6. Raise syft-version in release-npm-changesets.yml to a Syft release that writes cyclonedx-json@1.6."
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.info.outputs.should-publish == 'true'
+        with:
+          name: release-sbom
+          path: ${{ runner.temp }}/sbom/sbom.cdx.json
           if-no-files-found: error
           retention-days: 7
 
@@ -287,6 +361,8 @@ jobs:
       # own job must grant this same permission. GitHub caps a called workflow's permissions at
       # what both the caller and this file grant.
       id-token: write
+      # Stores the build-provenance attestation that `actions/attest-build-provenance` signs below.
+      attestations: write
       # Creates the release tag, moves the floating major tag through the API, and creates the GitHub Release.
       contents: write
     outputs:
@@ -302,6 +378,11 @@ jobs:
           name: release-tarball
           path: ${{ runner.temp }}/release
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sbom
+          path: ${{ runner.temp }}/sbom
+
       # Pinned, not `latest`: this job holds the publishing identity.
       - name: Install the pinned npm
         env:
@@ -314,6 +395,16 @@ jobs:
           set -- "$RUNNER_TEMP"/release/*.tgz
           [ "$#" -eq 1 ] || { echo "::error::Expected exactly one tarball, found $#."; exit 1; }
           npm publish "$1" --provenance --access public --ignore-scripts
+
+      # Signs a SLSA-format build-provenance statement for the tarball with Sigstore, using this run's
+      # OpenID Connect identity, and stores it in the repository's attestations. A reader checks it with
+      #   gh attestation verify <file>.tgz --repo <owner>/<repo>
+      # The statement says which workflow, commit and runner built the file. It makes no claim about a
+      # SLSA level.
+      - name: Attest the build provenance of the tarball
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*.tgz
 
       - name: Tag the release, and move the floating major tag
         env:
@@ -362,19 +453,20 @@ jobs:
           set -- "$RUNNER_TEMP"/release/*.tgz
           [ "$#" -eq 1 ] || { echo "::error::Expected exactly one tarball, found $#."; exit 1; }
           notes="$RUNNER_TEMP/release-notes.md"
+          sbom="$RUNNER_TEMP/sbom/sbom.cdx.json"
           tar -xzOf "$1" package/CHANGELOG.md 2> /dev/null \
             | awk -v heading="## $VERSION" '$0 == heading { found = 1; next } found && /^## / { exit } found' \
             > "$notes" || true
           if [ -s "$notes" ]; then
-            gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$notes"
+            gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$notes" "$sbom"
           else
-            gh release create "v$VERSION" --verify-tag --title "v$VERSION" --generate-notes
+            gh release create "v$VERSION" --verify-tag --title "v$VERSION" --generate-notes "$sbom"
           fi
 
       # Publishing succeeded as far as npm's client knows; this asks the registry what it now serves. A
       # failure cannot unpublish anything; it makes the run red so a person looks. The version must be
       # there, with the provenance attestation that proves this repository's CI built it.
-      - name: Verify what npm now serves
+      - name: Verify what npm serves
         env:
           NAME: ${{ needs.build.outputs.name }}
           VERSION: ${{ needs.build.outputs.version }}

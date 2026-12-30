@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The factory behind `ApiDocs`, `ApiDocsReport`, `ReadmeExample`, `Schema`, `Build` and `Size`: one
  * of the package's own npm scripts, run as a check.
@@ -20,16 +22,16 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { abnormalTermination, combinedOutput, hasScript } from "./shared.js"
+import { describeAbnormalTermination, combineOutput, getHasScript } from "./shared.js"
 
-const runGeneratedScript = path.join(
+const RUN_GENERATED_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "scripts",
   "run-generated.mjs",
 )
 
-/** Options for {@link npmScriptCheck}. */
+/** Options for {@link createNpmScriptCheck}. */
 export interface NpmScriptCheckOptions {
   /** The npm script to run (`npm run <script>`). */
   readonly script: string
@@ -60,7 +62,7 @@ interface GeneratedResult {
  * @param options - see {@link NpmScriptCheckOptions}.
  * @returns the configured check.
  */
-export function npmScriptCheck(options: NpmScriptCheckOptions): CheckDefinitionConfig {
+export function createNpmScriptCheck(options: NpmScriptCheckOptions): CheckDefinitionConfig {
   // Stryker disable next-line StringLiteral: an equivalent mutant -- `whenMissing`'s only use
   // (below) is `whenMissing === "fail"`, so any default other than the literal string `"fail"`
   // itself (this default, or a mutated one) is behaviorally identical: "not fail" always means
@@ -75,14 +77,14 @@ export function npmScriptCheck(options: NpmScriptCheckOptions): CheckDefinitionC
   // fallback exists only to satisfy the parameter's own `readonly string[] | undefined` type, and
   // no call can ever reach it at runtime.
   const run = watchesArtifacts
-    ? ["node", runGeneratedScript, script, ...(mustNotChange ?? [])]
+    ? ["node", RUN_GENERATED_SCRIPT, script, ...(mustNotChange ?? [])]
     : ["npm", "--loglevel=silent", "run", script]
   // Stryker restore ArrayDeclaration
 
   return {
     run,
     policy: ({ result }): PolicyResult => {
-      if (!hasScript(script)) {
+      if (!getHasScript(script)) {
         return whenMissing === "fail"
           ? {
               outcome: "fail",
@@ -94,15 +96,15 @@ export function npmScriptCheck(options: NpmScriptCheckOptions): CheckDefinitionC
             }
       }
 
-      const terminated = abnormalTermination(result, `\`npm run ${script}\``)
+      const terminated = describeAbnormalTermination(result, `\`npm run ${script}\``)
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       if (!watchesArtifacts) {
         if (result.exitCode !== 0) {
-          const tail = combinedOutput(result).slice(-4000)
+          const tail = combineOutput(result).slice(-4000)
           return {
             outcome: "fail",
-            rationale: `${label}: \`npm run ${script}\` exited ${String(result.exitCode)}.${tail ? `\n${tail}` : ""}`,
+            rationale: `${label}: \`npm run ${script}\` exited ${String(result.exitCode)}. Fix what it printed, then run \`npm run ${script}\` again.${tail ? `\n${tail}` : ""}`,
           }
         }
         return { outcome: "pass", rationale: `${label}: \`npm run ${script}\` succeeded.` }
@@ -119,14 +121,14 @@ export function npmScriptCheck(options: NpmScriptCheckOptions): CheckDefinitionC
       } catch {
         return {
           outcome: "fail",
-          rationale: `${label}: could not read the regeneration result.\n${combinedOutput(result).slice(-3000)}`,
+          rationale: `${label}: could not read the regeneration result. Run \`npm run ${script}\` by hand and fix what it prints.\n${combineOutput(result).slice(-3000)}`,
         }
       }
 
       if (parsed.exitCode !== 0) {
         return {
           outcome: "fail",
-          rationale: `${label}: \`npm run ${script}\` exited ${String(parsed.exitCode)}.\n${combinedOutput(result).slice(-3000)}`,
+          rationale: `${label}: \`npm run ${script}\` exited ${String(parsed.exitCode)}. Fix what it printed, then run \`npm run ${script}\` again.\n${combineOutput(result).slice(-3000)}`,
         }
       }
 

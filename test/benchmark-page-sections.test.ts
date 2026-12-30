@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import {
   describeProvenance,
   groupKind,
-  isDerivedGroup,
-  packageCostRows,
+  getIsDerivedGroup,
+  getPackageCostRows,
 } from "../scripts/benchmark/page-sections.mjs"
 
 describe("groupKind", () => {
@@ -17,22 +17,22 @@ describe("groupKind", () => {
     expect(groupKind("end-to-end:other")).toBeUndefined()
   })
   it("treats only the derived overhead as derived", () => {
-    expect(isDerivedGroup("end-to-end:overhead")).toBe(true)
+    expect(getIsDerivedGroup("end-to-end:overhead")).toBe(true)
     for (const name of ["end-to-end:baseline", "end-to-end:with-package", "fn:x", "overhead"]) {
-      expect(isDerivedGroup(name), name).toBe(false)
+      expect(getIsDerivedGroup(name), name).toBe(false)
     }
   })
 })
 
-const m = (ms: number, n: number) => ({ medianMs: ms, inputs: { variable: n } })
-const measurements = {
-  "end-to-end:baseline": { n20: m(0.5, 20), n40: m(1, 40), n80: m(0.001, 80) },
-  "end-to-end:with-package": { n20: m(0.75, 20), n40: m(0.9, 40), n80: m(0.01, 80) },
+const getM = (ms: number, n: number) => ({ medianMs: ms, inputs: { variable: n } })
+const MEASUREMENTS = {
+  "end-to-end:baseline": { n20: getM(0.5, 20), n40: getM(1, 40), n80: getM(0.001, 80) },
+  "end-to-end:with-package": { n20: getM(0.75, 20), n40: getM(0.9, 40), n80: getM(0.01, 80) },
 }
 
-describe("packageCostRows", () => {
+describe("getPackageCostRows", () => {
   it("pairs the two groups per size and computes added time and relative cost", () => {
-    const rows = packageCostRows(measurements, ["n20", "n40"], 0.005)
+    const rows = getPackageCostRows(MEASUREMENTS, ["n20", "n40"], 0.005)
     expect(rows).toEqual([
       {
         tier: "n20",
@@ -53,33 +53,38 @@ describe("packageCostRows", () => {
     ])
   })
   it("gives no relative cost when the baseline is below the timer-noise floor", () => {
-    const [row] = packageCostRows(measurements, ["n80"], 0.005)
+    const [row] = getPackageCostRows(MEASUREMENTS, ["n80"], 0.005)
     expect(row).toMatchObject({ tier: "n80", baselineMs: 0.001, relativePercent: null })
     expect(row?.addedMs).toBeCloseTo(0.009, 9)
   })
   it("counts a baseline exactly at the floor as measurable", () => {
-    const rows = packageCostRows(
-      { "end-to-end:baseline": { t: m(0.005, 1) }, "end-to-end:with-package": { t: m(0.01, 1) } },
+    const rows = getPackageCostRows(
+      {
+        "end-to-end:baseline": { t: getM(0.005, 1) },
+        "end-to-end:with-package": { t: getM(0.01, 1) },
+      },
       ["t"],
       0.005,
     )
     expect(rows[0]?.relativePercent).toBe(100)
   })
   it("orders rows by input size, not by the tier list", () => {
-    const rows = packageCostRows(measurements, ["n40", "n20"], 0.005)
+    const rows = getPackageCostRows(MEASUREMENTS, ["n40", "n20"], 0.005)
     expect(rows.map((r) => r.tier)).toEqual(["n20", "n40"])
   })
   it("skips a size missing from either group, and returns nothing without both groups", () => {
     const partial = {
-      "end-to-end:baseline": { a: m(1, 1), b: m(1, 2) },
-      "end-to-end:with-package": { a: m(2, 1) },
+      "end-to-end:baseline": { a: getM(1, 1), b: getM(1, 2) },
+      "end-to-end:with-package": { a: getM(2, 1) },
     }
-    expect(packageCostRows(partial, ["a", "b"], 0.005).map((r) => r.tier)).toEqual(["a"])
-    expect(packageCostRows({ "end-to-end:baseline": { a: m(1, 1) } }, ["a"], 0.005)).toEqual([])
-    expect(packageCostRows(undefined, ["a"], 0.005)).toEqual([])
+    expect(getPackageCostRows(partial, ["a", "b"], 0.005).map((r) => r.tier)).toEqual(["a"])
+    expect(getPackageCostRows({ "end-to-end:baseline": { a: getM(1, 1) } }, ["a"], 0.005)).toEqual(
+      [],
+    )
+    expect(getPackageCostRows(undefined, ["a"], 0.005)).toEqual([])
   })
   it("uses the package's own input total as the size, and leaves it null when none was recorded", () => {
-    const rows = packageCostRows(
+    const rows = getPackageCostRows(
       {
         "end-to-end:baseline": { a: { medianMs: 1 } },
         "end-to-end:with-package": { a: { medianMs: 2 } },

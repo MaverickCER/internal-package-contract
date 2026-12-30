@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { reportShapeError } from "../scripts/mutation/report-shape.mjs"
 
-const entry = (status: unknown) => ({ files: { "src/a.ts": { mutants: [{ status }] } } })
+const getEntry = (status: unknown) => ({ files: { "src/a.ts": { mutants: [{ status }] } } })
 
 describe("reportShapeError", () => {
   it("is undefined for a report of files whose mutants all have a status Stryker reports", () => {
@@ -15,7 +15,7 @@ describe("reportShapeError", () => {
       "Ignored",
       "Pending",
     ]) {
-      expect(reportShapeError(entry(status))).toBeUndefined()
+      expect(reportShapeError(getEntry(status))).toBeUndefined()
     }
   })
 
@@ -60,7 +60,7 @@ describe("reportShapeError", () => {
 
   it("needs every mutant to have a status Stryker reports, and names the file and the status", () => {
     for (const status of [undefined, null, "", "killed", "Unknown", 1]) {
-      expect(reportShapeError(entry(status))).toBe(
+      expect(reportShapeError(getEntry(status))).toBe(
         `src/a.ts has a mutant whose status is ${JSON.stringify(status)}, which Stryker does not report.`,
       )
     }

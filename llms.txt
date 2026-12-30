@@ -1,0 +1,31 @@
+# @maverickcer/internal-package-contract
+
+> Reusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command.
+
+## Documentation
+
+- [Quick start](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/quick-start.md): one page from install to a first passing run.
+- [Adopt it](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/adopt.md): the install, the flags, adoption mode and the git hooks.
+- [What it costs](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/costs.md): the setup, the adoption period and the time each slow check spends.
+- [Why one installed standard](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/why.md): what it replaces and what it is not.
+- [Goals](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/goals.md): what the standard is for and what it leaves to the package.
+- [Compared with other tools](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/compared.md): where it overlaps other tools and where it differs.
+- [Checks](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/checks.md): one page for every check, generated from its doc comment.
+- [Check reference](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/check-reference.md): every check in schedule order, how it runs and what blocks.
+- [Naming](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/naming.md): the rules for function, constant and option names, and how to record an exception.
+- [Exceptions](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/exceptions.md): how a package records a reason to break a rule.
+- [Optional checks](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/optional-checks.md): the checks a package turns on by name.
+- [Customizing the standard](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/customizing.md): overriding a config, changing a check, running a subset.
+- [CI and the gates](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/ci.md): where each gate runs, and the consumer workflow.
+- [Releasing and versioning](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/release.md): the release workflow, moving to a new release, stability.
+- [Security and supply chain](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/security.md): the Socket setup and the ASVS map.
+- [Benchmarks](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/benchmarks.md): what may fail a pull request, the workflows and the page.
+- [Mutation testing](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/mutation.md): memo, timeouts, shards and merged reports.
+- [Generated regions](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/generated-regions.md): `generate`, prompts and decision records.
+- [Landing page](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/landing-page.md): the content file and what the validator enforces.
+- [Legal considerations and trade-offs](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/legal-surface.md): the two doc-comment tags.
+- [Agent skills](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/agent-skills.md): the manual a package ships for agents.
+- [Shared files and build helpers](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/shared-files.md): managed copies, the environment document, re-exports.
+- [README layout](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/readme-layout.md): the layout a published package's README follows.
+- [Maintaining the standard](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/maintaining.md): change reports, consumer checks, bootstrap order, evolving.
+- [Errors](https://github.com/MaverickCER/internal-package-contract/blob/HEAD/docs/errors/ERRORS.md): every error code, what the reader can do and the fix; `/errors` exports them.

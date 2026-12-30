@@ -10,7 +10,8 @@ lib/
 # Test / analysis artifacts
 coverage/
 reports/
-.stryker-tmp/
+.benchmark-local/
+.stryker-tmp*/
 .nyc_output/
 
 # Docs generation output (commit the source, not the render)

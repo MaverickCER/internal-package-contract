@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import type { ContractReport } from "../scripts/contract-report.mjs"
+import type { ContractReport, ResultClass } from "../scripts/contract-report.mjs"
 import {
   NOT_EVALUATED_ACCEPTED,
   NOT_EVALUATED_UNEXCEPTED,
@@ -12,13 +12,13 @@ import {
   writeReportFiles,
 } from "../scripts/contract-report.mjs"
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
 
 const SKIPPED_RATIONALE =
-  "Not run: it spends scarce quota, so it runs only after every other check passed."
+  "Not run: it spends scarce quota, so it runs only after every other check passes. Fix the failing checks, then run the contract again."
 
 describe("buildReport()", () => {
   const results = {
@@ -76,9 +76,27 @@ describe("buildReport()", () => {
       version: 1,
       generatedAt: "2026-01-01T00:00:00.000Z",
       strict: false,
-      counts: { pass: 1, warn: 1, "not-evaluated": 1, unexcepted: 1, fail: 1, skipped: 1 },
+      counts: {
+        pass: 1,
+        warn: 1,
+        unverified: 0,
+        "not-evaluated": 1,
+        unexcepted: 1,
+        fail: 1,
+        skipped: 1,
+      },
       totalDurationMs: 3750,
     })
+  })
+
+  it("carries the checks the run left out only when there are some, and prints each with what runs it", () => {
+    expect(build()).not.toHaveProperty("omitted")
+    const omitted = [{ id: "Size", why: "it is named in --skip", enable: "Remove it." }]
+    const report = build({ omitted })
+    expect(report).toHaveProperty("omitted", omitted)
+    expect(renderMarkdown(report)).toContain(
+      "\n### Not run\n\n- **Size**: it is named in --skip. Remove it.\n\n### Slowest checks\n",
+    )
   })
 
   it("fails on any failed check, and on an unexcepted degradation only when strict", () => {
@@ -149,20 +167,21 @@ describe("mergeEvidence()", () => {
 
 describe("renderMarkdown()", () => {
   const report = (
-    checks: { id: string; klass: string; rationale: string; durationMs?: number }[],
-    extra: Record<string, unknown> = {},
-  ) => {
-    const counts: Record<string, number> = {
+    checks: { id: string; klass: ResultClass; rationale: string; durationMs?: number }[],
+    extra: Partial<ContractReport> = {},
+  ): ContractReport => {
+    const counts: Record<ResultClass, number> = {
       pass: 0,
       warn: 0,
+      unverified: 0,
       "not-evaluated": 0,
       unexcepted: 0,
       fail: 0,
       skipped: 0,
     }
-    for (const check of checks) counts[check.klass] = (counts[check.klass] ?? 0) + 1
+    for (const check of checks) counts[check.klass] += 1
     return {
-      version: 1 as const,
+      version: 1,
       generatedAt: "x",
       strict: false,
       passed: true,
@@ -176,7 +195,7 @@ describe("renderMarkdown()", () => {
         durationMs: c.durationMs ?? 0,
       })),
       ...extra,
-    } as unknown as ContractReport
+    }
   }
 
   it("renders the whole summary: totals, what needs attention in order, exceptions and the slowest checks", () => {
@@ -199,8 +218,8 @@ describe("renderMarkdown()", () => {
             expired: 2,
             incomplete: 3,
             registries: [
-              { name: "security-deps", total: 3, legacy: 0, expired: 1, incomplete: 2 },
-              { name: "socket", total: 2, legacy: 1, expired: 1, incomplete: 1 },
+              { name: "security-deps", total: 3, byType: {}, legacy: 0, expired: 1, incomplete: 2 },
+              { name: "socket", total: 2, byType: {}, legacy: 1, expired: 1, incomplete: 1 },
             ],
           },
         },
@@ -216,6 +235,7 @@ describe("renderMarkdown()", () => {
         "| FAIL | 1 |",
         "| NOT EVALUATED, NO EXCEPTION | 1 |",
         "| WARN | 1 |",
+        "| NOT VERIFIED | 0 |",
         "| NOT EVALUATED (accepted) | 1 |",
         "| SKIPPED | 1 |",
         "| PASS | 1 |",
@@ -287,6 +307,7 @@ describe("renderMarkdown()", () => {
         "| FAIL | 0 |",
         "| NOT EVALUATED, NO EXCEPTION | 0 |",
         "| WARN | 0 |",
+        "| NOT VERIFIED | 0 |",
         "| NOT EVALUATED (accepted) | 0 |",
         "| SKIPPED | 0 |",
         "| PASS | 1 |",
@@ -295,12 +316,22 @@ describe("renderMarkdown()", () => {
     )
   })
 
-  it("cuts a long reason to 2000 characters", () => {
+  it("cuts a long reason to 2000 characters, saying so and where the whole of it is", () => {
     const markdown = renderMarkdown(
-      report([{ id: "Tests", klass: "fail", rationale: `${"a".repeat(2000)}${"b".repeat(500)}` }]),
+      report([{ id: "Tests", klass: "fail", rationale: `${"a".repeat(2000)}${"z".repeat(500)}` }]),
     )
-    expect(markdown).toContain(`\n${"a".repeat(2000)}\n\`\`\``)
-    expect(markdown).not.toContain("b")
+    expect(markdown).toContain(
+      `\n${"a".repeat(2000)}\n\`\`\`\n\nThe reason is 2500 characters; this summary shows the first 2000. Read the whole of it in reports/contract/report.json or in the Tests log.\n`,
+    )
+    expect(markdown).not.toContain("z")
+  })
+
+  it("adds no such line to a reason of exactly 2000 characters", () => {
+    const markdown = renderMarkdown(
+      report([{ id: "Tests", klass: "fail", rationale: "a".repeat(2000) }]),
+    )
+    expect(markdown).toContain(`\n${"a".repeat(2000)}\n\`\`\`\n`)
+    expect(markdown).not.toContain("this summary shows the first")
   })
 
   it("keeps only the first line of a warning's reason, even an empty one", () => {
@@ -330,7 +361,7 @@ describe("renderMarkdown()", () => {
           legacy: 0,
           expired: 0,
           incomplete: 0,
-          registries: [{ name: "r", total: 1, legacy: 0, expired: 0, incomplete: 0 }],
+          registries: [{ name: "r", total: 1, byType: {}, legacy: 0, expired: 0, incomplete: 0 }],
         },
       }),
     )
@@ -344,7 +375,7 @@ describe("renderMarkdown()", () => {
   it("lists only the five slowest, slowest first", () => {
     const checks = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
       id: `C${String(n)}`,
-      klass: "pass",
+      klass: "pass" as const,
       rationale: "ok",
       durationMs: n * 1000,
     }))
@@ -361,16 +392,37 @@ describe("renderMarkdown()", () => {
 })
 
 describe("writeReportFiles()", () => {
+  // writeReportFiles writes whatever report it is handed, field for field; this report holds one number to find.
+  const getStubReport = (n: number): ContractReport => ({
+    version: 1,
+    generatedAt: "x",
+    strict: false,
+    passed: true,
+    counts: {
+      pass: n,
+      warn: 0,
+      unverified: 0,
+      "not-evaluated": 0,
+      unexcepted: 0,
+      fail: 0,
+      skipped: 0,
+    },
+    totalDurationMs: 0,
+    checks: [],
+  })
   it("writes the three files into a directory it creates", () => {
     const root = mkdtempSync(path.join(tmpdir(), "ipc-report-"))
-    roots.push(root)
+    ROOTS.push(root)
     const dir = path.join(root, "nested", "reports")
-    writeReportFiles(dir, { evidence: { a: 1 }, report: { b: 2 } as never, markdown: "# hi" })
+    writeReportFiles(dir, { evidence: { a: 1 }, report: getStubReport(2), markdown: "# hi" })
     expect(readdirSync(dir).sort()).toEqual(["evidence.json", "report.json", "summary.md"])
     expect(readFileSync(path.join(dir, "evidence.json"), "utf8")).toBe('{\n  "a": 1\n}\n')
-    expect(readFileSync(path.join(dir, "report.json"), "utf8")).toBe('{\n  "b": 2\n}\n')
+    expect(readFileSync(path.join(dir, "report.json"), "utf8")).toBe(
+      `${JSON.stringify(getStubReport(2), null, 2)}\n`,
+    )
+    expect(readFileSync(path.join(dir, "report.json"), "utf8")).toContain('\n  "version": 1,\n')
     expect(readFileSync(path.join(dir, "summary.md"), "utf8")).toBe("# hi\n")
-    writeReportFiles(dir, { evidence: { a: 3 }, report: { b: 4 } as never, markdown: "# again" })
+    writeReportFiles(dir, { evidence: { a: 3 }, report: getStubReport(4), markdown: "# again" })
     expect(readFileSync(path.join(dir, "summary.md"), "utf8")).toBe("# again\n")
   })
 })

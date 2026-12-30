@@ -8,13 +8,13 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 const ENTRIES = [{ name: "index", dtsPath: "./.dts/index.js" }]
 
 for (const { name, dtsPath } of ENTRIES) {
   const shim = `export * from "${dtsPath}";\n`
-  const targetPath = path.join(root, "dist", name)
+  const targetPath = path.join(ROOT, "dist", name)
   mkdirSync(path.dirname(targetPath), { recursive: true })
   writeFileSync(`${targetPath}.d.ts`, shim, "utf8")
   writeFileSync(`${targetPath}.d.cts`, shim, "utf8")

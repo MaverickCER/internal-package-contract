@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Renders the pull-request benchmark comment from a previous and a current results.json per suite, and
 // evaluates the gates (gates.mjs).
 //
@@ -18,16 +20,17 @@
 
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { isDerivedGroup } from "./page-sections.mjs"
+import { getIsDerivedGroup } from "./page-sections.mjs"
 import { detectComplexityShift } from "./classify-complexity.mjs"
 import { evaluateGates } from "./gates.mjs"
-import { renderTrendTable, trendRows } from "./trend.mjs"
+import { renderTrendTable, getTrendRows } from "./trend.mjs"
 import {
   collectEntries,
-  latestHistoryEntry,
-  resultsToMeasurements,
+  getLatestHistoryEntry,
+  getResultsToMeasurements,
   tryReadJson,
 } from "./lib/results.mjs"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 /**
  * @param {string[]} argv - the command-line arguments after the script name.
@@ -37,12 +40,18 @@ export function parseArgs(argv) {
   const args = { examples: [], marker: "<!-- benchmark-summary -->" }
   // An iterator, so a flag takes the next argument as its value without any index to advance.
   const items = argv[Symbol.iterator]()
-  const value = () => items.next().value
-  for (const arg of items) {
-    if (arg === "--budgets") args.budgetsPath = value()
-    else if (arg === "--marker") args.marker = value()
-    else if (arg === "--exceptions") args.exceptionsPath = value()
-    else if (arg === "--example") args.examples.push(value())
+  let arg
+  // A flag with nothing after it is named in `missing`, not read as a value of `undefined`.
+  const getValue = () => {
+    const next = items.next()
+    if (next.done === true) args.missing ??= arg
+    return next.value
+  }
+  for (arg of items) {
+    if (arg === "--budgets") args.budgetsPath = getValue()
+    else if (arg === "--marker") args.marker = getValue()
+    else if (arg === "--exceptions") args.exceptionsPath = getValue()
+    else if (arg === "--example") args.examples.push(getValue())
     else if (arg === "--gate") args.gate = true
     else if (arg === "--help" || arg === "-h") args.help = true
   }
@@ -53,7 +62,7 @@ function parseExample(spec) {
   const [label, prevPath, curPath, historyPath, releasePath, sameMachinePath] = spec.split("|")
   if (!label || !curPath) {
     throw new Error(
-      `--example must be "label|prevResultsPath|curResultsPath|historyPath[|releaseResultsPath[|mainOnThisRunnerResultsPath]]" (prev/history/release/main-on-this-runner may be empty); got: ${spec}`,
+      `--example must be "label|prevResultsPath|curResultsPath|historyPath[|releaseResultsPath[|mainOnThisRunnerResultsPath]]" (prev/history/release/main-on-this-runner may be empty); got: ${spec}. Pass it in that form.`,
     )
   }
   return {
@@ -67,13 +76,13 @@ function parseExample(spec) {
 }
 
 /** Every group whose inferred complexity class differs from the latest history entry's. */
-function complexityShifts(label, current, historyPath) {
-  const previousEntry = latestHistoryEntry(tryReadJson(historyPath))
+function getComplexityShifts(label, current, historyPath) {
+  const previousEntry = getLatestHistoryEntry(tryReadJson(historyPath))
   if (!previousEntry) return []
 
-  return Object.entries(resultsToMeasurements(current)).flatMap(([group, tiers]) => {
+  return Object.entries(getResultsToMeasurements(current)).flatMap(([group, tiers]) => {
     // The overhead is a difference of two noisy medians, not a measurement: its shape is not a signal.
-    if (isDerivedGroup(group)) return []
+    if (getIsDerivedGroup(group)) return []
     const shift = detectComplexityShift(previousEntry.measurements?.[group], tiers)
     return shift.shifted ? [{ label, group, ...shift }] : []
   })
@@ -115,7 +124,7 @@ function renderExample(label, previous, current) {
     lines.push("")
   }
 
-  lines.push(...renderTrendTable(trendRows(current, previous)), "")
+  lines.push(...renderTrendTable(getTrendRows(current, previous)), "")
 
   return lines.join("\n")
 }
@@ -150,7 +159,7 @@ export async function summarize({
     const release = tryReadJson(releasePath)
     const sameMachineMain = tryReadJson(sameMachinePath)
     return {
-      shifts: complexityShifts(label, current ?? {}, historyPath),
+      shifts: getComplexityShifts(label, current ?? {}, historyPath),
       section: renderExample(label, previous, current),
       // With no current results there is nothing to judge: every gate returns no findings.
       findings: evaluateGates({
@@ -224,11 +233,15 @@ export async function renderSummary(input) {
 /**
  * Runs the command: renders the summary, writes it and, only under `--gate`, turns a failed gate into a failure.
  * @param {string[]} argv - the command-line arguments after the script name.
- * @param {{ out: (text: string) => void, error: (text: string) => void }} io - where output goes.
+ * @param {{ log: (text: string) => void, error: (text: string) => void }} io - where output goes.
  * @returns {Promise<number>} the process exit code.
  */
 export async function run(argv, io) {
   const args = parseArgs(argv)
+  if (args.missing !== undefined) {
+    io.error(`${args.missing} needs a value after it. Run with --help for the arguments it takes.`)
+    return 1
+  }
   if (args.help || args.examples.length === 0) {
     io.error(
       "Usage: node render-summary.mjs --budgets <budgets.mjs> [--marker <marker>] [--exceptions <registry.json>] [--gate] --example 'label|prev|cur|history[|release]' [--example ...]",
@@ -237,7 +250,7 @@ export async function run(argv, io) {
   }
 
   const { markdown, failures } = await summarize(args)
-  io.out(markdown + "\n")
+  io.log(markdown + "\n")
   // The comment is always written; only an explicit --gate turns a failed gate into a failed run.
   return args.gate && failures.length > 0 ? 1 : 0
 }
@@ -245,10 +258,10 @@ export async function run(argv, io) {
 // The process entry point: hands argv to `run` (tested in-process) and turns its result into an exit
 // code. Its test spawns the script, which coverage cannot attribute to this file.
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression, ObjectLiteral: process entry point, exercised only by spawning the script
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
-if (isMain) {
+const IS_MAIN = getIsEntryPoint(import.meta.url)
+if (IS_MAIN) {
   run(process.argv.slice(2), {
-    out: (text) => process.stdout.write(text),
+    log: (text) => process.stdout.write(text),
     error: (text) => console.error(text),
   })
     .then((code) => {

@@ -9,6 +9,10 @@ on:
     - cron: "17 6 * * *"
   workflow_dispatch:
 
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
+
 jobs:
   sync:
     permissions:

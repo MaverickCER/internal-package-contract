@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The JSON shape `scripts/coderabbitai/review.ts` prints and `checks/coderabbitai.ts` reads. The script runs
  * the installed CodeRabbit CLI, normalizes its `--agent` event stream into these findings, and reconciles

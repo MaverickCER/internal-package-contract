@@ -8,11 +8,11 @@
 
 _Produced by `generateDocumentation()` from `@maverickcer/env-cap/build`._
 
-_Generated 2026-11-13T22:07:40.871Z_
+_Generated 2026-12-25T05:29:37.104Z_
 
 ## Changes since last report
 
-No changes.
+- **Added:** `IPC_CHROME_FETCH`
 
 ## Table of contents
 
@@ -88,6 +88,16 @@ How many pages of code-scanning alerts to read before stopping.
 - Processor: no
 - Validator: yes
 
+<a id="tool-settings-ipc_chrome_fetch"></a>
+
+### `IPC_CHROME_FETCH`
+
+0 stops the accessibility scan fetching the pinned Chrome for Testing build when no Chrome is found; it then degrades as Accessibility:no-chrome.
+
+- Default: yes
+- Processor: no
+- Validator: yes
+
 <a id="tool-settings-ipc_logs"></a>
 
 ### `IPC_LOGS`
@@ -138,6 +148,7 @@ One row per unique variable name; more than one location means more than one fea
 | ---------------------------- | ------------------------------------------------------------------------------- |
 | `CHROME_PATH`                | [tool-settings (`ci/env.schema.ts`)](#tool-settings-chrome_path)                |
 | `CODE_SCANNING_MAX_PAGES`    | [tool-settings (`ci/env.schema.ts`)](#tool-settings-code_scanning_max_pages)    |
+| `IPC_CHROME_FETCH`           | [tool-settings (`ci/env.schema.ts`)](#tool-settings-ipc_chrome_fetch)           |
 | `IPC_LOGS`                   | [tool-settings (`ci/env.schema.ts`)](#tool-settings-ipc_logs)                   |
 | `IPC_RELEASE`                | [tool-settings (`ci/env.schema.ts`)](#tool-settings-ipc_release)                |
 | `PIN_SYNC_TOKEN`             | [ci-secrets (`ci/env.schema.ts`)](#ci-secrets-pin_sync_token)                   |
@@ -159,14 +170,14 @@ One row per unique variable name; more than one location means more than one fea
 <a id="security-review"></a>
 
 - Total contracts: 2
-- Total variable declarations: 8 (8 from active contracts)
-- Unique variable names: 8
+- Total variable declarations: 9 (9 from active contracts)
+- Unique variable names: 9
 - Variables with `expiresAt` set: 0
   - Already expired: 0
   - Expiring within 30 days: 0
 - Variables marked `required: true`: 0
 - Variables with refresh instructions: 2
-- Variables with no assigned owner: 8
+- Variables with no assigned owner: 9
 - Variable names declared by more than one contract: 0
 - Undocumented contracts: 0
 - Undocumented variables: 0

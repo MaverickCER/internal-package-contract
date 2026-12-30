@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { draftSurface, findApiTable, guessSource, seedFromTable } from "../scripts/init/surface.mjs"
 
-const has =
+const getHas =
   (...paths: string[]) =>
   (relative: string) =>
     paths.includes(relative)
@@ -14,15 +14,17 @@ describe("guessSource -- the root", () => {
 
 describe("guessSource", () => {
   it("takes the root entry's source to be src/", () => {
-    expect(guessSource(".", has())).toBe("src/")
+    expect(guessSource(".", getHas())).toBe("src/")
   })
   it("prefers a folder, then a file, then falls back to src/", () => {
-    expect(guessSource("./build", has("src/build", "src/build.ts"))).toBe("src/build/")
-    expect(guessSource("./build", has("src/build.ts"))).toBe("src/build.ts")
-    expect(guessSource("./build", has())).toBe("src/")
+    expect(guessSource("./build", getHas("src/build", "src/build.ts"))).toBe("src/build/")
+    expect(guessSource("./build", getHas("src/build.ts"))).toBe("src/build.ts")
+    expect(guessSource("./build", getHas())).toBe("src/")
   })
   it("keeps a nested entry point's whole path", () => {
-    expect(guessSource("./runtime/cache", has("src/runtime/cache.ts"))).toBe("src/runtime/cache.ts")
+    expect(guessSource("./runtime/cache", getHas("src/runtime/cache.ts"))).toBe(
+      "src/runtime/cache.ts",
+    )
   })
 })
 
@@ -37,7 +39,7 @@ describe("draftSurface", () => {
     },
   }
   it("drafts one entry per published entry point and leaves what a person must say as TODOs", () => {
-    expect(draftSurface(pkg, has("src/build"))).toEqual({
+    expect(draftSurface(pkg, getHas("src/build"))).toEqual({
       entries: {
         ".": {
           source: "src/",
@@ -55,13 +57,13 @@ describe("draftSurface", () => {
     })
   })
   it("starts a package that was never released as Experimental", () => {
-    expect(draftSurface({ ...pkg, version: "0.0.0" }, has()).entries["."]?.tier).toBe(
+    expect(draftSurface({ ...pkg, version: "0.0.0" }, getHas()).entries["."]?.tier).toBe(
       "Experimental",
     )
-    expect(draftSurface({ exports: pkg.exports }, has()).entries["."]?.tier).toBe("Experimental")
+    expect(draftSurface({ exports: pkg.exports }, getHas()).entries["."]?.tier).toBe("Experimental")
   })
   it("drafts nothing for a package with no exports", () => {
-    expect(draftSurface({ version: "1.0.0" }, has())).toEqual({ entries: {} })
+    expect(draftSurface({ version: "1.0.0" }, getHas())).toEqual({ entries: {} })
   })
 })
 
@@ -73,9 +75,9 @@ const TABLE = [
 ].join("\n")
 
 describe("findApiTable -- the shape of a table", () => {
-  const rows = (text: string) => findApiTable(text)?.rows
+  const getRows = (text: string) => findApiTable(text)?.rows
   it("takes a header and separator that are indented or padded, and rows without a closing pipe", () => {
-    expect(rows("  | Export | Source |\n  |---|---|  \n  | `a` | `b`\n| `c` | d")).toEqual([
+    expect(getRows("  | Export | Source |\n  |---|---|  \n  | `a` | `b`\n| `c` | d")).toEqual([
       ["`a`", "`b`"],
       ["`c`", "d"],
     ])

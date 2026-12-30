@@ -5,9 +5,10 @@ import {
   type Surface,
 } from "../scripts/surface-contract/classify.js"
 
-const empty: Surface = { cli: {}, schemas: {}, action: null }
-const cli = (help: string, exitCode: number | null = 0) => ({ exitCode, help })
-const kinds = (a: Surface, b: Surface) => classifySurface(a, b).map((c) => `${c.kind}:${c.impact}`)
+const EMPTY: Surface = { cli: {}, schemas: {}, action: null }
+const getCli = (help: string, exitCode: number | null = 0) => ({ exitCode, help })
+const getKinds = (a: Surface, b: Surface) =>
+  classifySurface(a, b).map((c) => `${c.kind}:${c.impact}`)
 
 describe("flattenSchema", () => {
   it("turns nested objects into pointer entries and arrays of scalars into sets", () => {
@@ -39,7 +40,7 @@ describe("flattenSchema", () => {
 describe("classifySurface: nothing changed", () => {
   it("reports no changes for identical surfaces", () => {
     const s: Surface = {
-      cli: { x: cli("--a") },
+      cli: { x: getCli("--a") },
       schemas: { "./s": { type: "object" } },
       action: null,
     }
@@ -49,9 +50,9 @@ describe("classifySurface: nothing changed", () => {
 
 describe("classifySurface: CLIs", () => {
   it("treats a removed CLI as breaking and an added CLI as widening", () => {
-    const withCli: Surface = { ...empty, cli: { x: cli("Usage: x --a") } }
-    expect(kinds(withCli, empty)).toEqual(["cli-removed:breaking"])
-    const added = classifySurface(empty, withCli)
+    const withCli: Surface = { ...EMPTY, cli: { x: getCli("Usage: x --a") } }
+    expect(getKinds(withCli, EMPTY)).toEqual(["cli-removed:breaking"])
+    const added = classifySurface(EMPTY, withCli)
     expect(added).toEqual([
       expect.objectContaining({
         id: "cli:x",
@@ -62,8 +63,8 @@ describe("classifySurface: CLIs", () => {
     ])
   })
   it("treats a removed flag as breaking and an added flag as widening", () => {
-    const a: Surface = { ...empty, cli: { x: cli("Usage: x --alpha --beta-two") } }
-    const b: Surface = { ...empty, cli: { x: cli("Usage: x --alpha --gamma") } }
+    const a: Surface = { ...EMPTY, cli: { x: getCli("Usage: x --alpha --beta-two") } }
+    const b: Surface = { ...EMPTY, cli: { x: getCli("Usage: x --alpha --gamma") } }
     expect(classifySurface(a, b).map((c) => [c.id, c.kind, c.impact, c.widens])).toEqual([
       ["cli:x:--beta-two", "cli-flag-removed", "breaking", false],
       ["cli:x:--gamma", "cli-flag-added", "compatible", true],
@@ -71,13 +72,13 @@ describe("classifySurface: CLIs", () => {
   })
   it("treats an exit-code change as breaking", () => {
     expect(
-      kinds({ ...empty, cli: { x: cli("h", 0) } }, { ...empty, cli: { x: cli("h", 2) } }),
+      getKinds({ ...EMPTY, cli: { x: getCli("h", 0) } }, { ...EMPTY, cli: { x: getCli("h", 2) } }),
     ).toEqual(["cli-exit-code-changed:breaking"])
   })
   it("treats help text that changed without any flag change as a compatible, non-widening change", () => {
     const r = classifySurface(
-      { ...empty, cli: { x: cli("--a  old") } },
-      { ...empty, cli: { x: cli("--a  new") } },
+      { ...EMPTY, cli: { x: getCli("--a  old") } },
+      { ...EMPTY, cli: { x: getCli("--a  new") } },
     )
     expect(r).toEqual([
       expect.objectContaining({
@@ -90,35 +91,38 @@ describe("classifySurface: CLIs", () => {
   })
   it("does not also report help text when a flag change already explains it", () => {
     expect(
-      kinds({ ...empty, cli: { x: cli("--a") } }, { ...empty, cli: { x: cli("--a --b") } }),
+      getKinds(
+        { ...EMPTY, cli: { x: getCli("--a") } },
+        { ...EMPTY, cli: { x: getCli("--a --b") } },
+      ),
     ).toEqual(["cli-flag-added:compatible"])
   })
   it("does not mistake a hyphenated word or a single dash for a flag", () => {
     const r = classifySurface(
-      { ...empty, cli: { x: cli("a - b") } },
-      { ...empty, cli: { x: cli("a - c") } },
+      { ...EMPTY, cli: { x: getCli("a - b") } },
+      { ...EMPTY, cli: { x: getCli("a - c") } },
     )
     expect(r.map((c) => c.kind)).toEqual(["cli-help-changed"])
     expect(
       classifySurface(
-        { ...empty, cli: { x: cli("e.g. --Foo") } },
-        { ...empty, cli: { x: cli("e.g. --Foo --x1-y") } },
+        { ...EMPTY, cli: { x: getCli("e.g. --Foo") } },
+        { ...EMPTY, cli: { x: getCli("e.g. --Foo --x1-y") } },
       ).map((c) => c.id),
     ).toEqual(["cli:x:--x1-y"])
   })
 })
 
 describe("classifySurface: commands", () => {
-  const withCommands = (
+  const wrapWithCommands = (
     commands: Record<string, { exitCode: number | null; help: string }>,
   ): Surface => ({
-    ...empty,
+    ...EMPTY,
     cli: { x: { exitCode: 0, help: "Usage: x <command>", commands } },
   })
   it("treats a removed command as breaking and an added one as widening, by full name", () => {
     const r = classifySurface(
-      withCommands({ init: { exitCode: 0, help: "i" }, sync: { exitCode: 0, help: "s" } }),
-      withCommands({ init: { exitCode: 0, help: "i" }, new: { exitCode: 0, help: "n" } }),
+      wrapWithCommands({ init: { exitCode: 0, help: "i" }, sync: { exitCode: 0, help: "s" } }),
+      wrapWithCommands({ init: { exitCode: 0, help: "i" }, new: { exitCode: 0, help: "n" } }),
     )
     expect(r.map((c) => [c.id, c.kind, c.impact, c.widens, c.explanation])).toEqual([
       ["cli:x new", "cli-command-added", "compatible", true, "`x new` was added."],
@@ -127,8 +131,8 @@ describe("classifySurface: commands", () => {
   })
   it("judges a command's own flags and exit code like a CLI's", () => {
     const r = classifySurface(
-      withCommands({ init: { exitCode: 0, help: "--name --force" } }),
-      withCommands({ init: { exitCode: 1, help: "--name" } }),
+      wrapWithCommands({ init: { exitCode: 0, help: "--name --force" } }),
+      wrapWithCommands({ init: { exitCode: 1, help: "--name" } }),
     )
     expect(r.map((c) => [c.id, c.kind, c.impact])).toEqual([
       ["cli:x init", "cli-exit-code-changed", "breaking"],
@@ -136,30 +140,30 @@ describe("classifySurface: commands", () => {
     ])
   })
   it("compares only the top-level help against a baseline taken before commands were collected", () => {
-    const old: Surface = { ...empty, cli: { x: { exitCode: 0, help: "Usage: x <command>" } } }
-    expect(classifySurface(old, withCommands({ init: { exitCode: 0, help: "i" } }))).toEqual([])
+    const old: Surface = { ...EMPTY, cli: { x: { exitCode: 0, help: "Usage: x <command>" } } }
+    expect(classifySurface(old, wrapWithCommands({ init: { exitCode: 0, help: "i" } }))).toEqual([])
   })
   it("reads every command as removed when the current help lists none", () => {
-    const current: Surface = { ...empty, cli: { x: { exitCode: 0, help: "Usage: x <command>" } } }
-    expect(kinds(withCommands({ init: { exitCode: 0, help: "i" } }), current)).toEqual([
+    const current: Surface = { ...EMPTY, cli: { x: { exitCode: 0, help: "Usage: x <command>" } } }
+    expect(getKinds(wrapWithCommands({ init: { exitCode: 0, help: "i" } }), current)).toEqual([
       "cli-command-removed:breaking",
     ])
   })
 })
 
 describe("classifySurface: schemas", () => {
-  const s = (schema: unknown): Surface => ({ ...empty, schemas: { "./schema": schema } })
+  const getS = (schema: unknown): Surface => ({ ...EMPTY, schemas: { "./schema": schema } })
   const base = { type: "object", required: ["a"], properties: { a: { type: "string" } } }
 
   it("treats a removed or added schema file as breaking or widening", () => {
-    expect(kinds(s(base), empty)).toEqual(["schema-removed:breaking"])
-    expect(classifySurface(empty, s(base))).toEqual([
+    expect(getKinds(getS(base), EMPTY)).toEqual(["schema-removed:breaking"])
+    expect(classifySurface(EMPTY, getS(base))).toEqual([
       expect.objectContaining({ id: "schema:./schema", kind: "schema-added", widens: true }),
     ])
   })
   it("treats a new optional property as compatible and widening", () => {
     const next = { ...base, properties: { ...base.properties, b: { type: "number" } } }
-    expect(classifySurface(s(base), s(next))).toEqual([
+    expect(classifySurface(getS(base), getS(next))).toEqual([
       expect.objectContaining({
         id: "schema:./schema:/properties/b",
         kind: "schema-property-added",
@@ -174,23 +178,23 @@ describe("classifySurface: schemas", () => {
       required: ["a", "b"],
       properties: { ...base.properties, b: { type: "number" } },
     }
-    expect(kinds(s(base), s(stricter))).toEqual([
+    expect(getKinds(getS(base), getS(stricter))).toEqual([
       "schema-property-added:compatible",
       "schema-required-added:breaking",
     ])
-    expect(kinds(s(stricter), s(base))).toEqual([
+    expect(getKinds(getS(stricter), getS(base))).toEqual([
       "schema-property-removed:breaking",
       "schema-required-removed:compatible",
     ])
   })
   it("treats a changed type, a removed constraint and a new constraint as breaking", () => {
-    expect(kinds(s(base), s({ ...base, properties: { a: { type: "number" } } }))).toEqual([
+    expect(getKinds(getS(base), getS({ ...base, properties: { a: { type: "number" } } }))).toEqual([
       "schema-changed:breaking",
     ])
     expect(
-      kinds(
-        s(base),
-        s({
+      getKinds(
+        getS(base),
+        getS({
           type: "object",
           properties: { a: { type: "string" } },
           required: ["a"],
@@ -198,20 +202,20 @@ describe("classifySurface: schemas", () => {
         }),
       ),
     ).toEqual(["schema-constraint-added:breaking"])
-    expect(kinds(s({ ...base, minProperties: 1 }), s(base))).toEqual([
+    expect(getKinds(getS({ ...base, minProperties: 1 }), getS(base))).toEqual([
       "schema-constraint-removed:breaking",
     ])
   })
   it("treats any change to a set-valued keyword, such as enum, as breaking in both directions", () => {
-    const a = s({ enum: ["x", "y"] })
-    const b = s({ enum: ["x", "y", "z"] })
-    expect(kinds(a, b)).toEqual(["schema-set-member-added:breaking"])
-    expect(kinds(b, a)).toEqual(["schema-set-member-removed:breaking"])
+    const a = getS({ enum: ["x", "y"] })
+    const b = getS({ enum: ["x", "y", "z"] })
+    expect(getKinds(a, b)).toEqual(["schema-set-member-added:breaking"])
+    expect(getKinds(b, a)).toEqual(["schema-set-member-removed:breaking"])
   })
   it("treats description, title and examples changes as one compatible documentation change", () => {
     const r = classifySurface(
-      s({ ...base, description: "old", title: "T" }),
-      s({ ...base, description: "new", examples: [{ a: "x" }] }),
+      getS({ ...base, description: "old", title: "T" }),
+      getS({ ...base, description: "new", examples: [{ a: "x" }] }),
     )
     expect(r).toEqual([
       expect.objectContaining({
@@ -223,9 +227,9 @@ describe("classifySurface: schemas", () => {
     ])
   })
   it("does not treat a property literally named like a documentation keyword as documentation", () => {
-    const a = s({ properties: { title: { type: "string" } } })
-    const b = s({ properties: { title: { type: "number" } } })
-    expect(kinds(a, b)).toEqual(["schema-changed:breaking"])
+    const a = getS({ properties: { title: { type: "string" } } })
+    const b = getS({ properties: { title: { type: "number" } } })
+    expect(getKinds(a, b)).toEqual(["schema-changed:breaking"])
   })
 })
 
@@ -234,12 +238,12 @@ describe("classifySurface: action", () => {
     inputs: Record<string, { required: boolean; default: string | null }>,
     outputs: string[] = [],
   ): Surface => ({
-    ...empty,
+    ...EMPTY,
     action: { inputs, outputs },
   })
   it("treats a removed action as breaking and a new one as widening", () => {
-    expect(kinds(act({}), empty)).toEqual(["action-removed:breaking"])
-    expect(classifySurface(empty, act({}))[0]).toMatchObject({ kind: "action-added", widens: true })
+    expect(getKinds(act({}), EMPTY)).toEqual(["action-removed:breaking"])
+    expect(classifySurface(EMPTY, act({}))[0]).toMatchObject({ kind: "action-added", widens: true })
   })
   it("treats removed inputs and outputs as breaking and added optional ones as widening", () => {
     const before = act({ a: { required: false, default: "1" } }, ["o"])
@@ -253,29 +257,29 @@ describe("classifySurface: action", () => {
   })
   it("treats a new required input, a newly required input and a changed default as breaking", () => {
     const none = act({})
-    expect(kinds(none, act({ a: { required: true, default: null } }))).toEqual([
+    expect(getKinds(none, act({ a: { required: true, default: null } }))).toEqual([
       "action-input-added:breaking",
     ])
     const opt = act({ a: { required: false, default: "1" } })
-    expect(kinds(opt, act({ a: { required: true, default: "1" } }))).toEqual([
+    expect(getKinds(opt, act({ a: { required: true, default: "1" } }))).toEqual([
       "action-input-required:breaking",
     ])
-    expect(kinds(act({ a: { required: true, default: "1" } }), opt)).toEqual([
+    expect(getKinds(act({ a: { required: true, default: "1" } }), opt)).toEqual([
       "action-input-optional:compatible",
     ])
-    expect(kinds(opt, act({ a: { required: false, default: "2" } }))).toEqual([
+    expect(getKinds(opt, act({ a: { required: false, default: "2" } }))).toEqual([
       "action-input-default-changed:breaking",
     ])
   })
 })
 
 describe("classifySurface: reusable workflows", () => {
-  const wf = (workflows: NonNullable<Surface["workflows"]>): Surface => ({ ...empty, workflows })
+  const getWf = (workflows: NonNullable<Surface["workflows"]>): Surface => ({ ...EMPTY, workflows })
   const base = { inputs: { size: { required: true, default: null } }, outputs: ["out"] }
   it("judges a workflow's inputs, secrets and outputs like an Action's, under the workflow's name", () => {
     const r = classifySurface(
-      wf({ "r.yml": base }),
-      wf({
+      getWf({ "r.yml": base }),
+      getWf({
         "r.yml": {
           inputs: { "secrets.TOKEN": { required: true, default: null } },
           outputs: ["out", "more"],
@@ -304,8 +308,8 @@ describe("classifySurface: reusable workflows", () => {
     ])
   })
   it("treats a removed workflow as breaking and an added one as widening", () => {
-    expect(kinds(wf({ "r.yml": base }), wf({}))).toEqual(["workflow-removed:breaking"])
-    expect(classifySurface(wf({}), wf({ "n.yml": base }))).toEqual([
+    expect(getKinds(getWf({ "r.yml": base }), getWf({}))).toEqual(["workflow-removed:breaking"])
+    expect(classifySurface(getWf({}), getWf({ "n.yml": base }))).toEqual([
       expect.objectContaining({
         id: "workflow:n.yml",
         kind: "workflow-added",
@@ -315,7 +319,7 @@ describe("classifySurface: reusable workflows", () => {
     ])
   })
   it("names the added or removed workflow file in the explanation", () => {
-    expect(classifySurface(wf({ "r.yml": base }), wf({ "n.yml": base }))).toEqual([
+    expect(classifySurface(getWf({ "r.yml": base }), getWf({ "n.yml": base }))).toEqual([
       {
         id: "workflow:n.yml",
         kind: "workflow-added",
@@ -333,8 +337,8 @@ describe("classifySurface: reusable workflows", () => {
     ])
   })
   it("compares nothing about workflows against a baseline taken before they were collected", () => {
-    expect(classifySurface(empty, wf({ "n.yml": base }))).toEqual([])
-    expect(classifySurface(wf({ "r.yml": base }), { ...empty })).toEqual([
+    expect(classifySurface(EMPTY, getWf({ "n.yml": base }))).toEqual([])
+    expect(classifySurface(getWf({ "r.yml": base }), { ...EMPTY })).toEqual([
       expect.objectContaining({ kind: "workflow-removed" }),
     ])
   })
@@ -343,8 +347,8 @@ describe("classifySurface: reusable workflows", () => {
 describe("classifySurface: generated-document headings", () => {
   it("treats a removed heading as breaking and an added one as widening", () => {
     const r = classifySurface(
-      { ...empty, documents: ["## A", "## B"] },
-      { ...empty, documents: ["## B", "## C"] },
+      { ...EMPTY, documents: ["## A", "## B"] },
+      { ...EMPTY, documents: ["## B", "## C"] },
     )
     expect(r.map((c) => [c.id, c.kind, c.impact, c.widens, c.explanation])).toEqual([
       [
@@ -364,8 +368,8 @@ describe("classifySurface: generated-document headings", () => {
     ])
   })
   it("compares nothing against a baseline without headings, and reads dropped renderers as every heading removed", () => {
-    expect(classifySurface(empty, { ...empty, documents: ["## A"] })).toEqual([])
-    expect(classifySurface({ ...empty, documents: ["## A"] }, empty)).toEqual([
+    expect(classifySurface(EMPTY, { ...EMPTY, documents: ["## A"] })).toEqual([])
+    expect(classifySurface({ ...EMPTY, documents: ["## A"] }, EMPTY)).toEqual([
       expect.objectContaining({
         id: "document:## A",
         kind: "document-heading-removed",

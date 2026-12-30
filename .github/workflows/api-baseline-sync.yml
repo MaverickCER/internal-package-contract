@@ -18,6 +18,10 @@ concurrency:
   group: api-baseline-sync-${{ github.head_ref || github.ref }}
   cancel-in-progress: false
 
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
+
 jobs:
   update-baseline:
     # Changesets' own fixed branch name for a single-package repo's Version

@@ -48,3 +48,8 @@ Only the latest released version receives fixes. This is policy; nothing enforce
 
 `{{name}}` is maintained as an open source project. No response time is promised. Well-documented reports and
 proposals are read first.
+
+## Next step
+
+Back to the [README](README.md#next-steps), which links the guides for evaluating, integrating and verifying
+`{{name}}`.

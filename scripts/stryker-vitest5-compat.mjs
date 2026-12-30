@@ -1,4 +1,8 @@
-// Makes `@stryker-mutator/vitest-runner` work with Vitest 5 until a runner release carries the upstream fix.
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
+// Makes `@stryker-mutator/vitest-runner` work with Vitest 5 when the installed runner is older than 10.1.1, the
+// first release that carries the upstream fix. This package requires ^10.1.1; a consumer's own older runner is
+// patched here.
 //
 // Vitest 5 matches `testNamePattern` against the suite chain and the test name joined by ` > `
 // (https://vitest.dev/guide/migration/). The runner joins them with a single space, so on Vitest 5 the pattern
@@ -11,7 +15,8 @@
 //
 // run-mutation.mjs applies it before Stryker starts. It applies only when Vitest 5 or later and the
 // runner are both installed and both files carry the old expression. It never applies twice. A
-// runner that already injects `testNameSeparator` has the upstream fix and is left alone. A runner
+// runner whose files join names with a `separator` (`nameParts.join(separator)`) has the upstream fix and is left
+// alone. A runner
 // this script does not recognise is left alone and reported, so a run with zero kills has a named
 // cause.
 
@@ -24,8 +29,11 @@ export const LEGACY_JOIN = "nameParts.join(' ').trim()"
 /** The same expression with the separator Vitest 5 matches on. */
 export const VITEST_5_JOIN = "nameParts.join(' > ').trim()"
 
-/** A name only the upstream fix introduces; its presence means the runner needs no help. */
-export const UPSTREAM_FIX_MARKER = "testNameSeparator"
+/**
+ * The expression the upstream fix (runner 10.1.1) writes in both runner files; its presence means the file needs no
+ * help. The setup file also names `testNameSeparator`, but test-helpers.js does not, so that name cannot mark both.
+ */
+export const UPSTREAM_FIX_MARKER = "nameParts.join(separator).trim()"
 
 /** The runner files, relative to the directory of its entry point, that build or record test names. */
 export const RUNNER_FILES = ["test-helpers.js", "stryker-setup.js"]
@@ -36,7 +44,7 @@ export const RUNNER_FILES = ["test-helpers.js", "stryker-setup.js"]
  * @param {number} pid - the current process id, so concurrent runs do not share a temporary file.
  * @returns {string} the temporary path.
  */
-export function tempPathFor(file, pid) {
+export function getTempPathFor(file, pid) {
   return `${file}.${String(pid)}.tmp`
 }
 
@@ -55,7 +63,7 @@ export function writeFileAtomically(
   text,
   ops = { write: (target, contents) => writeFileSync(target, contents), rename: renameSync },
 ) {
-  const temp = tempPathFor(file, process.pid)
+  const temp = getTempPathFor(file, process.pid)
   ops.write(temp, text)
   ops.rename(temp, file)
 }
@@ -64,7 +72,7 @@ export function writeFileAtomically(
  * @param {string} version - a semver string such as `5.0.3`.
  * @returns {number | undefined} its major number, or undefined when it does not start with one.
  */
-export function majorOf(version) {
+export function getMajorOf(version) {
   const match = /^(\d+)\./.exec(version)
   return match === null ? undefined : Number(match[1])
 }
@@ -86,7 +94,7 @@ export function classify(text) {
  * @param {string} cwd - where to start.
  * @returns {string[]} the directories.
  */
-export function ancestorsOf(cwd) {
+export function getAncestorsOf(cwd) {
   const absolute = path.resolve(cwd)
   const { root } = path.parse(absolute)
   const relative = path.relative(root, absolute)
@@ -105,7 +113,7 @@ export function ancestorsOf(cwd) {
  * @returns {string | undefined} the package's directory, or undefined when no ancestor has it.
  */
 export function findPackageDir(cwd, name, exists) {
-  return ancestorsOf(cwd)
+  return getAncestorsOf(cwd)
     .map((dir) => path.join(dir, "node_modules", name))
     .find((candidate) => exists(path.join(candidate, "package.json")))
 }
@@ -145,7 +153,7 @@ export function ensureStrykerVitest5Compat(
   }
 
   const vitestVersion = JSON.parse(io.readFile(path.join(vitestDir, "package.json"))).version
-  const major = majorOf(vitestVersion)
+  const major = getMajorOf(vitestVersion)
   if (major === undefined || major < 5) return { status: "not-needed", vitestVersion, patched: [] }
 
   const files = RUNNER_FILES.map((name) => path.join(runnerDir, "dist", "src", name))

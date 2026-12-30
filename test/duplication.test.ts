@@ -1,8 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { duplication, DUPLICATION_MAX_PERCENTAGE } from "../checks/duplication.js"
+import {
+  DUPLICATION_CHECK,
+  DUPLICATION_IGNORE,
+  DUPLICATION_MAX_PERCENTAGE,
+} from "../checks/duplication.js"
 import { makeContext, makeResult } from "./support.js"
 
 let cwd: string
@@ -31,7 +36,7 @@ function writeReport(
 
 describe("duplication", () => {
   it("fails when jscpd terminated abnormally, naming jscpd (not a blank tool name) in the rationale", async () => {
-    const result = await duplication.policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult({ status: "timed_out" })))
     expect(result).toEqual({
       outcome: "fail",
       rationale: "jscpd did not run to completion (status: timed_out).",
@@ -39,19 +44,21 @@ describe("duplication", () => {
   })
 
   it("fails when jscpd produced no JSON report", async () => {
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd did not produce its JSON report.",
+      rationale:
+        "Duplication: jscpd did not produce its JSON report. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
   it("fails when the report has no total percentage", async () => {
     writeReport({ total: { percentage: Number.NaN } })
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd produced no total percentage.",
+      rationale:
+        "Duplication: jscpd produced no total percentage. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
@@ -62,10 +69,11 @@ describe("duplication", () => {
       JSON.stringify({ duplicates: [] }),
       "utf8",
     )
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd produced no total percentage.",
+      rationale:
+        "Duplication: jscpd produced no total percentage. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
@@ -76,10 +84,11 @@ describe("duplication", () => {
       JSON.stringify({ statistics: { total: { percentage: "5" } }, duplicates: [] }),
       "utf8",
     )
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd produced no total percentage.",
+      rationale:
+        "Duplication: jscpd produced no total percentage. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
@@ -92,10 +101,11 @@ describe("duplication", () => {
       '{"statistics":{"total":{"percentage":1e999}},"duplicates":[]}',
       "utf8",
     )
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd produced no total percentage.",
+      rationale:
+        "Duplication: jscpd produced no total percentage. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
@@ -106,10 +116,11 @@ describe("duplication", () => {
       JSON.stringify({ statistics: {}, duplicates: [] }),
       "utf8",
     )
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Duplication: jscpd produced no total percentage.",
+      rationale:
+        "Duplication: jscpd produced no total percentage. Run `npx jscpd src` by hand and fix what it prints.",
     })
   })
 
@@ -120,7 +131,7 @@ describe("duplication", () => {
       JSON.stringify({ statistics: { total: { percentage: 0 } }, duplicates: "not an array" }),
       "utf8",
     )
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Duplication: 0.00% of src/ within the 0.75% budget (0 block(s)).",
@@ -129,7 +140,7 @@ describe("duplication", () => {
 
   it("passes within budget, with no detail line at all when there are no duplicates", async () => {
     writeReport({ total: { percentage: 0 } })
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Duplication: 0.00% of src/ within the 0.75% budget (0 block(s)).",
@@ -138,7 +149,7 @@ describe("duplication", () => {
 
   it("passes at exactly the budget boundary (<=, not <)", async () => {
     writeReport({ total: { percentage: DUPLICATION_MAX_PERCENTAGE } })
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
   })
 
@@ -151,7 +162,7 @@ describe("duplication", () => {
         secondFile: { name: "b.ts", start: 2 },
       },
     ])
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale:
@@ -168,15 +179,62 @@ describe("duplication", () => {
         secondFile: { name: "b.ts", start: 2 },
       },
     ])
-    const result = await duplication.policy(makeContext(makeResult()))
+    const result = await DUPLICATION_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
         "Duplication: 5.00% of src/ exceeds the 0.75% budget (1 block(s)):",
         "- a.ts:1 <-> b.ts:2 (5 lines)",
         "",
-        "Refactor the accidental ones; wrap a deliberate, documented copy in `// jscpd:ignore-start` / `// jscpd:ignore-end`.",
+        "Move each accidental copy into one shared function; wrap a deliberate, documented copy in `// jscpd:ignore-start` / `// jscpd:ignore-end`.",
       ].join("\n"),
     })
   })
+})
+
+describe("what Duplication measures", () => {
+  /** Thirty lines of code that jscpd sees as one block when two files hold them. */
+  const block = Array.from(
+    { length: 30 },
+    (_, index) =>
+      `export function f${String(index)}(a: number): number { return a * ${String(index)} + 1 }`,
+  ).join("\n")
+
+  it("runs jscpd on src/ with the non-shipped files ignored", () => {
+    const run = DUPLICATION_CHECK.run as readonly string[]
+    expect(run.slice(0, 4)).toEqual(["jscpd", "src", "--ignore", DUPLICATION_IGNORE.join(",")])
+  })
+
+  it("counts copied code, and leaves out copies in Markdown, tests and stories", () => {
+    const put = (file: string, text: string) => {
+      mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true })
+      writeFileSync(path.join(cwd, file), text)
+    }
+    put("src/a/a.ts", block)
+    put("src/a/a.test.ts", block)
+    put("src/a/a.stories.ts", block)
+    put("src/a/CER.md", `\`\`\`ts\n${block}\n\`\`\`\n`)
+    put("src/b/b.test.ts", block)
+    const jscpd = path.join(
+      path.resolve(import.meta.dirname, ".."),
+      "node_modules",
+      ".bin",
+      "jscpd",
+    )
+    const run = (DUPLICATION_CHECK.run as readonly string[]).slice(1)
+    spawnSync(jscpd, run, { cwd, encoding: "utf8" })
+    const report = JSON.parse(
+      readFileSync(path.join(cwd, "reports/jscpd/jscpd-report.json"), "utf8"),
+    ) as { duplicates: unknown[] }
+    expect(report.duplicates).toEqual([])
+
+    put("src/b/b.ts", block)
+    spawnSync(jscpd, run, { cwd, encoding: "utf8" })
+    const copied = JSON.parse(
+      readFileSync(path.join(cwd, "reports/jscpd/jscpd-report.json"), "utf8"),
+    ) as { duplicates: { firstFile: { name: string }; secondFile: { name: string } }[] }
+    expect(
+      copied.duplicates.map((each) => [each.firstFile.name, each.secondFile.name].sort()),
+    ).toEqual([["a/a.ts", "b/b.ts"]])
+  }, 180_000)
 })

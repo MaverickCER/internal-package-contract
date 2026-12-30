@@ -1,0 +1,17 @@
+{
+  "exceptions": [
+    {
+      "id": "skipped-test:test/a.test.ts",
+      "version": 2,
+      "justification": "Skips without a browser.",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "file": "test/a.test.ts"
+    }
+  ]
+}

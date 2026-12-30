@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function listFiles(dir: string): string[]
 export function compareReports(
   committed: string,
@@ -6,11 +8,14 @@ export function compareReports(
 export function generateReport(
   root: string,
   into: string,
-  exec?: (...args: never[]) => unknown,
-): void
-export function run(
-  argv: readonly string[],
-  cwd: string,
-  io: { out: (text: string) => void; err: (text: string) => void },
-  hooks?: { generate?: (cwd: string, into: string) => void },
-): number
+  seams?: {
+    spawn?: (...args: never[]) => { status: number | null; signal?: string | null; error?: Error }
+    getBin?: (root: string) => string
+  },
+): { problem?: string }
+export function run(options: {
+  argv: readonly string[]
+  cwd: string
+  io: { writeOut: (text: string) => void; writeError: (text: string) => void }
+  hooks?: { generate?: (cwd: string, into: string) => { problem?: string } | void }
+}): number

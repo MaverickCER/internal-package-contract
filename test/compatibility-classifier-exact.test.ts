@@ -5,7 +5,7 @@ import type { NormalizedMember } from "../scripts/api-contract/model-normalizer.
 
 type Overrides = Partial<NormalizedMember> & { readonly canonicalReference: string }
 
-const member = (overrides: Overrides): NormalizedMember => ({
+const getMember = (overrides: Overrides): NormalizedMember => ({
   name: overrides.canonicalReference,
   scopedName: overrides.canonicalReference,
   kind: "Property",
@@ -15,7 +15,7 @@ const member = (overrides: Overrides): NormalizedMember => ({
   ...overrides,
 })
 
-const toMap = (members: readonly NormalizedMember[]) =>
+const getToMap = (members: readonly NormalizedMember[]) =>
   new Map(members.map((entry) => [entry.canonicalReference, entry]))
 
 function classify(
@@ -24,7 +24,7 @@ function classify(
   answer: "compatible" | "breaking" | "unknown" = "compatible",
 ) {
   const queries: AssignabilityQuery[] = []
-  const result = classifyContractChanges(toMap(baseline), toMap(current), {
+  const result = classifyContractChanges(getToMap(baseline), getToMap(current), {
     resolveAssignability: (query) => {
       queries.push(query)
       return answer
@@ -33,15 +33,15 @@ function classify(
   return { ...result, queries }
 }
 
-const only = (result: ReturnType<typeof classify>) => {
+const getOnly = (result: ReturnType<typeof classify>) => {
   expect(result.changes).toHaveLength(1)
   const [change] = result.changes
   if (!change) throw new Error("no change")
   return change
 }
 
-const func = (extra: Partial<NormalizedMember> = {}) =>
-  member({
+const getFunc = (extra: Partial<NormalizedMember> = {}) =>
+  getMember({
     canonicalReference: "pkg!f:function(1)",
     name: "f",
     scopedName: "f",
@@ -53,7 +53,7 @@ const func = (extra: Partial<NormalizedMember> = {}) =>
     ...extra,
   })
 
-const param = (name: string, typeExcerptText: string, isOptional = false) => ({
+const getParam = (name: string, typeExcerptText: string, isOptional = false) => ({
   name,
   typeExcerptText,
   isOptional,
@@ -61,7 +61,7 @@ const param = (name: string, typeExcerptText: string, isOptional = false) => ({
 
 describe("members that are new or gone", () => {
   it("reports a top-level export added and removed", () => {
-    const klass = member({
+    const klass = getMember({
       canonicalReference: "pkg!A:class",
       scopedName: "A",
       kind: "Class",
@@ -88,19 +88,19 @@ describe("members that are new or gone", () => {
   })
 
   it("reports a nested non-property member added and removed as an export", () => {
-    const nested = member({
+    const nested = getMember({
       canonicalReference: "pkg!A#m:member",
       scopedName: "A.m",
       kind: "Method",
     })
-    expect(only(classify([], [nested]))).toEqual({
+    expect(getOnly(classify([], [nested]))).toEqual({
       id: "pkg!A#m:member#export-added",
       path: "A.m",
       kind: "export-added",
       compatibility: "compatible",
       explanation: "Added A.m.",
     })
-    expect(only(classify([nested], []))).toEqual({
+    expect(getOnly(classify([nested], []))).toEqual({
       id: "pkg!A#m:member#export-removed",
       path: "A.m",
       kind: "export-removed",
@@ -110,19 +110,19 @@ describe("members that are new or gone", () => {
   })
 
   it("reports enum members added and removed", () => {
-    const entry = member({
+    const entry = getMember({
       canonicalReference: "pkg!E.X:member",
       scopedName: "E.X",
       kind: "EnumMember",
     })
-    expect(only(classify([], [entry]))).toEqual({
+    expect(getOnly(classify([], [entry]))).toEqual({
       id: "pkg!E.X:member#enum-member-added",
       path: "E.X",
       kind: "enum-member-added",
       compatibility: "compatible",
       explanation: "Added enum member E.X.",
     })
-    expect(only(classify([entry], []))).toEqual({
+    expect(getOnly(classify([entry], []))).toEqual({
       id: "pkg!E.X:member#enum-member-removed",
       path: "E.X",
       kind: "enum-member-removed",
@@ -132,13 +132,13 @@ describe("members that are new or gone", () => {
   })
 
   it("reports a property added to an existing container by whether it is required", () => {
-    const parent = member({
+    const parent = getMember({
       canonicalReference: "pkg!I:interface",
       scopedName: "I",
       kind: "Interface",
       isTopLevelExport: true,
     })
-    const required = member({
+    const required = getMember({
       canonicalReference: "pkg!I#p:member",
       scopedName: "I.p",
       parentCanonicalReference: "pkg!I:interface",
@@ -146,27 +146,27 @@ describe("members that are new or gone", () => {
       isOptional: false,
     })
     const optional = { ...required, isOptional: true }
-    expect(only(classify([parent], [parent, required]))).toEqual({
+    expect(getOnly(classify([parent], [parent, required]))).toEqual({
       id: "pkg!I#p:member#property-added",
       path: "I.p",
       kind: "property-added",
       compatibility: "breaking",
       explanation: "Added required property I.p.",
     })
-    expect(only(classify([parent], [parent, optional]))).toMatchObject({
+    expect(getOnly(classify([parent], [parent, optional]))).toMatchObject({
       compatibility: "compatible",
       explanation: "Added optional property I.p.",
     })
   })
 
   it("does not call a required property breaking when its container is new too", () => {
-    const parent = member({
+    const parent = getMember({
       canonicalReference: "pkg!I:interface",
       scopedName: "I",
       kind: "Interface",
       isTopLevelExport: true,
     })
-    const required = member({
+    const required = getMember({
       canonicalReference: "pkg!I#p:member",
       scopedName: "I.p",
       parentCanonicalReference: "pkg!I:interface",
@@ -181,16 +181,16 @@ describe("members that are new or gone", () => {
         "Added required property I.p (on a newly-added container, so not itself breaking).",
     })
     const orphan = { ...required, parentCanonicalReference: undefined }
-    expect(only(classify([], [orphan])).compatibility).toBe("breaking")
+    expect(getOnly(classify([], [orphan])).compatibility).toBe("breaking")
   })
 
   it("reports a removed property", () => {
-    const prop = member({
+    const prop = getMember({
       canonicalReference: "pkg!I#p:member",
       scopedName: "I.p",
       propertyTypeExcerptText: "string",
     })
-    expect(only(classify([prop], []))).toEqual({
+    expect(getOnly(classify([prop], []))).toEqual({
       id: "pkg!I#p:member#property-removed",
       path: "I.p",
       kind: "property-removed",
@@ -200,30 +200,30 @@ describe("members that are new or gone", () => {
   })
 
   it("treats a non-overload kind with an overload index as an ordinary member", () => {
-    const prop = member({
+    const prop = getMember({
       canonicalReference: "pkg!I#p:member",
       scopedName: "I.p",
       kind: "Property",
       propertyTypeExcerptText: "string",
       overloadIndex: 1,
     })
-    expect(only(classify([prop], [])).kind).toBe("property-removed")
+    expect(getOnly(classify([prop], [])).kind).toBe("property-removed")
   })
 
   it("treats a function with no overload index as an ordinary member", () => {
-    const plain = member({
+    const plain = getMember({
       canonicalReference: "pkg!g:function",
       scopedName: "g",
       kind: "Function",
       isTopLevelExport: true,
     })
-    expect(only(classify([], [plain])).kind).toBe("export-added")
-    expect(only(classify([plain], [])).kind).toBe("export-removed")
+    expect(getOnly(classify([], [plain])).kind).toBe("export-added")
+    expect(getOnly(classify([plain], [])).kind).toBe("export-removed")
   })
 })
 
 describe("metadata", () => {
-  const base = member({ canonicalReference: "pkg!x:member", scopedName: "x" })
+  const base = getMember({ canonicalReference: "pkg!x:member", scopedName: "x" })
 
   it("ranks release tags: widening is compatible, narrowing is breaking, equal is silent", () => {
     const cases: [string, string, "compatible" | "breaking"][] = [
@@ -239,7 +239,7 @@ describe("metadata", () => {
         [{ ...base, releaseTag: from as never }],
         [{ ...base, releaseTag: to as never }],
       )
-      expect(only(result), `${from} -> ${to}`).toEqual({
+      expect(getOnly(result), `${from} -> ${to}`).toEqual({
         id: "pkg!x:member#release-tag-changed",
         path: "x",
         kind: "release-tag-changed",
@@ -251,21 +251,21 @@ describe("metadata", () => {
   })
 
   it("reports deprecation both ways", () => {
-    expect(only(classify([base], [{ ...base, isDeprecated: true }]))).toEqual({
+    expect(getOnly(classify([base], [{ ...base, isDeprecated: true }]))).toEqual({
       id: "pkg!x:member#deprecation-changed",
       path: "x",
       kind: "deprecation-changed",
       compatibility: "compatible",
       explanation: "x was marked @deprecated.",
     })
-    expect(only(classify([{ ...base, isDeprecated: true }], [base])).explanation).toBe(
+    expect(getOnly(classify([{ ...base, isDeprecated: true }], [base])).explanation).toBe(
       "x is no longer marked @deprecated.",
     )
   })
 
   it("flags a changed type-parameter list as unclassifiable", () => {
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, typeParameterNames: ["T"] }],
           [{ ...base, typeParameterNames: ["T", "U"] }],
@@ -280,16 +280,16 @@ describe("metadata", () => {
         "x's type parameters changed from [T] to [T, U]; generic parameter changes are not safely classified automatically.",
     })
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, typeParameterNames: ["T", "U"] }],
           [{ ...base, typeParameterNames: ["T"] }],
         ),
       ).explanation,
     ).toContain("from [T, U] to [T];")
-    expect(only(classify([base], [{ ...base, typeParameterNames: ["T"] }])).explanation).toContain(
-      "from [] to [T]",
-    )
+    expect(
+      getOnly(classify([base], [{ ...base, typeParameterNames: ["T"] }])).explanation,
+    ).toContain("from [] to [T]")
     expect(
       classify([{ ...base, typeParameterNames: ["T"] }], [{ ...base, typeParameterNames: ["T"] }])
         .changes,
@@ -306,25 +306,27 @@ describe("metadata", () => {
         "x's extends/implements clause changed; inheritance changes are not safely classified automatically.",
     }
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, extendsExcerptTexts: ["A"] }],
           [{ ...base, extendsExcerptTexts: ["B"] }],
         ),
       ),
     ).toEqual(heritage)
-    expect(only(classify([base], [{ ...base, extendsExcerptTexts: ["A"] }]))).toEqual(heritage)
+    expect(getOnly(classify([base], [{ ...base, extendsExcerptTexts: ["A"] }]))).toEqual(heritage)
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, implementsExcerptTexts: ["A"] }],
           [{ ...base, implementsExcerptTexts: ["B"] }],
         ),
       ),
     ).toEqual(heritage)
-    expect(only(classify([base], [{ ...base, implementsExcerptTexts: ["A"] }]))).toEqual(heritage)
+    expect(getOnly(classify([base], [{ ...base, implementsExcerptTexts: ["A"] }]))).toEqual(
+      heritage,
+    )
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, extendsExcerptTexts: ["A"], implementsExcerptTexts: ["B"] }],
           [{ ...base, extendsExcerptTexts: ["B"], implementsExcerptTexts: ["A"] }],
@@ -332,7 +334,7 @@ describe("metadata", () => {
       ),
     ).toEqual(heritage)
     expect(
-      only(
+      getOnly(
         classify(
           [{ ...base, extendsExcerptTexts: ["A", "B"] }],
           [{ ...base, extendsExcerptTexts: ["B", "A"] }],
@@ -356,13 +358,13 @@ describe("metadata", () => {
 
 describe("enum members and type aliases", () => {
   it("reports a changed enum value, naming a missing one", () => {
-    const entry = member({
+    const entry = getMember({
       canonicalReference: "pkg!E.X:member",
       scopedName: "E.X",
       kind: "EnumMember",
       initializerExcerptText: "1",
     })
-    expect(only(classify([entry], [{ ...entry, initializerExcerptText: "2" }]))).toEqual({
+    expect(getOnly(classify([entry], [{ ...entry, initializerExcerptText: "2" }]))).toEqual({
       id: "pkg!E.X:member#enum-member-changed",
       path: "E.X",
       kind: "enum-member-changed",
@@ -370,21 +372,21 @@ describe("enum members and type aliases", () => {
       explanation: "Enum member E.X changed value from 1 to 2.",
     })
     expect(
-      only(classify([entry], [{ ...entry, initializerExcerptText: undefined }])).explanation,
+      getOnly(classify([entry], [{ ...entry, initializerExcerptText: undefined }])).explanation,
     ).toBe("Enum member E.X changed value from 1 to (none).")
     expect(
-      only(classify([{ ...entry, initializerExcerptText: undefined }], [entry])).explanation,
+      getOnly(classify([{ ...entry, initializerExcerptText: undefined }], [entry])).explanation,
     ).toBe("Enum member E.X changed value from (none) to 1.")
     expect(classify([entry], [entry]).changes).toEqual([])
   })
 
   it("ignores an initializer change on anything that is not an enum member", () => {
-    const prop = member({ canonicalReference: "pkg!p:member", initializerExcerptText: "1" })
+    const prop = getMember({ canonicalReference: "pkg!p:member", initializerExcerptText: "1" })
     expect(classify([prop], [{ ...prop, initializerExcerptText: "2" }]).changes).toEqual([])
   })
 
   it("asks the resolver about a changed alias, invariantly, and reports its verdict", () => {
-    const alias = member({
+    const alias = getMember({
       canonicalReference: "pkg!T:type",
       scopedName: "T",
       kind: "TypeAlias",
@@ -392,7 +394,7 @@ describe("enum members and type aliases", () => {
     })
     for (const verdict of ["compatible", "breaking", "unknown"] as const) {
       const result = classify([alias], [{ ...alias, typeAliasExcerptText: "number" }], verdict)
-      expect(only(result)).toEqual({
+      expect(getOnly(result)).toEqual({
         id: "pkg!T:type#type-alias-changed",
         path: "T",
         kind: "type-alias-changed",
@@ -412,15 +414,15 @@ describe("enum members and type aliases", () => {
   })
 
   it("compares an alias only when both sides have one", () => {
-    const alias = member({ canonicalReference: "pkg!T:type", typeAliasExcerptText: "string" })
-    const none = member({ canonicalReference: "pkg!T:type" })
+    const alias = getMember({ canonicalReference: "pkg!T:type", typeAliasExcerptText: "string" })
+    const none = getMember({ canonicalReference: "pkg!T:type" })
     expect(classify([alias], [none])).toMatchObject({ changes: [], queries: [] })
     expect(classify([none], [alias])).toMatchObject({ changes: [], queries: [] })
   })
 })
 
 describe("properties and variables", () => {
-  const prop = member({
+  const prop = getMember({
     canonicalReference: "pkg!I#p:member",
     scopedName: "I.p",
     propertyTypeExcerptText: "string",
@@ -429,25 +431,25 @@ describe("properties and variables", () => {
   })
 
   it("reports optionality and mutability both ways", () => {
-    expect(only(classify([prop], [{ ...prop, isOptional: true }]))).toEqual({
+    expect(getOnly(classify([prop], [{ ...prop, isOptional: true }]))).toEqual({
       id: "pkg!I#p:member#property-optionality-changed",
       path: "I.p",
       kind: "property-optionality-changed",
       compatibility: "compatible",
       explanation: "Property I.p became optional.",
     })
-    expect(only(classify([{ ...prop, isOptional: true }], [prop]))).toMatchObject({
+    expect(getOnly(classify([{ ...prop, isOptional: true }], [prop]))).toMatchObject({
       compatibility: "breaking",
       explanation: "Property I.p became required.",
     })
-    expect(only(classify([prop], [{ ...prop, isReadonly: true }]))).toEqual({
+    expect(getOnly(classify([prop], [{ ...prop, isReadonly: true }]))).toEqual({
       id: "pkg!I#p:member#property-readonly-changed",
       path: "I.p",
       kind: "property-readonly-changed",
       compatibility: "compatible",
       explanation: "Property I.p became readonly.",
     })
-    expect(only(classify([{ ...prop, isReadonly: true }], [prop]))).toMatchObject({
+    expect(getOnly(classify([{ ...prop, isReadonly: true }], [prop]))).toMatchObject({
       compatibility: "breaking",
       explanation: "Property I.p became mutable.",
     })
@@ -455,7 +457,7 @@ describe("properties and variables", () => {
 
   it("asks the resolver about a changed property type: covariantly when readonly, invariantly otherwise", () => {
     const mutable = classify([prop], [{ ...prop, propertyTypeExcerptText: "number" }], "breaking")
-    expect(only(mutable)).toEqual({
+    expect(getOnly(mutable)).toEqual({
       id: "pkg!I#p:member#property-type-changed",
       path: "I.p",
       kind: "property-type-changed",
@@ -479,13 +481,13 @@ describe("properties and variables", () => {
   })
 
   it("compares a property only when both sides carry a type", () => {
-    const untyped = member({ canonicalReference: "pkg!I#p:member", isOptional: true })
+    const untyped = getMember({ canonicalReference: "pkg!I#p:member", isOptional: true })
     expect(classify([prop], [{ ...untyped }])).toMatchObject({ changes: [], queries: [] })
     expect(classify([{ ...untyped }], [prop])).toMatchObject({ changes: [], queries: [] })
   })
 
   it("reports a changed variable type, as a property-type change with the variable's wording", () => {
-    const variable = member({
+    const variable = getMember({
       canonicalReference: "pkg!V:variable",
       scopedName: "V",
       kind: "Variable",
@@ -498,7 +500,7 @@ describe("properties and variables", () => {
       [{ ...variable, variableTypeExcerptText: "number" }],
       "unknown",
     )
-    expect(only(result)).toEqual({
+    expect(getOnly(result)).toEqual({
       id: "pkg!V:variable#property-type-changed",
       path: "V",
       kind: "property-type-changed",
@@ -518,7 +520,7 @@ describe("properties and variables", () => {
       [{ ...variable, isReadonly: true, variableTypeExcerptText: "number" }],
     )
     expect(constant.queries[0]?.direction).toBe("covariant")
-    const untyped = member({ canonicalReference: "pkg!V:variable" })
+    const untyped = getMember({ canonicalReference: "pkg!V:variable" })
     expect(classify([variable], [untyped])).toMatchObject({ changes: [], queries: [] })
     expect(classify([untyped], [variable])).toMatchObject({ changes: [], queries: [] })
   })
@@ -526,12 +528,16 @@ describe("properties and variables", () => {
 
 describe("signatures", () => {
   it("reports parameters added, removed, made optional or required, and retyped, each under its own index", () => {
-    const baseline = func({ parameters: [param("a", "string"), param("b", "number")] })
+    const baseline = getFunc({ parameters: [getParam("a", "string"), getParam("b", "number")] })
     const added = classify(
       [baseline],
-      [func({ parameters: [param("a", "string"), param("b", "number"), param("c", "boolean")] })],
+      [
+        getFunc({
+          parameters: [getParam("a", "string"), getParam("b", "number"), getParam("c", "boolean")],
+        }),
+      ],
     )
-    expect(only(added)).toEqual({
+    expect(getOnly(added)).toEqual({
       id: "pkg!f:function(1)#parameter-added#param-2",
       path: "f",
       kind: "parameter-added",
@@ -541,25 +547,29 @@ describe("signatures", () => {
     const addedOptional = classify(
       [baseline],
       [
-        func({
-          parameters: [param("a", "string"), param("b", "number"), param("c", "boolean", true)],
+        getFunc({
+          parameters: [
+            getParam("a", "string"),
+            getParam("b", "number"),
+            getParam("c", "boolean", true),
+          ],
         }),
       ],
     )
-    expect(only(addedOptional)).toMatchObject({
+    expect(getOnly(addedOptional)).toMatchObject({
       compatibility: "compatible",
       explanation: "Added optional parameter `c` to f.",
     })
 
-    const removed = classify([baseline], [func({ parameters: [param("a", "string")] })])
-    expect(only(removed)).toEqual({
+    const removed = classify([baseline], [getFunc({ parameters: [getParam("a", "string")] })])
+    expect(getOnly(removed)).toEqual({
       id: "pkg!f:function(1)#parameter-removed#param-1",
       path: "f",
       kind: "parameter-removed",
       compatibility: "breaking",
       explanation: "Removed parameter `b` from f.",
     })
-    const removedTwo = classify([baseline], [func({ parameters: [] })])
+    const removedTwo = classify([baseline], [getFunc({ parameters: [] })])
     expect(removedTwo.changes.map((change) => change.id)).toEqual([
       "pkg!f:function(1)#parameter-removed#param-0",
       "pkg!f:function(1)#parameter-removed#param-1",
@@ -567,9 +577,9 @@ describe("signatures", () => {
 
     const optional = classify(
       [baseline],
-      [func({ parameters: [param("a", "string", true), param("b", "number")] })],
+      [getFunc({ parameters: [getParam("a", "string", true), getParam("b", "number")] })],
     )
-    expect(only(optional)).toEqual({
+    expect(getOnly(optional)).toEqual({
       id: "pkg!f:function(1)#parameter-optionality-changed#param-0",
       path: "f",
       kind: "parameter-optionality-changed",
@@ -577,20 +587,20 @@ describe("signatures", () => {
       explanation: "Parameter `a` of f became optional.",
     })
     const required = classify(
-      [func({ parameters: [param("a", "string", true)] })],
-      [func({ parameters: [param("a", "string")] })],
+      [getFunc({ parameters: [getParam("a", "string", true)] })],
+      [getFunc({ parameters: [getParam("a", "string")] })],
     )
-    expect(only(required)).toMatchObject({
+    expect(getOnly(required)).toMatchObject({
       compatibility: "breaking",
       explanation: "Parameter `a` of f became required.",
     })
 
     const retyped = classify(
       [baseline],
-      [func({ parameters: [param("a", "string"), param("b", "bigint")] })],
+      [getFunc({ parameters: [getParam("a", "string"), getParam("b", "bigint")] })],
       "breaking",
     )
-    expect(only(retyped)).toEqual({
+    expect(getOnly(retyped)).toEqual({
       id: "pkg!f:function(1)#parameter-type-changed#param-1",
       path: "f",
       kind: "parameter-type-changed",
@@ -611,8 +621,8 @@ describe("signatures", () => {
 
   it("reports both an optionality and a type change on the same parameter", () => {
     const result = classify(
-      [func({ parameters: [param("a", "string")] })],
-      [func({ parameters: [param("a", "number", true)] })],
+      [getFunc({ parameters: [getParam("a", "string")] })],
+      [getFunc({ parameters: [getParam("a", "number", true)] })],
     )
     expect(result.changes.map((change) => change.kind)).toEqual([
       "parameter-optionality-changed",
@@ -621,8 +631,8 @@ describe("signatures", () => {
   })
 
   it("asks the resolver about a changed return type, covariantly", () => {
-    const result = classify([func()], [func({ returnTypeExcerptText: "string" })], "unknown")
-    expect(only(result)).toEqual({
+    const result = classify([getFunc()], [getFunc({ returnTypeExcerptText: "string" })], "unknown")
+    expect(getOnly(result)).toEqual({
       id: "pkg!f:function(1)#return-type-changed",
       path: "f",
       kind: "return-type-changed",
@@ -640,28 +650,28 @@ describe("signatures", () => {
   })
 
   it("compares parameters and return types only when both sides carry them", () => {
-    const bare = func({ parameters: undefined, returnTypeExcerptText: undefined })
-    const full = func({ parameters: [param("a", "string")] })
+    const bare = getFunc({ parameters: undefined, returnTypeExcerptText: undefined })
+    const full = getFunc({ parameters: [getParam("a", "string")] })
     expect(classify([bare], [full])).toMatchObject({ changes: [], queries: [] })
     expect(classify([full], [bare])).toMatchObject({ changes: [], queries: [] })
     expect(
       classify(
-        [func({ parameters: undefined })],
-        [func({ parameters: undefined, returnTypeExcerptText: "string" })],
+        [getFunc({ parameters: undefined })],
+        [getFunc({ parameters: undefined, returnTypeExcerptText: "string" })],
       ).changes,
     ).toHaveLength(1)
-    expect(classify([bare], [func()])).toMatchObject({ changes: [], queries: [] })
-    expect(classify([func()], [bare])).toMatchObject({ changes: [], queries: [] })
+    expect(classify([bare], [getFunc()])).toMatchObject({ changes: [], queries: [] })
+    expect(classify([getFunc()], [bare])).toMatchObject({ changes: [], queries: [] })
   })
 })
 
 describe("overload sets", () => {
-  const overload = (
+  const getOverload = (
     index: number,
-    parameters: ReturnType<typeof param>[],
+    parameters: ReturnType<typeof getParam>[],
     extra: Partial<NormalizedMember> = {},
   ) =>
-    func({
+    getFunc({
       canonicalReference: `pkg!f:function(${String(index)})`,
       overloadIndex: index,
       parameters,
@@ -669,8 +679,8 @@ describe("overload sets", () => {
     })
 
   it("reports a wholly new or wholly removed overload set once", () => {
-    const one = overload(1, [param("a", "string")])
-    const two = overload(2, [param("a", "number")])
+    const one = getOverload(1, [getParam("a", "string")])
+    const two = getOverload(2, [getParam("a", "number")])
     expect(classify([], [one, two]).changes).toEqual([
       {
         id: "pkg!f:function(1)#export-added",
@@ -692,9 +702,9 @@ describe("overload sets", () => {
   })
 
   it("matches overloads by parameter signature, reporting those removed and added", () => {
-    const a = overload(1, [param("a", "string"), param("b", "number", true)])
-    const b = overload(2, [param("a", "number")])
-    const c = overload(2, [param("a", "boolean")])
+    const a = getOverload(1, [getParam("a", "string"), getParam("b", "number", true)])
+    const b = getOverload(2, [getParam("a", "number")])
+    const c = getOverload(2, [getParam("a", "boolean")])
     const result = classify([a, b], [a, c])
     expect(result.changes).toEqual([
       {
@@ -714,30 +724,30 @@ describe("overload sets", () => {
     ])
     expect(classify([a, b], [a, b]).changes).toEqual([])
     const signed = classify([a, b], [b])
-    expect(only(signed).explanation).toBe("Removed overload f(a:string,b?:number).")
+    expect(getOnly(signed).explanation).toBe("Removed overload f(a:string,b?:number).")
   })
 
   it("compares a matched overload in full, not only its return type", () => {
-    const a = overload(1, [param("a", "string")])
-    const b = overload(2, [param("a", "number")])
+    const a = getOverload(1, [getParam("a", "string")])
+    const b = getOverload(2, [getParam("a", "number")])
     const result = classify([a, b], [a, { ...b, isDeprecated: true }])
-    expect(only(result).kind).toBe("deprecation-changed")
+    expect(getOnly(result).kind).toBe("deprecation-changed")
     const widened = classify([a, b], [a, { ...b, returnTypeExcerptText: "string" }])
-    expect(only(widened).kind).toBe("return-type-changed")
+    expect(getOnly(widened).kind).toBe("return-type-changed")
   })
 
   it("compares the lone overload on each side as an ordinary member", () => {
     const result = classify(
-      [overload(1, [param("a", "string")])],
-      [overload(1, [param("a", "number")])],
+      [getOverload(1, [getParam("a", "string")])],
+      [getOverload(1, [getParam("a", "number")])],
     )
-    expect(only(result).kind).toBe("parameter-type-changed")
+    expect(getOnly(result).kind).toBe("parameter-type-changed")
   })
 
   it("does not compare a single overload with a pair as though it were one", () => {
-    const a = overload(1, [param("a", "string")])
-    const b = overload(2, [param("a", "number")])
-    const result = classify([a, b], [overload(1, [param("a", "boolean")])])
+    const a = getOverload(1, [getParam("a", "string")])
+    const b = getOverload(2, [getParam("a", "number")])
+    const result = classify([a, b], [getOverload(1, [getParam("a", "boolean")])])
     expect(result.changes.map((change) => change.kind).sort()).toEqual([
       "overload-added",
       "overload-removed",
@@ -746,23 +756,23 @@ describe("overload sets", () => {
   })
 
   it("treats one overload against two as a set comparison, whichever side has the pair", () => {
-    const a = overload(1, [param("a", "string")])
-    const b = overload(2, [param("a", "number")])
+    const a = getOverload(1, [getParam("a", "string")])
+    const b = getOverload(2, [getParam("a", "number")])
     const grown = classify([a], [a, b])
-    expect(only(grown)).toMatchObject({
+    expect(getOnly(grown)).toMatchObject({
       kind: "overload-added",
       explanation: "Added overload f(a:number).",
     })
     const shrunk = classify([a, b], [a])
-    expect(only(shrunk)).toMatchObject({
+    expect(getOnly(shrunk)).toMatchObject({
       kind: "overload-removed",
       explanation: "Removed overload f(a:number).",
     })
   })
 
   it("matches signatures of members with and without a parameter list as the same empty signature", () => {
-    const bare = (suffix: string, parameters: ReturnType<typeof param>[] | undefined) =>
-      member({
+    const getBare = (suffix: string, parameters: ReturnType<typeof getParam>[] | undefined) =>
+      getMember({
         canonicalReference: `pkg!A:call(${suffix})`,
         name: undefined,
         scopedName: "A",
@@ -770,22 +780,27 @@ describe("overload sets", () => {
         overloadIndex: 1,
         parameters,
       })
-    const named = bare("2", [param("a", "string")])
-    expect(classify([bare("1", undefined), named], [bare("1", []), named]).changes).toEqual([])
+    const named = getBare("2", [getParam("a", "string")])
+    expect(classify([getBare("1", undefined), named], [getBare("1", []), named]).changes).toEqual(
+      [],
+    )
   })
 
   it("does not group functions that have no overload index", () => {
-    const plain = (suffix: string, type: string) =>
-      member({
+    const getPlain = (suffix: string, type: string) =>
+      getMember({
         canonicalReference: `pkg!f:function(${suffix})`,
         name: "f",
         scopedName: "f",
         kind: "Function",
         isTopLevelExport: true,
-        parameters: [param("a", type)],
+        parameters: [getParam("a", type)],
         returnTypeExcerptText: "void",
       })
-    const result = classify([plain("1", "string"), plain("2", "number")], [plain("1", "boolean")])
+    const result = classify(
+      [getPlain("1", "string"), getPlain("2", "number")],
+      [getPlain("1", "boolean")],
+    )
     expect(result.changes.map((change) => change.kind)).toEqual([
       "parameter-type-changed",
       "export-removed",
@@ -793,27 +808,27 @@ describe("overload sets", () => {
   })
 
   it("keeps overload sets with different parents, names or kinds apart", () => {
-    const method = (parent: string | undefined, name: string, kind: string) =>
-      member({
+    const getMethod = (parent: string | undefined, name: string, kind: string) =>
+      getMember({
         canonicalReference: `${parent ?? "root"}!${name}:${kind}(1)`,
         name,
         scopedName: name,
         kind,
         parentCanonicalReference: parent,
         overloadIndex: 1,
-        parameters: [param("a", "string")],
+        parameters: [getParam("a", "string")],
       })
     const sets = [
-      method("A", "m", "Method"),
-      method("B", "m", "Method"),
-      method("A", "n", "Method"),
-      method("A", "m", "MethodSignature"),
-      method(undefined, "m", "Method"),
+      getMethod("A", "m", "Method"),
+      getMethod("B", "m", "Method"),
+      getMethod("A", "n", "Method"),
+      getMethod("A", "m", "MethodSignature"),
+      getMethod(undefined, "m", "Method"),
     ]
     expect(classify([], sets).changes).toHaveLength(5)
     expect(classify(sets, []).changes).toHaveLength(5)
-    const unnamed = (suffix: string) =>
-      member({
+    const getUnnamed = (suffix: string) =>
+      getMember({
         canonicalReference: `pkg!A:call(${suffix})`,
         name: undefined,
         scopedName: "A",
@@ -821,27 +836,30 @@ describe("overload sets", () => {
         overloadIndex: 1,
         parameters: undefined,
       })
-    expect(classify([], [unnamed("1")]).changes).toHaveLength(1)
-    const withoutParams = classify([unnamed("1"), unnamed("2")], [unnamed("1"), unnamed("2")])
+    expect(classify([], [getUnnamed("1")]).changes).toHaveLength(1)
+    const withoutParams = classify(
+      [getUnnamed("1"), getUnnamed("2")],
+      [getUnnamed("1"), getUnnamed("2")],
+    )
     expect(withoutParams.changes).toEqual([])
   })
 })
 
 describe("the result", () => {
   it("lists changes sorted by id, whatever order the maps came in", () => {
-    const z = member({
+    const z = getMember({
       canonicalReference: "pkg!z:class",
       scopedName: "z",
       kind: "Class",
       isTopLevelExport: true,
     })
-    const a = member({
+    const a = getMember({
       canonicalReference: "pkg!a:class",
       scopedName: "a",
       kind: "Class",
       isTopLevelExport: true,
     })
-    const b = member({
+    const b = getMember({
       canonicalReference: "pkg!b:class",
       scopedName: "b",
       kind: "Class",
@@ -860,25 +878,25 @@ describe("the result", () => {
   })
 
   it("takes the worst impact: breaking over unknown over compatible over unchanged", () => {
-    const klass = (name: string) =>
-      member({
+    const getKlass = (name: string) =>
+      getMember({
         canonicalReference: `pkg!${name}:class`,
         scopedName: name,
         kind: "Class",
         isTopLevelExport: true,
       })
-    const generic = member({
+    const generic = getMember({
       canonicalReference: "pkg!g:member",
       scopedName: "g",
       typeParameterNames: ["T"],
     })
     const genericChanged = { ...generic, typeParameterNames: ["T", "U"] }
     expect(classify([], []).impact).toBe("unchanged")
-    expect(classify([], [klass("a")]).impact).toBe("compatible")
+    expect(classify([], [getKlass("a")]).impact).toBe("compatible")
     expect(classify([generic], [genericChanged]).impact).toBe("unknown")
-    expect(classify([generic], [genericChanged, klass("a")]).impact).toBe("unknown")
-    expect(classify([generic, klass("a")], [genericChanged]).impact).toBe("breaking")
-    expect(classify([klass("a")], []).impact).toBe("breaking")
-    expect(classify([klass("a")], [klass("b")]).impact).toBe("breaking")
+    expect(classify([generic], [genericChanged, getKlass("a")]).impact).toBe("unknown")
+    expect(classify([generic, getKlass("a")], [genericChanged]).impact).toBe("breaking")
+    expect(classify([getKlass("a")], []).impact).toBe("breaking")
+    expect(classify([getKlass("a")], [getKlass("b")]).impact).toBe("breaking")
   })
 })

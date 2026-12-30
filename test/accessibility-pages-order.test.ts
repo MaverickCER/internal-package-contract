@@ -17,15 +17,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const { resolvePages } = await import("../scripts/accessibility-pages.mjs")
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
 
 describe("resolvePages() ordering", () => {
   it("lists pages in name order whatever order the folder lists them in", async () => {
     const docs = mkdtempSync(path.join(tmpdir(), "ipc-a11y-order-"))
-    roots.push(docs)
+    ROOTS.push(docs)
     for (const rel of [
       "c.html",
       "a.html",

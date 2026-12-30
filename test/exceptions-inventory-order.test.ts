@@ -17,15 +17,15 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const { REGISTRY_DIR, collectInventory } = await import("../scripts/exceptions-inventory.mjs")
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
 
 describe("collectInventory() ordering", () => {
   it("reports registries and unreadable files in name order whatever order the folder lists them in", () => {
     const root = mkdtempSync(path.join(tmpdir(), "ipc-inventory-order-"))
-    roots.push(root)
+    ROOTS.push(root)
     mkdirSync(path.join(root, REGISTRY_DIR), { recursive: true })
     for (const name of ["c", "a", "b"])
       writeFileSync(

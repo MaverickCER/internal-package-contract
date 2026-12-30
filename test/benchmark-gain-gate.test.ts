@@ -2,12 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { complexityGainFindings, evaluateGates } from "../scripts/benchmark/gates.mjs"
+import { getComplexityGainFindings, evaluateGates } from "../scripts/benchmark/gates.mjs"
 import { parseArgs, summarize } from "../scripts/benchmark/render-summary.mjs"
 import { REQUIRED_FIELDS } from "../scripts/benchmark/complexity-gain.mjs"
 
 const SIZES = [10, 100, 1000, 10000]
-const results = (exponent: number) => ({
+const getResults = (exponent: number) => ({
   results: {
     parse: {
       tiers: Object.fromEntries(
@@ -24,23 +24,23 @@ const results = (exponent: number) => ({
   },
 })
 const NOW = new Date("2026-10-11T12:00:00Z")
-const filled = Object.fromEntries(REQUIRED_FIELDS.map((key) => [key, `${key} written`]))
+const FILLED = Object.fromEntries(REQUIRED_FIELDS.map((key) => [key, `${key} written`]))
 const record = (extra: Record<string, unknown> = {}) => ({
   id: "benchmark-complexity:perf:parse:quadratic",
   suite: "perf",
   group: "parse",
   to: "quadratic",
-  ...filled,
+  ...FILLED,
   expires: "",
   ...extra,
 })
 
-describe("complexityGainFindings", () => {
+describe("getComplexityGainFindings", () => {
   it("fails a group that got worse than at the last release with no record, naming the id to add", () => {
-    const findings = complexityGainFindings({
+    const findings = getComplexityGainFindings({
       suite: "perf",
-      release: results(1),
-      current: results(2),
+      release: getResults(1),
+      current: getResults(2),
       records: [],
       now: NOW,
     })
@@ -55,10 +55,10 @@ describe("complexityGainFindings", () => {
   })
   it("notes, rather than fails, a group a complete record accepts", () => {
     expect(
-      complexityGainFindings({
+      getComplexityGainFindings({
         suite: "perf",
-        release: results(1),
-        current: results(2),
+        release: getResults(1),
+        current: getResults(2),
         records: [record()],
         now: NOW,
       }),
@@ -73,27 +73,29 @@ describe("complexityGainFindings", () => {
   })
   it("has nothing to say about an improvement, no change or no release", () => {
     const base = { suite: "perf", records: [], now: NOW }
-    expect(complexityGainFindings({ ...base, release: results(2), current: results(1) })).toEqual(
+    expect(
+      getComplexityGainFindings({ ...base, release: getResults(2), current: getResults(1) }),
+    ).toEqual([])
+    expect(
+      getComplexityGainFindings({ ...base, release: getResults(1), current: getResults(1) }),
+    ).toEqual([])
+    expect(getComplexityGainFindings({ ...base, release: {}, current: getResults(3) })).toEqual([])
+    expect(getComplexityGainFindings({ ...base, release: null, current: getResults(3) })).toEqual(
       [],
     )
-    expect(complexityGainFindings({ ...base, release: results(1), current: results(1) })).toEqual(
-      [],
-    )
-    expect(complexityGainFindings({ ...base, release: {}, current: results(3) })).toEqual([])
-    expect(complexityGainFindings({ ...base, release: null, current: results(3) })).toEqual([])
   })
 })
 
 describe("evaluateGates -- complexity gain", () => {
   it("adds the gain findings only when exceptions are supplied", () => {
     const withIt = evaluateGates({
-      release: results(1),
-      current: results(2),
+      release: getResults(1),
+      current: getResults(2),
       exceptions: { suite: "perf", records: [], now: NOW },
     })
     expect(withIt.filter((finding) => finding.kind === "complexity-gain")).toHaveLength(1)
     expect(
-      evaluateGates({ release: results(1), current: results(2) }).filter(
+      evaluateGates({ release: getResults(1), current: getResults(2) }).filter(
         (finding) => finding.kind === "complexity-gain",
       ),
     ).toEqual([])
@@ -119,12 +121,12 @@ describe("summarize -- complexity gain", () => {
     writeFileSync(path.join(dir, file), JSON.stringify(value))
     return path.join(dir, file)
   }
-  const example = () =>
-    `Perf|${put("prev.json", results(1))}|${put("perf/results.json", results(2))}||${put("rel.json", results(1))}`
+  const getExample = () =>
+    `Perf|${put("prev.json", getResults(1))}|${put("perf/results.json", getResults(2))}||${put("rel.json", getResults(1))}`
 
   it("fails the run for a gain with no record, judging the suite named by the results directory", async () => {
     const { failures, markdown } = await summarize({
-      examples: [example()],
+      examples: [getExample()],
       marker: "<!-- m -->",
       now: NOW,
     })
@@ -136,7 +138,7 @@ describe("summarize -- complexity gain", () => {
   it("passes the run, with a note, when the registry accepts it", async () => {
     const exceptionsPath = put("registry.json", { exceptions: [record()] })
     const { failures, markdown } = await summarize({
-      examples: [example()],
+      examples: [getExample()],
       marker: "<!-- m -->",
       exceptionsPath,
       now: NOW,
@@ -146,7 +148,7 @@ describe("summarize -- complexity gain", () => {
   })
   it("treats a missing registry as no exceptions", async () => {
     const { failures } = await summarize({
-      examples: [example()],
+      examples: [getExample()],
       marker: "<!-- m -->",
       exceptionsPath: path.join(dir, "absent.json"),
       now: NOW,

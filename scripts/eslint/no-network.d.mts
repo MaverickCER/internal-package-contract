@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type { Rule } from "eslint"
 
 export const NETWORK_MODULES: readonly string[]
+export const NETWORK_PACKAGES: readonly string[]
 export const NETWORK_GLOBALS: readonly string[]
-export function moduleOf(specifier: string): string
-export const noNetwork: Rule.RuleModule
+export function getModuleOf(specifier: string): string
+export const NO_NETWORK: Rule.RuleModule

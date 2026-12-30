@@ -6,8 +6,8 @@ import {
   SUPPRESSION_EXCEPTION_SCHEMA,
   deriveSuppressionId,
   summarizeByDomain,
-  suppressions,
-  whyUnacceptable,
+  createSuppressionsCheck,
+  explainUnacceptable,
 } from "../checks/suppressions.js"
 import { validateExceptionRegistry } from "../checks/exception-record.js"
 import type { Suppression } from "../scripts/suppressions-scan.mjs"
@@ -41,7 +41,7 @@ afterEach(() => {
 const report = (found: Suppression[], files = 12) =>
   makeJsonResult({ ok: true, files, suppressions: found })
 const run = (result: ReturnType<typeof makeJsonResult>) =>
-  suppressions().policy(makeContext(result))
+  createSuppressionsCheck().policy(makeContext(result))
 function writeRegistry(records: readonly unknown[]): void {
   mkdirSync(path.join(cwd, ".repo-contract/exceptions"), { recursive: true })
   writeFileSync(
@@ -61,18 +61,18 @@ const record = (s: Suppression, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-describe("whyUnacceptable()", () => {
+describe("explainUnacceptable()", () => {
   it("accepts a documented suppression and any closing directive", () => {
-    expect(whyUnacceptable(make())).toBeUndefined()
+    expect(explainUnacceptable(make())).toBeUndefined()
     expect(
-      whyUnacceptable(make({ closing: true, documented: false, blanket: true })),
+      explainUnacceptable(make({ closing: true, documented: false, blanket: true })),
     ).toBeUndefined()
   })
 
   it("rejects a blanket one before an undocumented one", () => {
-    expect(whyUnacceptable(make({ blanket: true, documented: false }))).toContain("blanket")
-    expect(whyUnacceptable(make({ blanket: true }))).toContain("blanket")
-    expect(whyUnacceptable(make({ documented: false }))).toBe("no reason given")
+    expect(explainUnacceptable(make({ blanket: true, documented: false }))).toContain("blanket")
+    expect(explainUnacceptable(make({ blanket: true }))).toContain("blanket")
+    expect(explainUnacceptable(make({ documented: false }))).toBe("no reason given")
   })
 })
 
@@ -91,9 +91,9 @@ describe("summarizeByDomain()", () => {
   })
 })
 
-describe("suppressions() policy", () => {
+describe("createSuppressionsCheck() policy", () => {
   it("runs the bundled scanner", () => {
-    const check = suppressions()
+    const check = createSuppressionsCheck()
     expect((check.run as readonly string[])[0]).toBe("node")
     expect(path.basename((check.run as readonly string[])[1] as string)).toBe(
       "check-suppressions.mjs",
@@ -139,13 +139,16 @@ describe("suppressions() policy", () => {
     expect(result.rationale).toContain("src/a.ts:3 eslint-disable: blanket")
   })
 
-  it("lists at most twenty and counts the rest", async () => {
-    const many = Array.from({ length: 22 }, (_, i) =>
-      make({ documented: false, id: `suppression:eslint:r:f:${String(i).padStart(12, "0")}` }),
+  it("lists every offender, however many there are", async () => {
+    const ids = Array.from(
+      { length: 220 },
+      (_, i) => `suppression:eslint:r:f:${String(i).padStart(12, "0")}`,
     )
-    const result = await run(report(many))
-    expect(result.rationale).toContain("22 problem(s)")
-    expect(result.rationale).toContain("...and 2 more.")
+    const result = await run(report(ids.map((id) => make({ documented: false, id }))))
+    expect(result.rationale).toContain("220 problem(s)")
+    const unlisted = ids.filter((id) => !result.rationale.includes(`(id ${id})`))
+    expect(unlisted, "each offender has its own line").toEqual([])
+    expect(result.rationale).not.toMatch(/\bmore\.$/mu)
   })
 
   it("accepts a complete record for a suppression that cannot carry a reason, and says so", async () => {
@@ -197,7 +200,7 @@ describe("suppressions() policy", () => {
 
   it("fails when the scan itself failed, or its output is not the envelope", async () => {
     expect((await run(makeJsonResult({ ok: false, error: "boom" }))).rationale).toBe(
-      "Suppressions: could not scan the repository: boom",
+      "Suppressions: could not scan the repository: boom Fix that, then run the check again.",
     )
     expect((await run(makeResult({ status: "timed_out" }))).outcome).toBe("fail")
   })
@@ -205,7 +208,7 @@ describe("suppressions() policy", () => {
 
 describe("SUPPRESSION_EXCEPTION_SCHEMA", () => {
   const parts = { domain: "eslint", rule: "no-console", file: "src/a.ts", anchor: "0123456789ab" }
-  const rec = (over: Record<string, unknown> = {}) => ({
+  const getRec = (over: Record<string, unknown> = {}) => ({
     id: deriveSuppressionId(parts),
     version: 1,
     justification: "j",
@@ -220,14 +223,16 @@ describe("SUPPRESSION_EXCEPTION_SCHEMA", () => {
   })
 
   it("accepts a well-formed record and rejects a missing field or a mismatched id", () => {
-    expect(validate(rec()).ok).toBe(true)
+    expect(validate(getRec()).ok).toBe(true)
     for (const field of ["domain", "rule", "file", "anchor"]) {
-      const result = validate(rec({ [field]: "" }))
+      const result = validate(getRec({ [field]: "" }))
       expect(result.ok).toBe(false)
       if (!result.ok)
-        expect(result.errors).toEqual([`exceptions[0].${field} must be a non-empty string.`])
+        expect(result.errors).toEqual([
+          `exceptions[0].${field} must be a non-empty string. Write one.`,
+        ])
     }
-    const mismatch = validate(rec({ anchor: "ffffffffffff" }))
+    const mismatch = validate(getRec({ anchor: "ffffffffffff" }))
     expect(mismatch.ok).toBe(false)
     if (!mismatch.ok) expect(mismatch.errors[0]).toContain("does not match the id derived")
   })

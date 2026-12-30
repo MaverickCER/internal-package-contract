@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { ApiTypeParameterListMixin, ExcerptTokenKind } from "@microsoft/api-extractor-model"
 import type { ApiItem, ApiPackage, Excerpt } from "@microsoft/api-extractor-model"
 import * as ts from "typescript"
@@ -97,7 +99,7 @@ export function buildItemIndex(pkg: ApiPackage): Map<string, ApiItem> {
  * @param item - The API item whose enclosing type-parameter scope is being computed.
  * @returns The set of type-parameter names in scope at `item`'s position.
  */
-export function freeTypeParameterNamesFor(item: ApiItem): ReadonlySet<string> {
+export function getFreeTypeParameterNamesFor(item: ApiItem): ReadonlySet<string> {
   const names = new Set<string>()
   for (const entry of item.getHierarchy()) {
     if (ApiTypeParameterListMixin.isBaseClassOf(entry)) {
@@ -125,7 +127,7 @@ interface Reconstruction {
  * @returns Whether `char` is a "word" character (`[A-Za-z0-9_]`): the same class regex `\b` boundaries are defined against.
  */
 /** @internal Exported for direct unit coverage. */
-export function isWordChar(char: string): boolean {
+export function getIsWordChar(char: string): boolean {
   return /^\w$/.test(char)
 }
 
@@ -138,14 +140,14 @@ export function isWordChar(char: string): boolean {
  * @returns Whether `word` occurs in `haystack` as a whole word.
  */
 /** @internal Exported for direct unit coverage. */
-export function containsWholeWord(haystack: string, word: string): boolean {
+export function getContainsWholeWord(haystack: string, word: string): boolean {
   if (word.length === 0) return false
 
   return Array.from({ length: haystack.length }, (_, start) => start).some(
     (start) =>
       haystack.startsWith(word, start) &&
-      !isWordChar(haystack.charAt(start - 1)) &&
-      !isWordChar(haystack.charAt(start + word.length)),
+      !getIsWordChar(haystack.charAt(start - 1)) &&
+      !getIsWordChar(haystack.charAt(start + word.length)),
   )
 }
 
@@ -175,7 +177,7 @@ function reconstructTypeExpression(
   for (const token of excerpt.spannedTokens) {
     if (token.kind === ExcerptTokenKind.Content) {
       for (const typeParameterName of freeTypeParameterNames) {
-        if (containsWholeWord(token.text, typeParameterName)) return undefined
+        if (getContainsWholeWord(token.text, typeParameterName)) return undefined
       }
       text += token.text
       continue
@@ -259,7 +261,7 @@ interface ProbeHostCache {
 // Module-scoped so `checkAssignability` and `probeAssignability`, both public and tested, keep
 // their signatures. The cache only saves time; no caller sees a difference. `.current` is
 // reassigned on a cache miss.
-const probeHostCacheRef: { current: ProbeHostCache | undefined } = { current: undefined }
+const PROBE_HOST_CACHE_REF: { current: ProbeHostCache | undefined } = { current: undefined }
 
 const PROBE_PATH = "/__probe__.ts"
 
@@ -278,7 +280,7 @@ const PROBE_COMPILER_OPTIONS: ts.CompilerOptions = {
  * @returns The cached (or freshly built, on a cache miss) host/file-map/program-so-far for this exact `baselineDts`/`currentDts` pair.
  */
 function getProbeHost(baselineDts: string, currentDts: string): ProbeHostCache {
-  const cached = probeHostCacheRef.current
+  const cached = PROBE_HOST_CACHE_REF.current
   if (cached?.baselineDts === baselineDts && cached.currentDts === currentDts) {
     return cached
   }
@@ -289,7 +291,7 @@ function getProbeHost(baselineDts: string, currentDts: string): ProbeHostCache {
   ])
   const host = createVirtualCompilerHost(files, PROBE_COMPILER_OPTIONS)
   const fresh: ProbeHostCache = { baselineDts, currentDts, files, host, program: undefined }
-  probeHostCacheRef.current = fresh
+  PROBE_HOST_CACHE_REF.current = fresh
   return fresh
 }
 
@@ -348,12 +350,12 @@ function probeAssignability(input: {
   const assignmentLineIndex = probeSource.split("\n").length - 1
   const semanticDiagnostics = program.getSemanticDiagnostics()
 
-  const onAssignmentLine = (d: ts.Diagnostic): boolean =>
+  const handleAssignmentLine = (d: ts.Diagnostic): boolean =>
     // Stryker disable next-line ConditionalExpression, LogicalOperator, EqualityOperator: TypeScript attaches a start to every diagnostic that has a file, so the `start` check only narrows the type
     d.file?.fileName === PROBE_PATH &&
     d.start !== undefined &&
     d.file.getLineAndCharacterOfPosition(d.start).line === assignmentLineIndex
-  if (!semanticDiagnostics.every(onAssignmentLine)) return "unknown"
+  if (!semanticDiagnostics.every(handleAssignmentLine)) return "unknown"
 
   return semanticDiagnostics.length > 0 ? "breaking" : "compatible"
 }

@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 
 import type { RequiredReleaseLevel } from "./evidence-types.js"
-import { maxLevel } from "./levels.js"
+import { getMaxLevel } from "./levels.js"
 
 /**
  * Derives the SemVer bump a package's pending Changesets declare, by reading `.changeset/*.md`
@@ -19,7 +21,10 @@ const FRONTMATTER_DELIMITER = "---"
 // A changeset frontmatter bump line: `"<package-name>": <bump>` or `'<package-name>': <bump>` or
 // an unquoted package name. Hand-parsed per line rather than a YAML dependency: the shape
 // Changesets itself writes is fixed and small (one `name: level` mapping per line).
-const BUMP_LINE_PATTERN = /^\s*["']?([^"':]+)["']?\s*:\s*(major|minor|patch)\s*$/
+// The name starts and ends on a non-space, so the spaces around it are read once (linear time), and a YAML key
+// such as `foo : minor` reads as `foo`.
+const BUMP_LINE_PATTERN =
+  /^\s*["']?([^"':\s](?:[^"':]*[^"':\s])?)["']?\s*:\s*(major|minor|patch)\s*$/
 
 /**
  * @param content - One `.changeset/*.md` file's full text.
@@ -40,7 +45,7 @@ function extractFrontmatterLines(content: string): readonly string[] {
  * @param packageName - The current package's own `package.json` `name`, e.g. "@maverickcer/env-cap".
  * @returns The bump this changeset declares for `packageName`, or `undefined` if it doesn't name it.
  */
-function declaredLevelForPackage(
+function getDeclaredLevelForPackage(
   content: string,
   packageName: string,
 ): RequiredReleaseLevel | undefined {
@@ -58,7 +63,7 @@ function declaredLevelForPackage(
  * @param packageName - The current package's own `package.json` `name`.
  * @returns Every pending `.changeset/*.md` entry (excluding `README.md`) that names `packageName`, and the largest bump they collectively declare.
  */
-export async function declaredLevelFromChangesets(
+export async function getDeclaredLevelFromChangesets(
   root: string,
   packageName: string,
 ): Promise<{ readonly changesetCount: number; readonly declaredLevel: RequiredReleaseLevel }> {
@@ -80,10 +85,10 @@ export async function declaredLevelFromChangesets(
 
   for (const entry of entries) {
     const content = await readFile(path.join(changesetDir, entry), "utf8")
-    const level = declaredLevelForPackage(content, packageName)
+    const level = getDeclaredLevelForPackage(content, packageName)
     if (level === undefined) continue
     changesetCount += 1
-    declaredLevel = maxLevel(declaredLevel, level) ?? declaredLevel
+    declaredLevel = getMaxLevel(declaredLevel, level) ?? declaredLevel
   }
 
   return { changesetCount, declaredLevel }

@@ -12,7 +12,7 @@ import {
 import { normalizeApiPackage } from "../scripts/api-contract/model-normalizer.js"
 import type { ReleaseTagLevel } from "../scripts/api-contract/model-normalizer.js"
 
-const tsc = path.join(
+const TSC = path.join(
   path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
   "bin/tsc",
 )
@@ -96,6 +96,8 @@ export function untagged(): void {}
 
 let root: string
 let pkg: ApiPackage
+/** Whether API Extractor read the fixture in beforeAll; a test asserts on it, since the adapter is this package's code. */
+let extracted = false
 
 beforeAll(() => {
   root = mkdtempSync(path.join(tmpdir(), "ipc-normalizer-"))
@@ -122,18 +124,18 @@ beforeAll(() => {
     }),
   )
   write("src/index.ts", SOURCE)
-  execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
+  execFileSync(process.execPath, [TSC, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
   const result = runApiExtractorForTarget(root, {
     name: "index",
     mainEntryPointFilePath: "dist/.dts/index.d.ts",
   })
-  expect(result.succeeded).toBe(true)
-  pkg = loadApiModel(result.apiJsonFilePath).pkg
+  extracted = result.succeeded
+  if (result.succeeded) pkg = loadApiModel(result.apiJsonFilePath).pkg
 }, 120_000)
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-const normalized = (threshold: ReleaseTagLevel) =>
+const getNormalized = (threshold: ReleaseTagLevel) =>
   `${JSON.stringify([...normalizeApiPackage(pkg, threshold).values()], null, 2)}\n`
 
 /** Walks every object in a parsed `.api.json`. */
@@ -145,6 +147,12 @@ function visitAll(node: unknown, visit: (object: Record<string, unknown>) => voi
     for (const child of Object.values(node)) visitAll(child, visit)
   }
 }
+
+describe("the fixture's Doc Model", () => {
+  it("comes from a successful API Extractor run", () => {
+    expect(extracted).toBe(true)
+  })
+})
 
 describe("normalizeApiPackage() over a hand-edited Doc Model", () => {
   it("drops an item that is not exported, and ignores empty excerpts", () => {
@@ -198,7 +206,7 @@ describe("normalizeApiPackage() over a hand-edited Doc Model", () => {
 describe("normalizeApiPackage()", () => {
   for (const threshold of ["public", "beta", "alpha", "internal"] as const) {
     it(`flattens every member at or above @${threshold}`, async () => {
-      await expect(normalized(threshold)).toMatchFileSnapshot(
+      await expect(getNormalized(threshold)).toMatchFileSnapshot(
         `__snapshots__/model-normalizer-${threshold}.snap`,
       )
     })

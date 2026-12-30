@@ -6,14 +6,14 @@ import {
   formatBytes,
   formatMs,
   renderReport,
-  tierName,
+  formatTierName,
 } from "../scripts/benchmark/kit/index.mjs"
 import type { Suite } from "../scripts/benchmark/kit/index.mjs"
 
 const LONG = "A sufficiently long and honest explanation."
 const TIERS = [20, 40, 80, 160]
 
-function suiteWith(overrides: Partial<Suite> = {}): Suite {
+function getSuiteWith(overrides: Partial<Suite> = {}): Suite {
   return defineSuite({
     package: { name: "demo", version: "1.2.3" },
     workload: { unit: "item", description: "One item processed per unit of n.", typicalN: 80 },
@@ -63,7 +63,7 @@ function suiteWith(overrides: Partial<Suite> = {}): Suite {
   } as Suite)
 }
 
-function entry(n: number, medianMs: number, extra: Record<string, unknown> = {}) {
+function getEntry(n: number, medianMs: number, extra: Record<string, unknown> = {}) {
   return {
     id: `x@n${String(n)}`,
     status: "completed",
@@ -86,10 +86,10 @@ function entry(n: number, medianMs: number, extra: Record<string, unknown> = {})
 
 const group = (area: string, fn: (n: number) => number, tiers = TIERS) => ({
   area,
-  tiers: Object.fromEntries(tiers.map((n) => [tierName(n), entry(n, fn(n))])),
+  tiers: Object.fromEntries(tiers.map((n) => [formatTierName(n), getEntry(n, fn(n))])),
 })
 
-function metadata(suite: Suite, overrides: Record<string, unknown> = {}) {
+function getMetadata(suite: Suite, overrides: Record<string, unknown> = {}) {
   return {
     package: { name: "demo" },
     workload: suite.workload,
@@ -119,7 +119,7 @@ function metadata(suite: Suite, overrides: Record<string, unknown> = {}) {
 
 describe("renderReport -- exact output", () => {
   it("a complete run: costs, end-to-end, every function, contributions, bundle size and a failed size", async () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", (n) => 0.01 * n),
       "end-to-end:with-package": group("end-to-end", (n) => 0.03 * n + 0.2),
@@ -135,7 +135,7 @@ describe("renderReport -- exact output", () => {
     const analysis = analyze({ suite, results, tiers: TIERS })
     const text = renderReport(
       {
-        metadata: metadata(suite, {
+        metadata: getMetadata(suite, {
           bundleSizes: {
             "dist/index.js": { gzipBytes: 2048 },
             "dist/other.js": { gzipBytes: 1024 },
@@ -150,7 +150,7 @@ describe("renderReport -- exact output", () => {
   })
 
   it("links the reading guide under a docs path and omits the cold-start row without bundle sizes", async () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 1),
       "end-to-end:with-package": group("end-to-end", () => 1.5),
@@ -158,17 +158,17 @@ describe("renderReport -- exact output", () => {
       "fn:lookup": group("function", () => 1),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite, {
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite, {
       docsPath: "benchmarks",
     })
     await expect(text).toMatchFileSnapshot("./__snapshots__/benchmark-report-docs-path.snap")
   })
 
   it("says so when no size could be measured end to end", async () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const failed = Object.fromEntries(
       TIERS.map((n) => [
-        tierName(n),
+        formatTierName(n),
         {
           id: `x@n${String(n)}`,
           status: "failed",
@@ -184,15 +184,15 @@ describe("renderReport -- exact output", () => {
       "fn:lookup": group("function", () => 1),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     await expect(text).toMatchFileSnapshot("./__snapshots__/benchmark-report-no-end-to-end.snap")
   })
 })
 
 describe("renderReport -- the rarer branches", () => {
   const RICH = [20, 40, 80, 160, 320]
-  const richSuite = () =>
-    suiteWith({
+  const getRichSuite = () =>
+    getSuiteWith({
       tiers: RICH,
       functions: [
         {
@@ -233,7 +233,7 @@ describe("renderReport -- the rarer branches", () => {
     } as Partial<Suite>)
 
   it("shows shorter ladders, uncovered scope, variants, missing and partial measurements and an unknown machine", async () => {
-    const suite = richSuite()
+    const suite = getRichSuite()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 1, RICH),
       "end-to-end:with-package": group("end-to-end", () => 2, RICH),
@@ -241,7 +241,7 @@ describe("renderReport -- the rarer branches", () => {
       "fn:scan@one": {
         area: "function",
         tiers: {
-          n20: entry(20, 1, { opsPerSecond: null }),
+          n20: getEntry(20, 1, { opsPerSecond: null }),
           n40: { id: "scan@n40", status: "failed", inputs: { item: 40 } },
           n80: {
             id: "scan@n80",
@@ -255,7 +255,7 @@ describe("renderReport -- the rarer branches", () => {
     const analysis = analyze({ suite, results, tiers: RICH })
     const text = renderReport(
       {
-        metadata: metadata(suite, {
+        metadata: getMetadata(suite, {
           tiers: RICH,
           environment: {
             cpuModel: null,
@@ -278,14 +278,14 @@ describe("renderReport -- the rarer branches", () => {
   })
 
   it("explains that nothing is attributed when no function declares how it is used end to end", async () => {
-    const suite = richSuite()
+    const suite = getRichSuite()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 1, RICH),
       "end-to-end:with-package": group("end-to-end", () => 2, RICH),
     }
     const analysis = analyze({ suite, results, tiers: RICH })
     const text = renderReport(
-      { metadata: metadata(suite, { tiers: RICH }), results, analysis },
+      { metadata: getMetadata(suite, { tiers: RICH }), results, analysis },
       suite,
     )
     expect(text).toContain("## 3. What makes up one end-to-end operation")
@@ -294,8 +294,8 @@ describe("renderReport -- the rarer branches", () => {
     )
   })
 
-  const relative = (baselineMs: number, withMs: number): string => {
-    const suite = suiteWith()
+  const getRelative = (baselineMs: number, withMs: number): string => {
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => baselineMs),
       "end-to-end:with-package": group("end-to-end", () => withMs),
@@ -303,7 +303,7 @@ describe("renderReport -- the rarer branches", () => {
       "fn:lookup": group("function", () => 1),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     const line = text.split("\n").find((l) => l.startsWith("| Added latency, relative to baseline"))
     return (line ?? "").split("|")[2]?.trim() ?? ""
   }
@@ -317,13 +317,13 @@ describe("renderReport -- the rarer branches", () => {
     [1, 10.9, "990%"],
     [0.001, 12, "12,000× baseline"],
   ])("shows a baseline of %s ms against %s ms as %s", (baseline, withPackage, shown) => {
-    expect(relative(baseline, withPackage)).toBe(shown)
+    expect(getRelative(baseline, withPackage)).toBe(shown)
   })
 
-  const priced = (withMs: number, cpuMs: number, baselineMs = 1): string[] => {
-    const suite = suiteWith()
+  const getPriced = (withMs: number, cpuMs: number, baselineMs = 1): string[] => {
+    const suite = getSuiteWith()
     const tiers = Object.fromEntries(
-      TIERS.map((n) => [tierName(n), entry(n, withMs, { cpuMs: { medianMs: cpuMs } })]),
+      TIERS.map((n) => [formatTierName(n), getEntry(n, withMs, { cpuMs: { medianMs: cpuMs } })]),
     )
     const results = {
       "end-to-end:baseline": group("end-to-end", () => baselineMs),
@@ -332,21 +332,21 @@ describe("renderReport -- the rarer branches", () => {
       "fn:lookup": group("function", () => 1),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     const line = text.split("\n").find((l) => l.startsWith("| 80 |")) ?? ""
     return line.split("|").map((cell) => cell.trim())
   }
 
   it("prints the price range smallest first when CPU time is far below wall time", () => {
-    expect(priced(5, 0.001)[7]).toBe("$0 – $0.0083")
+    expect(getPriced(5, 0.001)[7]).toBe("$0 – $0.0083")
   })
 
   it("prints one price when both ends round to the same figure", () => {
-    expect(priced(0, 0)[7]).toBe("$0")
+    expect(getPriced(0, 0)[7]).toBe("$0")
   })
 
   it("shows an unattributed share as n/a when the whole operation took no time", () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 0),
       "end-to-end:with-package": group("end-to-end", () => 0),
@@ -354,13 +354,13 @@ describe("renderReport -- the rarer branches", () => {
       "fn:lookup": group("function", () => 0),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     expect(text).toContain("| _unattributed_ |  |  | 0 | n/a |")
     expect(text).toContain("| `sum` | 2 | 0 | 0 | n/a |")
   })
 
   it("lists the function that takes most of the operation first", () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 1),
       "end-to-end:with-package": group("end-to-end", () => 10),
@@ -368,7 +368,7 @@ describe("renderReport -- the rarer branches", () => {
       "fn:lookup": group("function", () => 3),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     const rows = text
       .split("\n")
       .filter((l) => l.startsWith("| `sum` | 2") || l.startsWith("| `lookup` | 1"))
@@ -381,7 +381,7 @@ describe("renderReport -- the rarer branches", () => {
   })
 
   it("says the growth rate could not be determined when too few sizes were measured end to end", () => {
-    const suite = suiteWith()
+    const suite = getSuiteWith()
     const results = {
       "end-to-end:baseline": group("end-to-end", () => 1, [80]),
       "end-to-end:with-package": group("end-to-end", () => 2, [80]),
@@ -389,13 +389,13 @@ describe("renderReport -- the rarer branches", () => {
       "fn:lookup": group("function", () => 1),
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     expect(text).toContain("Overall, its growth rate could not be determined from this run.")
     expect(text).not.toContain("**How the total grows:**")
   })
 
   it("shows n/a when the baseline took no time", () => {
-    expect(relative(0, 1)).toBe("n/a")
+    expect(getRelative(0, 1)).toBe("n/a")
   })
 })
 
@@ -422,9 +422,55 @@ describe("formatters at their boundaries", () => {
   })
 })
 
+describe("renderReport -- a variant of a function that depends on more than one variable", () => {
+  it("puts each variable one heading level below the variant", () => {
+    const suite = getSuiteWith({
+      functions: [
+        {
+          id: "load",
+          name: "load",
+          why: "Loads every field of every item once.",
+          poorPerformanceMeans: "Start-up grows with the data.",
+          expectedComplexity: "linear",
+          complexityReason: LONG,
+          variables: [
+            { name: "items", how: "swept", description: "The tier axis." },
+            { name: "widths", how: "swept", description: "How many fields each item has." },
+          ],
+          variants: [
+            {
+              name: "cold",
+              description: "Every load starts with an empty cache.",
+            },
+          ],
+          setup: (n: number) => n,
+          run: (n: number) => n,
+          sweeps: [
+            {
+              variable: "widths",
+              description: "How many fields each item has.",
+              baseValue: 4,
+              expectedComplexity: "quadratic",
+              complexityReason: "Every field is compared with every other field of the item.",
+            },
+          ],
+        },
+      ],
+    })
+    const analysis = analyze({ suite, results: {}, tiers: TIERS })
+    const lines = renderReport(
+      { metadata: getMetadata(suite), results: {}, analysis },
+      suite,
+    ).split("\n")
+    expect(lines).toContain("#### Variant cold")
+    expect(lines).toContain("##### Varying widths")
+    expect(lines).not.toContain("#### Varying widths")
+  })
+})
+
 describe("renderReport -- a function that depends on more than one variable", () => {
   it("reports each variable on its own: documented, measured, and why one could not be determined", async () => {
-    const suite = suiteWith({
+    const suite = getSuiteWith({
       functions: [
         {
           id: "load",
@@ -460,20 +506,22 @@ describe("renderReport -- a function that depends on more than one variable", ()
         },
       ],
     } as Partial<Suite>)
-    const widthEntry = (n: number, medianMs: number) =>
-      entry(n, medianMs, { inputs: { widths: n }, held: { item: 80, size: 2 } })
+    const getWidthEntry = (n: number, medianMs: number) =>
+      getEntry(n, medianMs, { inputs: { widths: n }, held: { item: 80, size: 2 } })
     const results = {
       "end-to-end:baseline": group("end-to-end", (n) => 0.01 * n),
       "end-to-end:with-package": group("end-to-end", (n) => 0.03 * n + 0.2),
       "fn:load": group("function", (n) => 0.01 * n),
       "fn:load#widths": {
         area: "function",
-        tiers: Object.fromEntries(TIERS.map((n) => [tierName(n), widthEntry(n, 0.0001 * n * n)])),
+        tiers: Object.fromEntries(
+          TIERS.map((n) => [formatTierName(n), getWidthEntry(n, 0.0001 * n * n)]),
+        ),
       },
       "fn:load#size": {
         area: "function",
         tiers: {
-          n5: entry(5, 1, { inputs: { size: 5 }, held: { item: 80, widths: 4 } }),
+          n5: getEntry(5, 1, { inputs: { size: 5 }, held: { item: 80, widths: 4 } }),
           n10: {
             id: "x",
             status: "failed",
@@ -484,11 +532,11 @@ describe("renderReport -- a function that depends on more than one variable", ()
       },
     }
     const analysis = analyze({ suite, results, tiers: TIERS })
-    const text = renderReport({ metadata: metadata(suite), results, analysis }, suite)
+    const text = renderReport({ metadata: getMetadata(suite), results, analysis }, suite)
     await expect(text).toMatchFileSnapshot("./__snapshots__/benchmark-report-multi-variable.snap")
-    expect(text).toContain("##### Varying `widths`")
+    expect(text).toContain("#### Varying widths")
     expect(text).toContain("**Expected: O(n²).**")
     expect(text).toContain("| `load` | widths | O(n²) | O(n²) | ✅ matches |")
-    expect(text).toContain("`load` (varying size): only 1 size size gave a usable measurement")
+    expect(text).toContain("`load` (varying size): only 1 size gave a usable measurement")
   })
 })

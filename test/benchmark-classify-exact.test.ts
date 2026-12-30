@@ -4,24 +4,24 @@ import {
   buildSizeSeries,
   classifyGroup,
   detectComplexityShift,
-  discardedTiers,
+  getDiscardedTiers,
   estimateGrowthExponent,
-  fitGrowth,
-  inputTotal,
-  snapExponentToClass,
+  getFitGrowth,
+  getInputTotal,
+  getSnapExponentToClass,
 } from "../scripts/benchmark/classify-complexity.mjs"
 import { estimateCost, formatUsd, validateTiers } from "../scripts/benchmark/kit/index.mjs"
 
-const tier = (size: number, medianMs: number) => ({ medianMs, inputs: { items: size } })
-const ladder = (f: (n: number) => number, sizes = [10, 20, 40, 80, 160]) =>
-  Object.fromEntries(sizes.map((n) => [`n${String(n)}`, tier(n, f(n))]))
+const getTier = (size: number, medianMs: number) => ({ medianMs, inputs: { items: size } })
+const getLadder = (f: (n: number) => number, sizes = [10, 20, 40, 80, 160]) =>
+  Object.fromEntries(sizes.map((n) => [`n${String(n)}`, getTier(n, f(n))]))
 
-describe("inputTotal()", () => {
+describe("getInputTotal()", () => {
   it("sums the finite numbers, whatever the keys", () => {
-    expect(inputTotal({ a: 1, b: 2.5 })).toBe(3.5)
-    expect(inputTotal({ a: 4 })).toBe(4)
+    expect(getInputTotal({ a: 1, b: 2.5 })).toBe(3.5)
+    expect(getInputTotal({ a: 4 })).toBe(4)
     expect(
-      inputTotal({
+      getInputTotal({
         a: 1,
         b: "2",
         c: null,
@@ -35,7 +35,8 @@ describe("inputTotal()", () => {
 
   it("is undefined when there is nothing to sum", () => {
     for (const bad of [undefined, null, 0, "", 5, "text", [], {}, { a: "x" }, { a: Number.NaN }]) {
-      expect(inputTotal(bad as never), String(bad)).toBeUndefined()
+      // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+      expect(getInputTotal(bad), String(bad)).toBeUndefined()
     }
   })
 })
@@ -43,20 +44,20 @@ describe("inputTotal()", () => {
 describe("buildSizeSeries()", () => {
   it("orders tiers by size and keeps only usable ones", () => {
     const series = buildSizeSeries({
-      big: tier(100, 5),
-      small: tier(10, 1),
-      zeroSize: tier(0, 1),
-      negativeSize: tier(-5, 1),
+      big: getTier(100, 5),
+      small: getTier(10, 1),
+      zeroSize: getTier(0, 1),
+      negativeSize: getTier(-5, 1),
       noInputs: { medianMs: 1 },
-      zeroTime: tier(20, 0),
-      negativeTime: tier(20, -1),
-      nanTime: tier(20, Number.NaN),
-      infiniteTime: tier(20, Number.POSITIVE_INFINITY),
+      zeroTime: getTier(20, 0),
+      negativeTime: getTier(20, -1),
+      nanTime: getTier(20, Number.NaN),
+      infiniteTime: getTier(20, Number.POSITIVE_INFINITY),
       textTime: { medianMs: "5" as unknown as number, inputs: { items: 20 } },
       noTime: { inputs: { items: 20 } },
       nothing: undefined,
       nullish: null as never,
-      mid: tier(50, 2),
+      mid: getTier(50, 2),
     })
     expect(series).toEqual([
       { tier: "small", size: 10, medianMs: 1 },
@@ -66,18 +67,18 @@ describe("buildSizeSeries()", () => {
   })
 
   it("is empty for nothing", () => {
-    expect(buildSizeSeries(undefined as never)).toEqual([])
+    expect(buildSizeSeries(undefined)).toEqual([])
     expect(buildSizeSeries({})).toEqual([])
   })
 })
 
 describe("estimateGrowthExponent()", () => {
   it("is the least-squares slope of log time against log size", () => {
-    const points = (f: (n: number) => number) =>
+    const getPoints = (f: (n: number) => number) =>
       [10, 20, 40].map((size) => ({ size, medianMs: f(size) }))
-    expect(estimateGrowthExponent(points((n) => n * 2))).toBeCloseTo(1, 12)
-    expect(estimateGrowthExponent(points((n) => n * n))).toBeCloseTo(2, 12)
-    expect(estimateGrowthExponent(points(() => 7))).toBeCloseTo(0, 12)
+    expect(estimateGrowthExponent(getPoints((n) => n * 2))).toBeCloseTo(1, 12)
+    expect(estimateGrowthExponent(getPoints((n) => n * n))).toBeCloseTo(2, 12)
+    expect(estimateGrowthExponent(getPoints(() => 7))).toBeCloseTo(0, 12)
     expect(
       estimateGrowthExponent([
         { size: 10, medianMs: 1 },
@@ -87,9 +88,11 @@ describe("estimateGrowthExponent()", () => {
   })
 
   it("is null when there is no slope to fit", () => {
-    expect(estimateGrowthExponent(undefined as never)).toBeNull()
-    expect(estimateGrowthExponent(null as never)).toBeNull()
-    expect(estimateGrowthExponent("ab" as never)).toBeNull()
+    expect(estimateGrowthExponent(undefined)).toBeNull()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(estimateGrowthExponent(null)).toBeNull()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(estimateGrowthExponent("ab")).toBeNull()
     expect(estimateGrowthExponent([])).toBeNull()
     expect(estimateGrowthExponent([{ size: 10, medianMs: 1 }])).toBeNull()
     expect(
@@ -101,58 +104,58 @@ describe("estimateGrowthExponent()", () => {
   })
 })
 
-describe("fitGrowth()", () => {
-  const series = (f: (n: number) => number, sizes: number[]) =>
+describe("getFitGrowth()", () => {
+  const getSeries = (f: (n: number) => number, sizes: number[]) =>
     sizes.map((size) => ({ size, medianMs: f(size) }))
 
   it("fits the largest FIT_WINDOW sizes of a long ladder, and all of a short one", () => {
     expect(FIT_WINDOW).toBe(5)
     // Fixed overhead dominates the small end; only the large end is linear.
-    const long = series((n) => (n < 100 ? 100 : n), [1, 2, 4, 8, 16, 32, 64, 128, 256, 512])
-    const fit = fitGrowth(long)
+    const long = getSeries((n) => (n < 100 ? 100 : n), [1, 2, 4, 8, 16, 32, 64, 128, 256, 512])
+    const fit = getFitGrowth(long)
     expect(fit?.points).toBe(5)
     expect(fit?.exponent).toBeGreaterThan(0.5)
-    const exactlyWindow = fitGrowth(series((n) => n, [1, 2, 3, 4, 5]))
+    const exactlyWindow = getFitGrowth(getSeries((n) => n, [1, 2, 3, 4, 5]))
     expect(exactlyWindow?.points).toBe(5)
-    expect(fitGrowth(series((n) => n, [1, 2, 3, 4, 5, 6]))?.points).toBe(5)
-    expect(fitGrowth(series((n) => n, [1, 2, 3]))?.points).toBe(3)
-    expect(fitGrowth(series((n) => n, [1, 2]))?.points).toBe(2)
+    expect(getFitGrowth(getSeries((n) => n, [1, 2, 3, 4, 5, 6]))?.points).toBe(5)
+    expect(getFitGrowth(getSeries((n) => n, [1, 2, 3]))?.points).toBe(3)
+    expect(getFitGrowth(getSeries((n) => n, [1, 2]))?.points).toBe(2)
   })
 
   it("says how well a power law fits", () => {
-    const perfect = fitGrowth(series((n) => n ** 2, [10, 20, 40, 80]))
+    const perfect = getFitGrowth(getSeries((n) => n ** 2, [10, 20, 40, 80]))
     expect(perfect?.rSquared).toBeCloseTo(1, 12)
     expect(perfect?.exponent).toBeCloseTo(2, 12)
-    const bumpy = fitGrowth([
+    const bumpy = getFitGrowth([
       { size: 10, medianMs: 10 },
       { size: 20, medianMs: 1 },
       { size: 40, medianMs: 10 },
       { size: 80, medianMs: 1 },
     ])
     expect(bumpy?.rSquared).toBeLessThan(0.5)
-    expect(fitGrowth(series(() => 5, [10, 20, 40]))?.rSquared).toBe(1)
+    expect(getFitGrowth(getSeries(() => 5, [10, 20, 40]))?.rSquared).toBe(1)
   })
 
   it("calls a group flat only when its slowest tier is under 1.5 times its fastest", () => {
-    const withRatio = (ratio: number) =>
-      fitGrowth([
+    const wrapWithRatio = (ratio: number) =>
+      getFitGrowth([
         { size: 10, medianMs: 1 },
         { size: 20, medianMs: ratio },
         { size: 40, medianMs: 1 },
       ])
-    expect(withRatio(1.4)?.flat).toBe(true)
-    expect(withRatio(1.5)?.flat).toBe(false)
-    expect(withRatio(1.6)?.flat).toBe(false)
-    expect(withRatio(1)?.flat).toBe(true)
+    expect(wrapWithRatio(1.4)?.flat).toBe(true)
+    expect(wrapWithRatio(1.5)?.flat).toBe(false)
+    expect(wrapWithRatio(1.6)?.flat).toBe(false)
+    expect(wrapWithRatio(1)?.flat).toBe(true)
   })
 
   it("is null when no slope exists", () => {
-    expect(fitGrowth([{ size: 10, medianMs: 1 }])).toBeNull()
-    expect(fitGrowth([])).toBeNull()
+    expect(getFitGrowth([{ size: 10, medianMs: 1 }])).toBeNull()
+    expect(getFitGrowth([])).toBeNull()
   })
 })
 
-describe("snapExponentToClass()", () => {
+describe("getSnapExponentToClass()", () => {
   it("picks the nearest anchor", () => {
     const expected: [number, string][] = [
       [-1, "constant"],
@@ -172,26 +175,26 @@ describe("snapExponentToClass()", () => {
       [10, "cubic-or-worse"],
     ]
     for (const [exponent, expectedClass] of expected)
-      expect(snapExponentToClass(exponent), String(exponent)).toBe(expectedClass)
+      expect(getSnapExponentToClass(exponent), String(exponent)).toBe(expectedClass)
   })
 
   it("breaks an exact tie towards the cheaper class", () => {
-    expect(snapExponentToClass(0.15)).toBe("constant")
-    expect(snapExponentToClass(2.5)).toBe("quadratic")
+    expect(getSnapExponentToClass(0.15)).toBe("constant")
+    expect(getSnapExponentToClass(2.5)).toBe("quadratic")
   })
 })
 
 describe("classifyGroup()", () => {
   it("classifies a clean ladder with its fit", () => {
-    expect(classifyGroup(ladder((n) => n * 0.1))).toMatchObject({
+    expect(classifyGroup(getLadder((n) => n * 0.1))).toMatchObject({
       complexityClass: "linear",
       points: 5,
       rSquared: 1,
     })
-    expect(classifyGroup(ladder((n) => n * n * 0.01))).toMatchObject({
+    expect(classifyGroup(getLadder((n) => n * n * 0.01))).toMatchObject({
       complexityClass: "quadratic",
     })
-    expect(classifyGroup(ladder(() => 5))).toMatchObject({
+    expect(classifyGroup(getLadder(() => 5))).toMatchObject({
       complexityClass: "constant",
       exponent: 0,
       rSquared: 1,
@@ -199,10 +202,10 @@ describe("classifyGroup()", () => {
   })
 
   it("says why each tier that could not be used was left out", () => {
-    expect(discardedTiers(undefined)).toEqual([])
-    expect(discardedTiers({})).toEqual([])
+    expect(getDiscardedTiers(undefined)).toEqual([])
+    expect(getDiscardedTiers({})).toEqual([])
     expect(
-      discardedTiers({
+      getDiscardedTiers({
         ok: { medianMs: 1, inputs: { n: 10 } },
         none: { medianMs: 1 },
         nothing: undefined,
@@ -237,7 +240,7 @@ describe("classifyGroup()", () => {
       reason: "insufficient-data",
       discarded: [],
     })
-    expect(classifyGroup({ a: tier(10, 1) })).toEqual({
+    expect(classifyGroup({ a: getTier(10, 1) })).toEqual({
       complexityClass: null,
       exponent: null,
       points: 1,
@@ -260,11 +263,11 @@ describe("classifyGroup()", () => {
 
   it("gives no class to a group that moves but not along a power law", () => {
     const stepped = classifyGroup({
-      a: tier(10, 1),
-      b: tier(20, 1),
-      c: tier(40, 1),
-      d: tier(80, 100),
-      e: tier(160, 100),
+      a: getTier(10, 1),
+      b: getTier(20, 1),
+      c: getTier(40, 1),
+      d: getTier(80, 100),
+      e: getTier(160, 100),
     })
     expect(stepped.complexityClass).toBeNull()
     expect(stepped.reason).toBe("poor-fit")
@@ -274,11 +277,11 @@ describe("classifyGroup()", () => {
 
   it("still classifies a nearly flat group that fits badly", () => {
     const wobble = classifyGroup({
-      a: tier(10, 1),
-      b: tier(20, 1.2),
-      c: tier(40, 1),
-      d: tier(80, 1.2),
-      e: tier(160, 1),
+      a: getTier(10, 1),
+      b: getTier(20, 1.2),
+      c: getTier(40, 1),
+      d: getTier(80, 1.2),
+      e: getTier(160, 1),
     })
     expect(wobble.complexityClass).not.toBeNull()
     expect(wobble.reason).toBeUndefined()
@@ -286,9 +289,9 @@ describe("classifyGroup()", () => {
 })
 
 describe("detectComplexityShift()", () => {
-  const linear = ladder((n) => n * 0.1)
-  const quadratic = ladder((n) => n * n * 0.01)
-  const constant = ladder(() => 5)
+  const linear = getLadder((n) => n * 0.1)
+  const quadratic = getLadder((n) => n * n * 0.01)
+  const constant = getLadder(() => 5)
 
   it("flags a change of class when both sides classified", () => {
     expect(detectComplexityShift(linear, quadratic)).toMatchObject({
@@ -305,7 +308,7 @@ describe("detectComplexityShift()", () => {
   })
 
   it("never flags a shift when either side could not be classified", () => {
-    const unclassified = { a: tier(10, 1) }
+    const unclassified = { a: getTier(10, 1) }
     expect(detectComplexityShift(linear, unclassified)).toMatchObject({
       shifted: false,
       previousClass: "linear",
@@ -317,11 +320,11 @@ describe("detectComplexityShift()", () => {
       currentClass: "linear",
     })
     expect(detectComplexityShift(unclassified, unclassified).shifted).toBe(false)
-    expect(detectComplexityShift(undefined as never, linear)).toMatchObject({
+    expect(detectComplexityShift(undefined, linear)).toMatchObject({
       shifted: false,
       previousClass: null,
     })
-    expect(detectComplexityShift(linear, undefined as never)).toMatchObject({
+    expect(detectComplexityShift(linear, undefined)).toMatchObject({
       shifted: false,
       currentClass: null,
     })
@@ -372,23 +375,38 @@ describe("validateTiers()", () => {
   })
 
   it("asks for at least four", () => {
-    const fewer = "tiers must list at least 4 sizes, or the growth rate (big-O) cannot be estimated"
+    const fewer =
+      "tiers must list at least 4 sizes, or the growth rate (big-O) cannot be estimated. Add more sizes"
     expect(validateTiers([1, 2, 3])).toEqual([fewer])
     expect(validateTiers([])).toEqual([fewer])
-    expect(validateTiers(undefined as never)).toEqual([fewer])
-    expect(validateTiers("1234" as never)).toEqual([fewer])
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(validateTiers(undefined)).toEqual([fewer])
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(validateTiers("1234")).toEqual([fewer])
   })
 
   it("asks for positive integers, strictly ascending", () => {
     expect(validateTiers([1, 2, 3, 0])).toEqual([
-      "tiers must all be positive integers",
-      "tiers must be strictly ascending",
+      "tiers must all be positive integers. Replace the others with positive integers",
+      "tiers must be strictly ascending. Sort them and remove duplicates",
     ])
-    expect(validateTiers([1, 2, 3.5, 4])).toEqual(["tiers must all be positive integers"])
-    expect(validateTiers([-1, 2, 3, 4])).toEqual(["tiers must all be positive integers"])
-    expect(validateTiers([1, 2, 2, 4])).toEqual(["tiers must be strictly ascending"])
-    expect(validateTiers([1, 3, 2, 4])).toEqual(["tiers must be strictly ascending"])
-    expect(validateTiers([4, 3, 2, 1])).toEqual(["tiers must be strictly ascending"])
-    expect(validateTiers([1, 2, 3, 3])).toEqual(["tiers must be strictly ascending"])
+    expect(validateTiers([1, 2, 3.5, 4])).toEqual([
+      "tiers must all be positive integers. Replace the others with positive integers",
+    ])
+    expect(validateTiers([-1, 2, 3, 4])).toEqual([
+      "tiers must all be positive integers. Replace the others with positive integers",
+    ])
+    expect(validateTiers([1, 2, 2, 4])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
+    expect(validateTiers([1, 3, 2, 4])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
+    expect(validateTiers([4, 3, 2, 1])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
+    expect(validateTiers([1, 2, 3, 3])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
   })
 })

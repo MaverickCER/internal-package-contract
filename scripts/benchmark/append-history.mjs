@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Appends one compact entry from a results.json to a package's benchmark history file.
 //
 //   node append-history.mjs <results.json> <history.json> [--commit <sha>] [--pr <number>]
@@ -16,9 +18,10 @@
 
 import fs from "node:fs/promises"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
-import { inputTotal } from "./classify-complexity.mjs"
-import { readJson, resultsToMeasurements } from "./lib/results.mjs"
+import { getInputTotal } from "./classify-complexity.mjs"
+import { readJson, getResultsToMeasurements } from "./lib/results.mjs"
+import { writeFileAtomicAsync } from "../write-file-atomic.mjs"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 /**
  * History schema v2: each tier measurement in `entries[].measurements.<group>.<tier>`
@@ -29,7 +32,7 @@ import { readJson, resultsToMeasurements } from "./lib/results.mjs"
  *
  * `unitsPerSecond` is a schema-v2 generalization of env-cap's `variablesPerSecond`. That figure
  * divided `inputs.variables` by time. It means nothing for a group whose `inputs` has no
- * `variables` key, such as every data-cap group. `unitsPerSecond` divides the generic `inputTotal`
+ * `variables` key, such as every data-cap group. `unitsPerSecond` divides the generic `getInputTotal`
  * the complexity classifier uses by elapsed seconds. Each tier then gets one "how much size, how
  * fast" figure, computed the same way whatever a consumer's `inputs` object contains.
  */
@@ -45,11 +48,11 @@ const USAGE =
 export function parseAppendArgs(argv) {
   const parsed = { positional: [] }
   const items = argv[Symbol.iterator]()
-  const value = () => items.next().value
+  const getValue = () => items.next().value
   for (const arg of items) {
-    if (arg === "--commit") parsed.commit = value()
+    if (arg === "--commit") parsed.commit = getValue()
     else if (arg === "--pr") {
-      const number = Number(value())
+      const number = Number(getValue())
       if (Number.isInteger(number) && number > 0) parsed.pullRequest = number
     } else parsed.positional.push(arg)
   }
@@ -64,7 +67,7 @@ export function parseAppendArgs(argv) {
  * @returns {object} the compact tier entry.
  */
 function summarizeTier(measurement) {
-  const size = inputTotal(measurement.inputs)
+  const size = getInputTotal(measurement.inputs)
   return {
     medianMs: measurement.medianMs,
     ...(measurement.inputs ? { inputs: measurement.inputs } : {}),
@@ -91,7 +94,7 @@ function summarizeTier(measurement) {
  */
 export function buildEntry(results, { commit, pullRequest }) {
   const measurements = Object.fromEntries(
-    Object.entries(resultsToMeasurements(results)).map(([group, tiers]) => [
+    Object.entries(getResultsToMeasurements(results)).map(([group, tiers]) => [
       group,
       Object.fromEntries(
         Object.entries(tiers).map(([tier, entry]) => [tier, summarizeTier(entry)]),
@@ -153,7 +156,7 @@ export async function run(argv, io) {
   appendEntry(history, buildEntry(results, { commit, pullRequest }))
 
   await fs.mkdir(path.dirname(historyPath), { recursive: true })
-  await fs.writeFile(historyPath, `${JSON.stringify(history, null, 2)}\n`)
+  await writeFileAtomicAsync(historyPath, `${JSON.stringify(history, null, 2)}\n`)
   io.log(
     `[append-history] appended entry to ${historyPath} (${String(history.entries.length)} total, schema v${String(HISTORY_SCHEMA_VERSION)})`,
   )
@@ -161,7 +164,7 @@ export async function run(argv, io) {
 }
 
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression, LogicalOperator, ObjectLiteral: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (getIsEntryPoint(import.meta.url)) {
   run(process.argv.slice(2), { log: console.log, error: console.error })
     .then((code) => {
       process.exitCode = code

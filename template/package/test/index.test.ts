@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { packageName } from "../src/index.js"
+import { getPackageName } from "../src/index.js"
 
-describe("packageName", () => {
+describe("getPackageName", () => {
   it("names the package", () => {
-    expect(packageName()).toBe("{{name}}")
+    expect(getPackageName()).toBe("{{name}}")
   })
 })

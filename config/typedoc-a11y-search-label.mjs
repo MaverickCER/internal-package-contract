@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // TypeDoc plugin: gives the default HTML theme's search input a real accessible name.
 //
 // TypeDoc's own bundled default theme renders the search box as
@@ -21,7 +23,7 @@
 // Dependency-free (only the `typedoc` peer this plugin runs inside): dev tooling,
 // never shipped. Resolves against whichever consuming repo's own installed
 // `typedoc` is running this plugin (standard Node module resolution walks up from
-// this file's location under the consumer's node_modules/internal-package-contract/,
+// this file's location under the consumer's node_modules/@maverickcer/internal-package-contract/,
 // finding the consumer's own node_modules/typedoc): this package deliberately
 // does not declare `typedoc` as its own dependency.
 import { JSX } from "typedoc"
@@ -51,7 +53,29 @@ const LABEL_SCRIPT = [
   "new MutationObserver(fixSummaryLinks).observe(document.body, { childList: true, subtree: true });",
 ].join("")
 
-/** @param {import("typedoc").Application} app */
+/**
+ * Registers the hook that adds the accessible name to TypeDoc's search box and cleans up its markup.
+ *
+ * @remarks
+ * TypeDoc calls `load` when it lists this file under `plugin`. The function adds one listener to the
+ * `body.end` hook. On every page the listener emits a `<script>` that, in the browser: sets
+ * `aria-label="Search the documentation"` on `#tsd-search-input`; replaces each permalink
+ * `<a class="tsd-anchor-icon">` inside a `<summary>` with an inert `<span>` (and repeats this whenever the
+ * page's DOM changes); and gives a repeated element id a numeric suffix, keeping the first as it is. The
+ * script text is a fixed string with no input from the project being documented. The plugin writes no file
+ * itself; the generated HTML carries the script.
+ *
+ * Importing this module imports `typedoc` from the consuming project's own install, so the import fails
+ * with a module-not-found error when `typedoc` is not installed.
+ * @param {import("typedoc").Application} app - the TypeDoc application the plugin loads into.
+ * @returns {void}
+ * @example
+ * ```json
+ * { "plugin": ["@maverickcer/internal-package-contract/config/typedoc-a11y-search-label"] }
+ * ```
+ * @see `checks/typedoc-config.ts`, the check that fails when this plugin is missing from the effective
+ *   `plugin` list.
+ */
 export function load(app) {
   app.renderer.hooks.on("body.end", () =>
     // A plain string child would come back through TypeDoc's JSX renderer HTML-escaped

@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   ENVIRONMENT_EXCEPTION_SCHEMA,
   ENVIRONMENT_REGISTRY_RELATIVE_PATH,
-  degraded,
-  environmentExceptionId,
-  incompleteFields,
+  judgeDegradation,
+  deriveEnvironmentExceptionId,
+  listIncompleteFields,
 } from "../checks/environment-exceptions.js"
 import type { EnvironmentExceptionRecord } from "../checks/environment-exceptions.js"
 import { validateExceptionRegistry } from "../checks/exception-record.js"
-import { COMPLETE_V2, unexcepted } from "./support.js"
+import { COMPLETE_V2, getUnexcepted } from "./support.js"
 
 let cwd: string
 beforeEach(() => {
@@ -35,9 +35,9 @@ function writeRegistry(records: unknown): void {
   writeFileSync(file, JSON.stringify({ exceptions: records }))
 }
 
-describe("environmentExceptionId()", () => {
+describe("deriveEnvironmentExceptionId()", () => {
   it("is environment:<Check>:<code>", () => {
-    expect(environmentExceptionId("CodeRabbit", "ci")).toBe("environment:CodeRabbit:ci")
+    expect(deriveEnvironmentExceptionId("CodeRabbit", "ci")).toBe("environment:CodeRabbit:ci")
   })
 })
 
@@ -62,56 +62,63 @@ describe("ENVIRONMENT_EXCEPTION_SCHEMA", () => {
   })
 })
 
-describe("incompleteFields()", () => {
+describe("listIncompleteFields()", () => {
   const now = new Date("2026-10-02T00:00:00Z")
   const complete = record() as unknown as EnvironmentExceptionRecord
 
   it("is empty for a complete, unexpired record", () => {
-    expect(incompleteFields(complete, now)).toEqual([])
+    expect(listIncompleteFields(complete, now)).toEqual([])
   })
 
   it("names a blank justification and every blank structured field", () => {
     expect(
-      incompleteFields({ ...complete, justification: " ", ruleBroken: "", revisitWhen: "  " }, now),
+      listIncompleteFields(
+        { ...complete, justification: " ", ruleBroken: "", revisitWhen: "  " },
+        now,
+      ),
     ).toEqual(["justification", "ruleBroken", "revisitWhen"])
   })
 
   it("treats a legacy record with none of the structured fields as incomplete", () => {
     const legacy = { id: complete.id, version: 1, justification: "j", check: "C", code: "c" }
-    expect(incompleteFields(legacy as EnvironmentExceptionRecord, now)).toHaveLength(6)
+    expect(listIncompleteFields(legacy as EnvironmentExceptionRecord, now)).toHaveLength(6)
   })
 
   it("names an expired record", () => {
-    expect(incompleteFields({ ...complete, expires: "2026-10-01" }, now)).toEqual([
+    expect(listIncompleteFields({ ...complete, expires: "2026-10-01" }, now)).toEqual([
       "expires (2026-10-01 has passed)",
     ])
   })
 })
 
-describe("degraded()", () => {
-  const baseInput = () => ({ check: "CodeRabbit", code: "ci", rationale: "no CLI in CI", cwd })
+describe("judgeDegradation()", () => {
+  const getBaseInput = () => ({ check: "CodeRabbit", code: "ci", rationale: "no CLI in CI", cwd })
 
   it("is an unexcepted warn when there is no registry at all", async () => {
-    expect(await degraded(baseInput())).toEqual({
+    expect(await judgeDegradation(getBaseInput())).toEqual({
       outcome: "warn",
-      rationale: unexcepted("environment:CodeRabbit:ci", "no CLI in CI"),
+      rationale: getUnexcepted("environment:CodeRabbit:ci", "no CLI in CI"),
     })
   })
 
   it("is an accepted warn when a complete record covers it", async () => {
     writeRegistry([record()])
-    expect(await degraded(baseInput())).toEqual({
+    expect(await judgeDegradation(getBaseInput())).toEqual({
       outcome: "warn",
-      rationale: "Not evaluated (accepted by environment:CodeRabbit:ci): no CLI in CI",
+      rationale:
+        "Not evaluated (accepted by environment:CodeRabbit:ci): no CLI in CI Delete the record when the cause is fixed.",
     })
   })
 
   it("stays unexcepted, naming what is missing, when the record is incomplete or expired", async () => {
     writeRegistry([record({ residualRisk: "" })])
-    const incomplete = await degraded(baseInput())
+    const incomplete = await judgeDegradation(getBaseInput())
     expect(incomplete.rationale).toContain("environment:CodeRabbit:ci (missing: residualRisk)")
     writeRegistry([record({ expires: "2020-01-01" })])
-    const expired = await degraded({ ...baseInput(), now: new Date("2026-10-02T00:00:00Z") })
+    const expired = await judgeDegradation({
+      ...getBaseInput(),
+      now: new Date("2026-10-02T00:00:00Z"),
+    })
     expect(expired.rationale).toContain("missing: expires (2020-01-01 has passed)")
   })
 
@@ -123,7 +130,7 @@ describe("degraded()", () => {
         code: "https://a.test",
       }),
     ])
-    const result = await degraded({
+    const result = await judgeDegradation({
       check: "DocsLinks",
       codes: ["https://a.test", "https://b.test"],
       rationale: "2 links unreachable",
@@ -143,27 +150,27 @@ describe("degraded()", () => {
         code: "https://b.test",
       }),
     ])
-    const accepted = await degraded({
+    const accepted = await judgeDegradation({
       check: "DocsLinks",
       codes: ["https://a.test", "https://b.test"],
       rationale: "2 links unreachable",
       cwd,
     })
     expect(accepted.rationale).toBe(
-      "Not evaluated (accepted by environment:DocsLinks:https://a.test, environment:DocsLinks:https://b.test): 2 links unreachable",
+      "Not evaluated (accepted by environment:DocsLinks:https://a.test, environment:DocsLinks:https://b.test): 2 links unreachable Delete the record when the cause is fixed.",
     )
   })
 
   it("fails, naming the problem, when the registry itself is malformed", async () => {
     writeRegistry([{ id: "wrong", version: 2 }])
-    const result = await degraded(baseInput())
+    const result = await judgeDegradation(getBaseInput())
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(`${ENVIRONMENT_REGISTRY_RELATIVE_PATH} failed to load`)
   })
 
   it("accepts nothing to degrade over (no codes) as accepted", async () => {
-    expect((await degraded({ check: "X", rationale: "r", cwd })).rationale).toBe(
-      "Not evaluated (accepted by ): r",
+    expect((await judgeDegradation({ check: "X", rationale: "r", cwd })).rationale).toBe(
+      "Not evaluated (accepted by ): r Delete the record when the cause is fixed.",
     )
   })
 })

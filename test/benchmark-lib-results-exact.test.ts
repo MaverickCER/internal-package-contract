@@ -4,10 +4,10 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   collectEntries,
-  latestHistoryEntry,
-  primaryMedianMs,
+  getLatestHistoryEntry,
+  getPrimaryMedianMs,
   readJson,
-  resultsToMeasurements,
+  getResultsToMeasurements,
   tryReadJson,
 } from "../scripts/benchmark/lib/results.mjs"
 
@@ -17,19 +17,21 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-describe("primaryMedianMs", () => {
+describe("getPrimaryMedianMs", () => {
   it("prefers totalMs, then a durationMs object, and gives up on anything else", () => {
-    expect(primaryMedianMs({ totalMs: { medianMs: 3 }, durationMs: { medianMs: 9 } })).toBe(3)
-    expect(primaryMedianMs({ totalMs: { medianMs: 0 } })).toBe(0)
-    expect(primaryMedianMs({ durationMs: { medianMs: 9 } })).toBe(9)
-    expect(primaryMedianMs({ durationMs: { medianMs: 0 } })).toBe(0)
-    expect(primaryMedianMs({ totalMs: {}, durationMs: { medianMs: 9 } })).toBe(9)
-    expect(primaryMedianMs({ durationMs: {} })).toBeUndefined()
-    expect(primaryMedianMs({ durationMs: 5 })).toBeUndefined()
-    expect(primaryMedianMs({ durationMs: null } as never)).toBeUndefined()
-    expect(primaryMedianMs({ durationMs: "5" } as never)).toBeUndefined()
-    expect(primaryMedianMs({})).toBeUndefined()
-    expect(primaryMedianMs(undefined)).toBeUndefined()
+    expect(getPrimaryMedianMs({ totalMs: { medianMs: 3 }, durationMs: { medianMs: 9 } })).toBe(3)
+    expect(getPrimaryMedianMs({ totalMs: { medianMs: 0 } })).toBe(0)
+    expect(getPrimaryMedianMs({ durationMs: { medianMs: 9 } })).toBe(9)
+    expect(getPrimaryMedianMs({ durationMs: { medianMs: 0 } })).toBe(0)
+    expect(getPrimaryMedianMs({ totalMs: {}, durationMs: { medianMs: 9 } })).toBe(9)
+    expect(getPrimaryMedianMs({ durationMs: {} })).toBeUndefined()
+    expect(getPrimaryMedianMs({ durationMs: 5 })).toBeUndefined()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(getPrimaryMedianMs({ durationMs: null })).toBeUndefined()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(getPrimaryMedianMs({ durationMs: "5" })).toBeUndefined()
+    expect(getPrimaryMedianMs({})).toBeUndefined()
+    expect(getPrimaryMedianMs(undefined)).toBeUndefined()
   })
 })
 
@@ -57,15 +59,16 @@ describe("reading json", () => {
   })
 })
 
-describe("collectEntries and resultsToMeasurements", () => {
+describe("collectEntries and getResultsToMeasurements", () => {
   it("flattens every tier of every benchmark, tolerating no results or no tiers", () => {
     expect(collectEntries(undefined)).toEqual([])
     expect(collectEntries({})).toEqual([])
     expect(collectEntries({ results: { a: {} } })).toEqual([])
     expect(
       collectEntries({
+        // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
         results: { a: { tiers: { t: { x: 1 } } }, b: { tiers: { u: 2, v: 3 } } },
-      } as never),
+      }),
     ).toEqual([
       { name: "a", tier: "t", entry: { x: 1 } },
       { name: "b", tier: "u", entry: 2 },
@@ -75,14 +78,16 @@ describe("collectEntries and resultsToMeasurements", () => {
 
   it("keeps completed tiers that have a median, carrying object inputs through and nothing else", () => {
     expect(
-      resultsToMeasurements({
+      getResultsToMeasurements({
         results: {
           g: {
             tiers: {
               ok: { status: "completed", durationMs: { medianMs: 1 }, inputs: { n: 5 } },
               noInputs: { status: "completed", durationMs: { medianMs: 2 } },
               emptyInputs: { status: "completed", durationMs: { medianMs: 3 }, inputs: {} },
+              // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
               nullInputs: { status: "completed", durationMs: { medianMs: 4 }, inputs: null },
+              // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
               stringInputs: { status: "completed", durationMs: { medianMs: 5 }, inputs: "n" },
               failed: { status: "failed", durationMs: { medianMs: 6 } },
               noMedian: { status: "completed" },
@@ -91,7 +96,7 @@ describe("collectEntries and resultsToMeasurements", () => {
           },
           empty: { tiers: { failed: { status: "failed" } } },
         },
-      } as never),
+      }),
     ).toEqual({
       g: {
         ok: { medianMs: 1, inputs: { n: 5 } },
@@ -105,14 +110,31 @@ describe("collectEntries and resultsToMeasurements", () => {
   })
 })
 
-describe("latestHistoryEntry", () => {
+describe("getLatestHistoryEntry", () => {
   it("is the last entry, or undefined when there is none to be had", () => {
-    expect(latestHistoryEntry({ entries: [{ a: 1 }, { b: 2 }] } as never)).toEqual({ b: 2 })
-    expect(latestHistoryEntry({ entries: [] })).toBeUndefined()
-    expect(latestHistoryEntry({ entries: "abc" } as never)).toBeUndefined()
-    expect(latestHistoryEntry({ entries: { 0: 1 } } as never)).toBeUndefined()
-    expect(latestHistoryEntry({})).toBeUndefined()
-    expect(latestHistoryEntry(null)).toBeUndefined()
-    expect(latestHistoryEntry(undefined)).toBeUndefined()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(getLatestHistoryEntry({ entries: [{ a: 1 }, { b: 2 }] })).toEqual({ b: 2 })
+    expect(getLatestHistoryEntry({ entries: [] })).toBeUndefined()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(getLatestHistoryEntry({ entries: "abc" })).toBeUndefined()
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(getLatestHistoryEntry({ entries: { 0: 1 } })).toBeUndefined()
+    expect(getLatestHistoryEntry({})).toBeUndefined()
+    expect(getLatestHistoryEntry(null)).toBeUndefined()
+    expect(getLatestHistoryEntry(undefined)).toBeUndefined()
+  })
+})
+
+describe("getResultsToMeasurements on hostile names", () => {
+  it("keeps a benchmark named __proto__ as its own entry and writes nothing onto Object.prototype", () => {
+    const results = JSON.parse(
+      '{"results":{"__proto__":{"tiers":{"polluted":{"status":"completed","totalMs":{"medianMs":1}}}}}}',
+    ) as never
+    const measurements = getResultsToMeasurements(results) as Record<string, unknown>
+    expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false)
+    expect(Object.keys(measurements)).toEqual(["__proto__"])
+    expect(
+      Object.keys(Object.getOwnPropertyDescriptor(measurements, "__proto__")?.value as object),
+    ).toEqual(["polluted"])
   })
 })

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const MIN_REASON: number
 export type Accounting =
   | { kind: "swept" }

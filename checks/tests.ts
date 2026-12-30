@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `Tests`: the whole Vitest suite passes, with coverage recorded, and every skipped test has a
  * committed reason.
@@ -7,7 +9,7 @@
  * preset reads for the verdict. When a test was skipped, also
  * `.repo-contract/exceptions/skipped-tests.json`.
  *
- * Fails as the preset does, on a failing test or a run with no tests. Fails when the report was not
+ * Fails as the preset does, on a failing test or a run with no tests. Fails on a test left with `.only`. Fails when the report was not
  * written. Fails on a file with a skipped or `todo` test and no complete, unexpired
  * `skipped-test:<file>` record. Fails when that registry cannot be loaded. Never warns. Under
  * `--scope affected` the command names only the affected test files. It passes without running when
@@ -48,14 +50,13 @@ import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import { test as testPreset } from "repo-contract/presets"
-import { incompleteFields } from "./environment-exceptions.js"
-import { isValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
+import { listIncompleteFields } from "./environment-exceptions.js"
+import { getIsValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
-import { narrowedScope } from "./scope.js"
-import { abnormalTermination, combinedOutput } from "./shared.js"
+import { readNarrowedScope } from "./scope.js"
+import { describeAbnormalTermination, combineOutput } from "./shared.js"
 
 const SKIPPED_REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/skipped-tests.json"
-const MAX_LISTED = 20
 
 /** One `.repo-contract/exceptions/skipped-tests.json` record: why the skipped tests of one file are skipped. */
 export interface SkippedTestsRecord extends Partial<ExceptionV2Fields> {
@@ -83,11 +84,11 @@ export const SKIPPED_TESTS_SCHEMA: ExceptionRegistrySchema<SkippedTestsRecord> =
   validateRecord(core: ExceptionRecordCore, raw, index, errors) {
     const at = `exceptions[${String(index)}]`
     const { file } = raw
-    if (!isValidNonEmptyStringField(file, `${at}.file`, errors)) return undefined
+    if (!getIsValidNonEmptyStringField(file, `${at}.file`, errors)) return undefined
     const derived = deriveSkippedTestsId(file)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -95,7 +96,7 @@ export const SKIPPED_TESTS_SCHEMA: ExceptionRegistrySchema<SkippedTestsRecord> =
   },
 }
 
-const skippedRegistrySchema: StandardSchemaV1<unknown, readonly SkippedTestsRecord[]> = {
+const SKIPPED_REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly SkippedTestsRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -126,7 +127,7 @@ interface VitestReport {
  * @returns `file -> { skipped, todo }` for every file with at least one.
  * @internal Exported for direct unit coverage.
  */
-export function skippedByFile(
+export function countSkippedByFile(
   report: VitestReport,
   root: string,
 ): ReadonlyMap<string, { skipped: number; todo: number }> {
@@ -164,18 +165,18 @@ export function skippedByFile(
  * @returns the verdict for the run's skips.
  */
 async function judgeSkips(report: VitestReport, passRationale: string): Promise<PolicyResult> {
-  const skips = skippedByFile(report, process.cwd())
+  const skips = countSkippedByFile(report, process.cwd())
   if (skips.size === 0) return { outcome: "pass", rationale: passRationale }
 
   const loaded = await loadExceptionRegistry({
     path: path.join(process.cwd(), SKIPPED_REGISTRY_RELATIVE_PATH),
-    schema: skippedRegistrySchema,
+    schema: SKIPPED_REGISTRY_SCHEMA,
   })
   if (!loaded.ok) {
     return {
       outcome: "fail",
       rationale: [
-        `Tests: ${SKIPPED_REGISTRY_RELATIVE_PATH} failed to load:`,
+        `Tests: ${SKIPPED_REGISTRY_RELATIVE_PATH} failed to load. Fix each error:`,
         ...loaded.errors.map((error) => `- ${error}`),
       ].join("\n"),
     }
@@ -191,7 +192,7 @@ async function judgeSkips(report: VitestReport, passRationale: string): Promise<
       unexplained.push(`- ${file}: ${what}; add ${id} to ${SKIPPED_REGISTRY_RELATIVE_PATH}`)
       continue
     }
-    const missing = incompleteFields(record, now)
+    const missing = listIncompleteFields(record, now)
     if (missing.length > 0) {
       unexplained.push(`- ${file}: ${what}; ${id} is incomplete (missing: ${missing.join(", ")})`)
     }
@@ -201,11 +202,8 @@ async function judgeSkips(report: VitestReport, passRationale: string): Promise<
     return {
       outcome: "fail",
       rationale: [
-        `Tests: ${String(totalSkipped)} test(s) did not run in ${String(skips.size)} file(s), and ${String(unexplained.length)} file(s) have no complete record of why:`,
-        ...unexplained.slice(0, MAX_LISTED),
-        ...(unexplained.length > MAX_LISTED
-          ? [`...and ${String(unexplained.length - MAX_LISTED)} more.`]
-          : []),
+        `Tests: ${String(totalSkipped)} test(s) did not run in ${String(skips.size)} file(s), and ${String(unexplained.length)} file(s) have no complete record of why. Fix each test, or complete its record:`,
+        ...unexplained,
       ].join("\n"),
     }
   }
@@ -223,11 +221,13 @@ async function judgeSkips(report: VitestReport, passRationale: string): Promise<
 export const VITEST_RESULTS_PATH = "reports/vitest/vitest-report.json"
 
 /** @returns the `Tests` check. */
-export function tests(): CheckDefinitionConfig {
+export function createTestsCheck(): CheckDefinitionConfig {
   return {
     run: [
       "vitest",
       "run",
+      // A `.only` left behind runs one test and calls the suite passed.
+      "--allowOnly=false",
       "--coverage",
       "--coverage.provider=v8",
       "--coverage.reporter=json-summary",
@@ -238,10 +238,10 @@ export function tests(): CheckDefinitionConfig {
     ],
     policy: async (ctx): Promise<PolicyResult> => {
       // A narrowed run with no affected test file runs nothing, and that is the whole answer.
-      if (narrowedScope(ctx)?.tests.length === 0) {
+      if (readNarrowedScope(ctx)?.tests.length === 0) {
         return { outcome: "pass", rationale: "Tests: no test file is affected by this change." }
       }
-      const terminated = abnormalTermination(ctx.result, "Vitest")
+      const terminated = describeAbnormalTermination(ctx.result, "Vitest")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       let report: VitestReport
@@ -255,10 +255,10 @@ export function tests(): CheckDefinitionConfig {
           await readFile(path.join(process.cwd(), VITEST_RESULTS_PATH), "utf8"),
         ) as VitestReport
       } catch {
-        const tail = combinedOutput(ctx.result).slice(-3000)
+        const tail = combineOutput(ctx.result).slice(-3000)
         return {
           outcome: "fail",
-          rationale: `Tests: Vitest did not produce ${VITEST_RESULTS_PATH}.${tail ? `\n${tail}` : ""}`,
+          rationale: `Tests: Vitest did not produce ${VITEST_RESULTS_PATH}. Run \`npm test\` by hand and fix what it prints.${tail ? `\n${tail}` : ""}`,
         }
       }
       // repo-contract's own `test` preset reads that same file itself, and decides pass or fail.

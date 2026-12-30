@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What this package knows about a consumer's GitHub repository, shared so every reader and writer of a
 // ruleset agrees. It knows which `{ owner, repo }` the `origin` remote names (ssh or https) and which ruleset
 // covers the default branch. It knows which rules and status checks a default branch must require, and how
@@ -10,13 +12,16 @@
 // app id, so a check of the same name from another app cannot satisfy the rule.
 
 import { sync as spawnSync } from "cross-spawn"
+import { existsSync } from "node:fs"
+import path from "node:path"
+import { getIsRepository } from "./spawn-guards.mjs"
 
 const SSH_PATTERN = /^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/
 const HTTPS_PATTERN = /^https:\/\/github\.com\/([^/]+)\/(.+?)(?:\.git)?$/
 
 /**
  * @param {string} [cwd]
- * @returns {{ owner: string, repo: string } | undefined}
+ * @returns {{ owner: string, repo: string } | undefined} the pair, or `undefined` when there is no `origin` GitHub remote or its name is not one GitHub allows.
  */
 export function resolveOwnerRepo(cwd = process.cwd()) {
   const result = spawnSync("git", ["remote", "get-url", "origin"], { cwd })
@@ -26,7 +31,8 @@ export function resolveOwnerRepo(cwd = process.cwd()) {
   const match = SSH_PATTERN.exec(url) ?? HTTPS_PATTERN.exec(url)
   if (!match) return undefined
 
-  return { owner: match[1], repo: match[2] }
+  // The remote is the tree's own configuration; only a name GitHub could have goes into a `gh api` path.
+  return getIsRepository(match[1], match[2]) ? { owner: match[1], repo: match[2] } : undefined
 }
 
 /**
@@ -37,7 +43,7 @@ export function resolveOwnerRepo(cwd = process.cwd()) {
  * @param {string} branch
  * @returns {boolean}
  */
-export function rulesetCoversBranch(ruleset, branch) {
+export function getRulesetCoversBranch(ruleset, branch) {
   const include = ruleset.conditions?.ref_name?.include
   return ["~ALL", "~DEFAULT_BRANCH", `refs/heads/${branch}`].some((ref) => include?.includes(ref))
 }
@@ -59,7 +65,7 @@ export const REQUIRED_STATUS_CHECKS = [
  */
 
 /** @param {string} type @returns {RulesetRule} */
-function defaultRuleFor(type) {
+function getDefaultRuleFor(type) {
   if (type === "pull_request") {
     return {
       type,
@@ -141,9 +147,19 @@ export function mergeRequiredRules(existing) {
   const present = new Set(rules.map((r) => r.type))
   for (const type of REQUIRED_RULE_TYPES) {
     if (!present.has(type)) {
-      rules.push(defaultRuleFor(type))
+      rules.push(getDefaultRuleFor(type))
       changes.push(`add ${type}`)
     }
   }
   return { rules, changes }
+}
+
+/**
+ * @param {string} cwd - the package root.
+ * @returns {boolean} whether a CODEOWNERS file sits where GitHub reads one: the root, `.github/` or `docs/`.
+ */
+export function getHasCodeOwners(cwd) {
+  return ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"].some((file) =>
+    existsSync(path.join(cwd, file)),
+  )
 }

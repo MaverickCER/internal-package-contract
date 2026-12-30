@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { repositoryOwner } from "../scripts/repository-owner.mjs"
+import { getRepositoryOwner } from "../scripts/repository-owner.mjs"
 
-describe("repositoryOwner", () => {
+describe("getRepositoryOwner", () => {
   it("reads the owner from every way a GitHub repository is written", () => {
     for (const written of [
       "https://github.com/Acme/w",
@@ -15,7 +15,7 @@ describe("repositoryOwner", () => {
       { url: "git+https://github.com/Acme/w.git" },
       { type: "git", url: "github:Acme/w" },
     ]) {
-      expect(repositoryOwner(written), JSON.stringify(written)).toBe("Acme")
+      expect(getRepositoryOwner(written), JSON.stringify(written)).toBe("Acme")
     }
   })
 
@@ -34,7 +34,7 @@ describe("repositoryOwner", () => {
       "/w",
       "github:Acme",
     ]) {
-      expect(repositoryOwner(written), JSON.stringify(written)).toBeUndefined()
+      expect(getRepositoryOwner(written), JSON.stringify(written)).toBeUndefined()
     }
   })
 })

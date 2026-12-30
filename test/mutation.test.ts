@@ -7,15 +7,15 @@ import {
   MUTATION_EXCEPTION_SCHEMA,
   describeIgnored,
   extractSpan,
-  fieldValue,
+  getFieldValue,
   formatOffendingMutants,
-  mutation,
+  createMutationCheck,
   resolveMutants,
   truncateSnippet,
 } from "../checks/mutation.js"
 import type { MutantLocation, MutationExceptionRecord, ResolvedMutant } from "../checks/mutation.js"
 import { validateExceptionRegistry } from "../checks/exception-record.js"
-import { BLANK_V2, makeContext, makeResult } from "./support.js"
+import { BLANK_V2, makeContext, makeResult, makeScopedContext } from "./support.js"
 
 /** Mirrors mutation.ts's own private `deriveMutationId` exactly: a registry record's `id` must match this, or the schema validator rejects it as an integrity failure before the policy ever gets to evaluate it. */
 function deriveMutationId(mutant: {
@@ -89,7 +89,7 @@ function writeRegistry(exceptions: readonly unknown[]): void {
 }
 
 describe("extractSpan", () => {
-  const loc = (
+  const getLoc = (
     startLine: number,
     startCol: number,
     endLine: number,
@@ -100,7 +100,7 @@ describe("extractSpan", () => {
   })
 
   it("returns an empty string when source is undefined", () => {
-    expect(extractSpan(undefined, loc(1, 1, 1, 2))).toBe("")
+    expect(extractSpan(undefined, getLoc(1, 1, 1, 2))).toBe("")
   })
 
   it("returns an empty string when location is undefined", () => {
@@ -108,23 +108,23 @@ describe("extractSpan", () => {
   })
 
   it("extracts a single-line span exactly", () => {
-    expect(extractSpan("const x = 1", loc(1, 7, 1, 8))).toBe("x")
+    expect(extractSpan("const x = 1", getLoc(1, 7, 1, 8))).toBe("x")
   })
 
   it("returns an empty string for a single-line span whose line is out of range", () => {
-    expect(extractSpan("only one line", loc(5, 1, 5, 2))).toBe("")
+    expect(extractSpan("only one line", getLoc(5, 1, 5, 2))).toBe("")
   })
 
   it("extracts a multi-line span exactly -- first partial line, whole middle line(s), last partial line", () => {
-    expect(extractSpan("AB\nCD\nEF", loc(1, 2, 3, 2))).toBe("B\nCD\nE")
+    expect(extractSpan("AB\nCD\nEF", getLoc(1, 2, 3, 2))).toBe("B\nCD\nE")
   })
 
   it("treats an out-of-range start line as an empty first line, in an otherwise valid multi-line span", () => {
-    expect(extractSpan("AB\nCD", loc(9, 1, 2, 2))).toBe("\nC")
+    expect(extractSpan("AB\nCD", getLoc(9, 1, 2, 2))).toBe("\nC")
   })
 
   it("treats an out-of-range end line as an empty last line, in an otherwise valid multi-line span", () => {
-    expect(extractSpan("AB\nCD", loc(1, 2, 9, 2))).toBe("B\nCD\n")
+    expect(extractSpan("AB\nCD", getLoc(1, 2, 9, 2))).toBe("B\nCD\n")
   })
 })
 
@@ -146,9 +146,25 @@ describe("resolveMutants", () => {
         },
       },
     })
-    expect(resolved).toEqual([
+    expect(resolved).toStrictEqual([
       { file: "a.ts", status: "Killed", mutator: "", original: "", replacement: "y", line: 0 },
     ])
+  })
+
+  it("carries Stryker's reason only when the report gives one", () => {
+    const resolved = resolveMutants({
+      files: {
+        "a.ts": {
+          source: "x",
+          mutants: [
+            { status: "Timeout", mutatorName: "M", replacement: "y", statusReason: "slow" },
+            { status: "Killed", mutatorName: "M", replacement: "y" },
+          ],
+        },
+      },
+    })
+    expect(resolved.map((mutant) => Object.hasOwn(mutant, "reason"))).toStrictEqual([true, false])
+    expect(resolved[0]?.reason).toBe("slow")
   })
 
   it("defaults a mutant's replacement to '' when absent", () => {
@@ -160,8 +176,37 @@ describe("resolveMutants", () => {
         },
       },
     })
-    expect(resolved).toEqual([
+    expect(resolved).toStrictEqual([
       { file: "a.ts", status: "Killed", mutator: "M", original: "", replacement: "", line: 0 },
+    ])
+  })
+
+  it("carries Stryker's statusReason as reason, and leaves the key out when there is none", () => {
+    const resolved = resolveMutants({
+      files: {
+        "a.ts": {
+          source: "x",
+          mutants: [
+            {
+              status: "Timeout",
+              mutatorName: "M",
+              replacement: "y",
+              statusReason: "Hit limit reached (9/8)",
+            },
+          ],
+        },
+      },
+    })
+    expect(resolved).toEqual([
+      {
+        file: "a.ts",
+        status: "Timeout",
+        mutator: "M",
+        original: "",
+        replacement: "y",
+        line: 0,
+        reason: "Hit limit reached (9/8)",
+      },
     ])
   })
 
@@ -197,7 +242,7 @@ describe("resolveMutants", () => {
   })
 })
 
-describe("fieldValue", () => {
+describe("getFieldValue", () => {
   const record: MutationExceptionRecord = {
     id: "mutation:a.ts:M:abc123def456",
     version: 1,
@@ -209,15 +254,15 @@ describe("fieldValue", () => {
   }
 
   it("reads a real string field", () => {
-    expect(fieldValue(record, "file")).toBe("a.ts")
+    expect(getFieldValue(record, "file")).toBe("a.ts")
   })
 
   it("falls back to '' for a non-string field (e.g. the numeric version)", () => {
-    expect(fieldValue(record, "version")).toBe("")
+    expect(getFieldValue(record, "version")).toBe("")
   })
 
   it("falls back to '' for a requirement naming a key the record doesn't have at all", () => {
-    expect(fieldValue(record, "doesNotExist")).toBe("")
+    expect(getFieldValue(record, "doesNotExist")).toBe("")
   })
 })
 
@@ -248,7 +293,7 @@ describe("truncateSnippet", () => {
 })
 
 describe("formatOffendingMutants", () => {
-  function offender(overrides: Partial<ResolvedMutant> = {}): ResolvedMutant {
+  function getOffender(overrides: Partial<ResolvedMutant> = {}): ResolvedMutant {
     return {
       file: "a.ts",
       status: "Survived",
@@ -262,16 +307,30 @@ describe("formatOffendingMutants", () => {
 
   it("renders one line per offender in the documented format", () => {
     const result = formatOffendingMutants([
-      offender({ file: "src/a.ts", line: 12, status: "Survived", mutator: "EqualityOperator" }),
+      getOffender({ file: "src/a.ts", line: 12, status: "Survived", mutator: "EqualityOperator" }),
     ])
     expect(result).toBe('- src/a.ts:12 [Survived EqualityOperator] "x" -> "y"')
   })
 
+  it("names why a Timeout timed out, as Stryker gives it, so a hit limit reads apart from a slow run", () => {
+    expect(
+      formatOffendingMutants([
+        getOffender({ status: "Timeout", reason: "Hit limit reached (5001/5000)" }),
+        getOffender({ status: "Timeout" }),
+        getOffender({ status: "Survived", reason: "ignored for a survivor" }),
+      ]).split("\n"),
+    ).toEqual([
+      '- a.ts:1 [Timeout M] "x" -> "y" (Hit limit reached (5001/5000))',
+      '- a.ts:1 [Timeout M] "x" -> "y" (Stryker gave no reason)',
+      '- a.ts:1 [Survived M] "x" -> "y"',
+    ])
+  })
+
   it("renders every offender in order when under the cap", () => {
     const offenders = [
-      offender({ file: "a.ts", line: 1 }),
-      offender({ file: "b.ts", line: 2 }),
-      offender({ file: "c.ts", line: 3 }),
+      getOffender({ file: "a.ts", line: 1 }),
+      getOffender({ file: "b.ts", line: 2 }),
+      getOffender({ file: "c.ts", line: 3 }),
     ]
     const lines = formatOffendingMutants(offenders).split("\n")
     expect(lines).toHaveLength(3)
@@ -282,22 +341,19 @@ describe("formatOffendingMutants", () => {
 
   it("truncates each offender's original/replacement snippet", () => {
     const long = "y".repeat(90)
-    const result = formatOffendingMutants([offender({ original: long, replacement: long })])
+    const result = formatOffendingMutants([getOffender({ original: long, replacement: long })])
     expect(result).toContain(`"${"y".repeat(80)}…" -> "${"y".repeat(80)}…"`)
   })
 
-  it("lists at most MAX_LISTED_OFFENDERS (25) individually, appending a summary line for the rest", () => {
-    const offenders = Array.from({ length: 30 }, (_, i) => offender({ file: `f${String(i)}.ts` }))
+  it("lists every offender, however many there are", () => {
+    const offenders = Array.from({ length: 300 }, (_, i) =>
+      getOffender({ file: `f${String(i)}.ts` }),
+    )
     const lines = formatOffendingMutants(offenders).split("\n")
-    expect(lines).toHaveLength(26)
-    expect(lines[25]).toBe("... and 5 more.")
-  })
-
-  it("appends no summary line when the offender count is exactly at the cap", () => {
-    const offenders = Array.from({ length: 25 }, (_, i) => offender({ file: `f${String(i)}.ts` }))
-    const lines = formatOffendingMutants(offenders).split("\n")
-    expect(lines).toHaveLength(25)
-    expect(lines.every((l) => !l.startsWith("..."))).toBe(true)
+    expect(lines).toHaveLength(300)
+    expect(lines.map((line) => /^- (f\d+\.ts):/u.exec(line)?.[1])).toEqual(
+      offenders.map((offender) => offender.file),
+    )
   })
 
   it("returns an empty string for no offenders", () => {
@@ -305,16 +361,16 @@ describe("formatOffendingMutants", () => {
   })
 })
 
-describe("mutation()", () => {
+describe("createMutationCheck({})", () => {
   it("fails when Stryker itself terminated abnormally", async () => {
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult({ status: "timed_out" })))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("Stryker did not run to completion")
   })
 
   it("fails when Stryker produced no mutation.json", async () => {
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("did not produce reports/mutation/mutation.json")
@@ -323,7 +379,7 @@ describe("mutation()", () => {
   it("never treats a run that printed the old 'skipped' notice as a skipped mutation run", async () => {
     // A package cannot satisfy the contract by omitting a stryker.config.*: the runner no longer
     // skips, so there is no skip marker to recognise and the absent report is a plain failure.
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(
       makeContext(
         makeResult({
@@ -361,7 +417,7 @@ describe("mutation()", () => {
       },
     })
     writeRegistry([])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck({}).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("score 100.00%")
     expect(result.rationale).toContain(
@@ -371,11 +427,12 @@ describe("mutation()", () => {
 
   it("fails when Stryker's report contains 0 valid mutants", async () => {
     writeReport({ files: {} })
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Mutation: Stryker report contains 0 valid mutants.",
+      rationale:
+        "Mutation: Stryker report contains 0 valid mutants. Run `internal-package-contract mutation` and fix what it prints.",
     })
   })
 
@@ -391,7 +448,7 @@ describe("mutation()", () => {
         },
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
@@ -400,7 +457,7 @@ describe("mutation()", () => {
   })
 
   it("wires run to the run-mutation.mjs wrapper with the bundled stryker fallback config", () => {
-    const run = mutation().run as string[]
+    const run = createMutationCheck({}).run as string[]
     expect(run[0]).toBe("node")
     expect(run).toContain("--fallback-config")
     expect(run.at(-1)).toContain("stryker.config.mjs")
@@ -418,7 +475,7 @@ describe("mutation()", () => {
         },
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("killed 0, timeout 1")
@@ -445,7 +502,7 @@ describe("mutation()", () => {
         },
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("1 survived")
@@ -481,7 +538,7 @@ describe("mutation()", () => {
         },
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("1 no-coverage")
@@ -497,7 +554,7 @@ describe("mutation()", () => {
       "utf8",
     )
     writeReport(makeReport("a.ts", "x", []))
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("failed to load")
@@ -516,12 +573,14 @@ describe("mutation()", () => {
       "utf8",
     )
     writeReport(makeReport("a.ts", "x", []))
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     const lines = result.rationale.split("\n")
     expect(lines.length).toBeGreaterThanOrEqual(3)
-    expect(lines[0]).toBe("Mutation: .repo-contract/exceptions/mutation.json failed to load:")
+    expect(lines[0]).toBe(
+      "Mutation: .repo-contract/exceptions/mutation.json failed to load. Fix each error:",
+    )
   })
 
   it("suppresses a Survived mutant whose registry record matches it exactly (file+mutator+original+replacement)", async () => {
@@ -563,7 +622,7 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("1 known Stryker false positive excluded")
@@ -617,7 +676,7 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("survived 0")
@@ -654,7 +713,7 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("is missing justification")
@@ -688,7 +747,7 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("no longer matches any mutant in the report")
@@ -722,12 +781,12 @@ describe("mutation()", () => {
       },
       { id: deriveMutationId(staleRecord), version: 1, justification: "stale one", ...staleRecord },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "Mutation: .repo-contract/exceptions/mutation.json has 2 problem(s):",
+        "Mutation: .repo-contract/exceptions/mutation.json has 2 problem(s). Complete or remove each record:",
         `- ${deriveMutationId(insufficientRecord)} is missing justification. Fill those fields in .repo-contract/exceptions/mutation.json.`,
         `- ${deriveMutationId(staleRecord)}: a.ts [NumberLiteral] "1" -> "2" no longer matches any mutant in the report; the surrounding code likely changed.`,
       ].join("\n"),
@@ -762,24 +821,25 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).not.toContain("known Stryker false positive")
   })
 
   it("fails, with the exact stock message and no extra tail text, when Stryker produced no output at all alongside the missing report", async () => {
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Mutation: Stryker did not produce reports/mutation/mutation.json.",
+      rationale:
+        "Mutation: Stryker did not produce reports/mutation/mutation.json. Run `internal-package-contract mutation` to see why.",
     })
   })
 
   it("truncates a long Stryker output tail to exactly the last 3000 characters when the report file is missing", async () => {
     const longOutput = "a".repeat(3500) + "END"
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult({ stdout: longOutput })))
     const tail = result.rationale.split("\n").at(-1) ?? ""
     expect(tail.length).toBe(3000)
@@ -824,7 +884,7 @@ describe("mutation()", () => {
         replacement: "X",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("1 known Stryker false positive excluded")
@@ -849,7 +909,7 @@ describe("mutation()", () => {
         },
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("survived 1")
@@ -876,13 +936,13 @@ describe("mutation()", () => {
         },
       },
     })
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("survived 1")
   })
 
-  describe("matchesRecord requires file, mutator, original, AND replacement to all match", () => {
+  describe("getMatchesRecord requires file, mutator, original, AND replacement to all match", () => {
     const survivedMutant = {
       status: "Survived",
       mutatorName: "M",
@@ -905,7 +965,7 @@ describe("mutation()", () => {
         writeRegistry([
           { id: deriveMutationId(record), version: 1, justification: "attempted match", ...record },
         ])
-        const check = mutation()
+        const check = createMutationCheck({})
         const result = await check.policy(makeContext(makeResult()))
         expect(result.outcome).toBe("fail")
         expect(result.rationale).toContain("no longer matches any mutant in the report")
@@ -955,7 +1015,7 @@ describe("mutation()", () => {
         original: "x",
         replacement: "y",
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.rationale).toContain("file must be a non-empty string")
       expect(result.rationale).not.toContain("mutator must be")
     })
@@ -970,7 +1030,7 @@ describe("mutation()", () => {
         original: "x",
         replacement: "y",
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.rationale).toContain("file must be a non-empty string")
     })
 
@@ -984,7 +1044,7 @@ describe("mutation()", () => {
         original: "x",
         replacement: "y",
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.rationale).toContain("mutator must be a non-empty string")
       expect(result.rationale).not.toContain("file must be")
     })
@@ -999,7 +1059,7 @@ describe("mutation()", () => {
         original: 0,
         replacement: "y",
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.rationale).toContain("original must be a non-empty string")
       expect(result.rationale).not.toContain("mutator must be")
     })
@@ -1014,7 +1074,7 @@ describe("mutation()", () => {
         original: "x",
         replacement: 0,
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.rationale).toContain("replacement must be a string")
       expect(result.rationale).not.toContain("original must be")
     })
@@ -1045,7 +1105,7 @@ describe("mutation()", () => {
         justification: "empty replacement is valid",
         ...record,
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.outcome).toBe("pass")
     })
 
@@ -1059,14 +1119,14 @@ describe("mutation()", () => {
         original: "x",
         replacement: "y",
       })
-      const result = await mutation().policy(makeContext(makeResult()))
+      const result = await createMutationCheck({}).policy(makeContext(makeResult()))
       expect(result.outcome).toBe("fail")
       expect(result.rationale).toContain("does not match the id derived from its own")
     })
   })
 
   it("computes killed+runtimeErrors+compileErrors as detected, timeout excluded, and detected+survived+noCoverage+timeout as valid -- not any sign-flipped variant", async () => {
-    const mk = (status: string, i: number) => ({
+    const getMk = (status: string, i: number) => ({
       status,
       mutatorName: "M",
       replacement: String(i),
@@ -1075,17 +1135,17 @@ describe("mutation()", () => {
     })
     writeReport(
       makeReport("a.ts", "01234567", [
-        mk("Killed", 0),
-        mk("Killed", 1),
-        mk("Killed", 2),
-        mk("RuntimeError", 3),
-        mk("CompileError", 4),
-        mk("Timeout", 5),
-        mk("Survived", 6),
-        mk("NoCoverage", 7),
+        getMk("Killed", 0),
+        getMk("Killed", 1),
+        getMk("Killed", 2),
+        getMk("RuntimeError", 3),
+        getMk("CompileError", 4),
+        getMk("Timeout", 5),
+        getMk("Survived", 6),
+        getMk("NoCoverage", 7),
       ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     // detected = killed(3) + runtimeErrors(1) + compileErrors(1) = 5 (timeout
     // excluded, unlike killed/runtimeError/compileError). valid = detected(5)
@@ -1098,7 +1158,7 @@ describe("mutation()", () => {
   })
 
   it("fails even at a very high score when exactly one mutant survives -- zero-tolerance, not a threshold", async () => {
-    const mk = (status: string, i: number) => ({
+    const getMk = (status: string, i: number) => ({
       status,
       mutatorName: "M",
       replacement: String(i),
@@ -1109,10 +1169,10 @@ describe("mutation()", () => {
       makeReport(
         "a.ts",
         "x".repeat(100),
-        [...Array(99).keys()].map((i) => mk("Killed", i)).concat([mk("Survived", 99)]),
+        [...Array(99).keys()].map((i) => getMk("Killed", i)).concat([getMk("Survived", 99)]),
       ),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     // 99 killed, 1 survived -> score 99.00%, still a hard fail.
     expect(result.outcome).toBe("fail")
@@ -1120,7 +1180,7 @@ describe("mutation()", () => {
   })
 
   it("passes even at a low score when survived/noCoverage/timeout are all zero -- runtime/compile errors count as detected", async () => {
-    const mk = (status: string, i: number) => ({
+    const getMk = (status: string, i: number) => ({
       status,
       mutatorName: "M",
       replacement: String(i),
@@ -1128,9 +1188,13 @@ describe("mutation()", () => {
       end: { line: 1, column: i + 2 },
     })
     writeReport(
-      makeReport("a.ts", "0123", [mk("Killed", 0), mk("RuntimeError", 1), mk("CompileError", 2)]),
+      makeReport("a.ts", "0123", [
+        getMk("Killed", 0),
+        getMk("RuntimeError", 1),
+        getMk("CompileError", 2),
+      ]),
     )
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("score 100.00%")
@@ -1164,7 +1228,7 @@ describe("mutation()", () => {
         replacement: "true",
       },
     ])
-    const check = mutation()
+    const check = createMutationCheck({})
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
@@ -1175,7 +1239,7 @@ describe("mutation()", () => {
 })
 
 describe("describeIgnored()", () => {
-  const mutant = (file: string, status: string) => ({
+  const getMutant = (file: string, status: string) => ({
     file,
     status,
     mutator: "M",
@@ -1185,33 +1249,34 @@ describe("describeIgnored()", () => {
   })
 
   it("is empty when nothing was ignored", () => {
-    expect(describeIgnored([mutant("a.ts", "Killed"), mutant("b.ts", "Survived")])).toBe("")
+    expect(describeIgnored([getMutant("a.ts", "Killed"), getMutant("b.ts", "Survived")])).toBe("")
     expect(describeIgnored([])).toBe("")
   })
 
   it("totals the ignored mutants and names the files holding the most, ties by name", () => {
     const mutants = [
-      ...Array.from({ length: 3 }, () => mutant("big.ts", "Ignored")),
-      mutant("b.ts", "Ignored"),
-      mutant("a.ts", "Ignored"),
-      mutant("a.ts", "Killed"),
+      ...Array.from({ length: 3 }, () => getMutant("big.ts", "Ignored")),
+      getMutant("b.ts", "Ignored"),
+      getMutant("a.ts", "Ignored"),
+      getMutant("a.ts", "Killed"),
     ]
     expect(describeIgnored(mutants)).toBe(
       "; 5 ignored by Stryker disable comments or ignoreStatic (big.ts 3, a.ts 1, b.ts 1)",
     )
   })
 
-  it("lists at most five files and counts the rest", () => {
-    const mutants = ["a", "b", "c", "d", "e", "f", "g"].map((f) => mutant(`${f}.ts`, "Ignored"))
+  it("names every file holding ignored mutants, however many there are", () => {
+    const names = Array.from({ length: 40 }, (_, i) => `f${String(i).padStart(2, "0")}.ts`)
+    const mutants = names.map((name) => getMutant(name, "Ignored"))
     expect(describeIgnored(mutants)).toBe(
-      "; 7 ignored by Stryker disable comments or ignoreStatic (a.ts 1, b.ts 1, c.ts 1, d.ts 1, e.ts 1, +2 more file(s))",
+      `; 40 ignored by Stryker disable comments or ignoreStatic (${names.map((name) => `${name} 1`).join(", ")})`,
     )
   })
 })
 
-describe("mutation() -- wiring", () => {
+describe("createMutationCheck({}) -- wiring", () => {
   it("runs the bundled runner script, which exists, with the bundled baseline as its fallback config", () => {
-    const run = mutation().run as readonly string[]
+    const run = createMutationCheck({}).run as readonly string[]
     expect(run[0]).toBe("node")
     expect(existsSync(run[1] as string)).toBe(true)
     expect(path.basename(run[1] as string)).toBe("run-mutation.mjs")
@@ -1260,13 +1325,18 @@ describe("MUTATION_EXCEPTION_SCHEMA", () => {
     const result = validate({ ...record(), [field]: value })
     expect(result.ok).toBe(false)
     if (!result.ok) {
-      expect(result.errors).toEqual([`exceptions[0].${field} must be a non-empty string.`])
+      expect(result.errors).toEqual([
+        `exceptions[0].${field} must be a non-empty string. Write one.`,
+      ])
     }
   })
 
   it("rejects a non-string replacement", () => {
     const result = validate({ ...record(), replacement: 7 })
-    expect(result).toEqual({ ok: false, errors: ["exceptions[0].replacement must be a string."] })
+    expect(result).toEqual({
+      ok: false,
+      errors: ["exceptions[0].replacement must be a string. Write one."],
+    })
   })
 
   it("reports every invalid field of one record, not just the first", () => {
@@ -1282,7 +1352,7 @@ describe("MUTATION_EXCEPTION_SCHEMA", () => {
   })
 })
 
-describe("mutation() -- an insufficient record", () => {
+describe("createMutationCheck({}) -- an insufficient record", () => {
   it("names the record and exactly which fields are missing, and where to fill them in", async () => {
     const source = "const x = true\n"
     writeReport(
@@ -1304,18 +1374,18 @@ describe("mutation() -- an insufficient record", () => {
     }
     const id = deriveMutationId(identity)
     writeRegistry([{ id, version: 1, justification: "", ...identity }])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck({}).policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "Mutation: .repo-contract/exceptions/mutation.json has 1 problem(s):",
+        "Mutation: .repo-contract/exceptions/mutation.json has 1 problem(s). Complete or remove each record:",
         `- ${id} is missing justification. Fill those fields in .repo-contract/exceptions/mutation.json.`,
       ].join("\n"),
     })
   })
 })
 
-describe("mutation() -- a blank version 2 record", () => {
+describe("createMutationCheck({}) -- a blank version 2 record", () => {
   it("lists every missing field, comma-separated", async () => {
     const source = "const x = true\n"
     writeReport(
@@ -1337,31 +1407,15 @@ describe("mutation() -- a blank version 2 record", () => {
     }
     const id = deriveMutationId(identity)
     writeRegistry([{ id, version: 2, justification: "", ...BLANK_V2, ...identity }])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck({}).policy(makeContext(makeResult()))
     expect(result.rationale).toContain(
       "is missing justification, ruleBroken, attempted, constraint, whyPreferable, residualRisk, revisitWhen. Fill those fields",
     )
   })
 })
 
-describe("describeIgnored() -- the file-list boundary", () => {
-  it("does not claim more files when exactly the listed maximum hold ignored mutants", () => {
-    const mutants = ["a", "b", "c", "d", "e"].map((f) => ({
-      file: `${f}.ts`,
-      status: "Ignored",
-      mutator: "M",
-      original: "o",
-      replacement: "r",
-      line: 1,
-    }))
-    expect(describeIgnored(mutants)).toBe(
-      "; 5 ignored by Stryker disable comments or ignoreStatic (a.ts 1, b.ts 1, c.ts 1, d.ts 1, e.ts 1)",
-    )
-  })
-})
-
-describe("mutation() -- a narrowed run", () => {
-  const narrowed = (mutate: string[]) => ({
+describe("createMutationCheck({}) -- a narrowed run", () => {
+  const getNarrowed = (mutate: string[]) => ({
     scope: {
       schemaVersion: 1 as const,
       scope: "affected" as const,
@@ -1374,10 +1428,10 @@ describe("mutation() -- a narrowed run", () => {
   })
 
   it("passes without a report when no source is affected, saying nothing was mutated", async () => {
-    const result = await mutation().policy({
+    const result = await createMutationCheck({}).policy({
       ...makeContext(makeResult()),
-      ...narrowed([]),
-    } as never)
+      ...getNarrowed([]),
+    })
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Mutation: no source file is affected by this change, so nothing was mutated.",
@@ -1397,10 +1451,10 @@ describe("mutation() -- a narrowed run", () => {
       ]),
     )
     writeRegistry([])
-    const result = await mutation().policy({
+    const result = await createMutationCheck({}).policy({
       ...makeContext(makeResult()),
-      ...narrowed(["a.ts"]),
-    } as never)
+      ...getNarrowed(["a.ts"]),
+    })
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("1 survived")
   })
@@ -1431,12 +1485,12 @@ describe("mutation() -- a narrowed run", () => {
         ...elsewhere,
       },
     ])
-    const narrowedResult = await mutation().policy({
+    const narrowedResult = await createMutationCheck({}).policy({
       ...makeContext(makeResult()),
-      ...narrowed(["a.ts"]),
-    } as never)
+      ...getNarrowed(["a.ts"]),
+    })
     expect(narrowedResult.outcome).toBe("pass")
-    const full = await mutation().policy(makeContext(makeResult()))
+    const full = await createMutationCheck({}).policy(makeContext(makeResult()))
     expect(full.outcome).toBe("fail")
     expect(full.rationale).toContain("no longer matches any mutant in the report")
   })
@@ -1455,16 +1509,16 @@ describe("mutation() -- a narrowed run", () => {
     )
     const record = { file: "a.ts", mutator: "NumberLiteral", original: "1", replacement: "0" }
     writeRegistry([{ id: deriveMutationId(record), version: 1, justification: "", ...record }])
-    const result = await mutation().policy({
+    const result = await createMutationCheck({}).policy({
       ...makeContext(makeResult()),
-      ...narrowed(["a.ts"]),
-    } as never)
+      ...getNarrowed(["a.ts"]),
+    })
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("is missing justification")
   })
 })
 
-describe("mutation() -- one shard of a sharded run", () => {
+describe("createMutationCheck({}) -- one shard of a sharded run", () => {
   const killedA = makeReport("a.ts", "const x = 1", [
     {
       status: "Killed",
@@ -1489,29 +1543,26 @@ describe("mutation() -- one shard of a sharded run", () => {
         ...elsewhere,
       },
     ])
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
 
   it("names the shard it judged, so a log cannot be mistaken for the whole package", async () => {
-    vi.stubEnv("IPC_MUTATION_SHARD", "2/5")
+    const env = { IPC_MUTATION_SHARD: "2/5" }
     writeReport(killedA)
     writeRegistry([])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toMatch(/^Mutation \(shard 2\/5\): score 100\.00%/)
   })
 
   it("does not call a record for a mutant in another shard stale, since only the merged run can say so", async () => {
-    vi.stubEnv("IPC_MUTATION_SHARD", "1/2")
+    const env = { IPC_MUTATION_SHARD: "1/2" }
     writeReport(killedA)
     recordElsewhere()
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("pass")
   })
 
   it("judges a survivor in its own shard exactly as a full run does", async () => {
-    vi.stubEnv("IPC_MUTATION_SHARD", "1/2")
+    const env = { IPC_MUTATION_SHARD: "1/2" }
     writeReport(
       makeReport("a.ts", "const x = 1", [
         {
@@ -1524,23 +1575,23 @@ describe("mutation() -- one shard of a sharded run", () => {
       ]),
     )
     writeRegistry([])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toMatch(/^Mutation \(shard 1\/2\): score/)
     expect(result.rationale).toContain("1 survived")
   })
 
   it("is a full run again when the variable is empty", async () => {
-    vi.stubEnv("IPC_MUTATION_SHARD", "")
+    const env = { IPC_MUTATION_SHARD: "" }
     writeReport(killedA)
     recordElsewhere()
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("no longer matches any mutant in the report")
   })
 })
 
-describe("mutation() -- a report adopted from a sharded run (IPC_MUTATION_REPORT)", () => {
+describe("createMutationCheck({}) -- a report adopted from a sharded run (IPC_MUTATION_REPORT)", () => {
   const survivor = makeReport("a.ts", "const x = 1", [
     {
       status: "Survived",
@@ -1556,22 +1607,19 @@ describe("mutation() -- a report adopted from a sharded run (IPC_MUTATION_REPORT
     original: "false",
     replacement: "true",
   }
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
 
   it("fails on an unsuppressed survivor in the adopted report, exactly as a full run does", async () => {
-    vi.stubEnv("IPC_MUTATION_REPORT", "merged/mutation.json")
+    const env = { IPC_MUTATION_REPORT: "merged/mutation.json" }
     writeReport(survivor)
     writeRegistry([])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toMatch(/^Mutation: score/)
     expect(result.rationale).toContain("1 survived")
   })
 
   it("calls a record that matches nothing in the merged report stale, since the merged report is the whole run", async () => {
-    vi.stubEnv("IPC_MUTATION_REPORT", "merged/mutation.json")
+    const env = { IPC_MUTATION_REPORT: "merged/mutation.json" }
     writeReport(
       makeReport("a.ts", "const x = 1", [
         {
@@ -1591,46 +1639,44 @@ describe("mutation() -- a report adopted from a sharded run (IPC_MUTATION_REPORT
         ...elsewhere,
       },
     ])
-    const result = await mutation().policy(makeContext(makeResult()))
+    const result = await createMutationCheck(env).policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("no longer matches any mutant in the report")
   })
 
   it("does not pass a change that affects no source just because a report was named", async () => {
-    vi.stubEnv("IPC_MUTATION_REPORT", "merged/mutation.json")
-    const result = await mutation().policy({
-      ...makeContext(makeResult()),
-      scope: {
-        schemaVersion: 1 as const,
-        scope: "affected" as const,
+    const env = { IPC_MUTATION_REPORT: "merged/mutation.json" }
+    const result = await createMutationCheck(env).policy(
+      makeScopedContext(makeResult(), {
+        schemaVersion: 1,
+        scope: "affected",
         reason: "r",
         changedFiles: [],
         tests: [],
         sources: [],
         mutate: [],
-      },
-    } as never)
+      }),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale:
-        "Mutation: IPC_MUTATION_REPORT names a report, but no source file is affected by this change, so there is nothing to judge it against.",
+        "Mutation: IPC_MUTATION_REPORT names a report, but no source file is affected by this change, so there is nothing to judge it against. Remove IPC_MUTATION_REPORT from the environment, or change a source file.",
     })
   })
 
   it("still passes a change that affects no source when no report is named", async () => {
-    vi.stubEnv("IPC_MUTATION_REPORT", "")
-    const result = await mutation().policy({
-      ...makeContext(makeResult()),
-      scope: {
-        schemaVersion: 1 as const,
-        scope: "affected" as const,
+    const env = { IPC_MUTATION_REPORT: "" }
+    const result = await createMutationCheck(env).policy(
+      makeScopedContext(makeResult(), {
+        schemaVersion: 1,
+        scope: "affected",
         reason: "r",
         changedFiles: [],
         tests: [],
         sources: [],
         mutate: [],
-      },
-    } as never)
+      }),
+    )
     expect(result.outcome).toBe("pass")
   })
 })

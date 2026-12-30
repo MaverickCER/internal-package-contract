@@ -1,0 +1,19 @@
+{
+  "exceptions": [
+    {
+      "id": "benchmark-complexity:performance-checks:parse:linear",
+      "version": 2,
+      "justification": "Accepted.",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "suite": "performance-checks",
+      "group": "parse",
+      "to": "linear"
+    }
+  ]
+}

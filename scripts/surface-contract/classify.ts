@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * How a change to a package's non-TypeScript surface is judged for SemVer. That surface is the `--help`
  * text and exit code of each CLI and of each command it lists, and the JSON Schemas it exports. It is
@@ -83,7 +85,7 @@ const NAME_MAP_KEYS = new Set([
   "dependentSchemas",
 ])
 
-const isScalar = (value: unknown): boolean =>
+const getIsScalar = (value: unknown): boolean =>
   value === null || ["string", "number", "boolean"].includes(typeof value)
 
 /**
@@ -97,14 +99,14 @@ export function flattenSchema(schema: unknown): {
   structure: Record<string, string>
   docs: Record<string, string>
 } {
-  const structure: Record<string, string> = {}
+  const structure = Object.create(null) as Record<string, string>
   const docs: Record<string, string> = {}
   const walk = (node: unknown, pointer = "", parentKey?: string): void => {
-    if (isScalar(node)) {
+    if (getIsScalar(node)) {
       structure[pointer] = JSON.stringify(node)
     } else if (Array.isArray(node)) {
       if (node.length === 0) structure[pointer] = "[]"
-      else if (node.every(isScalar)) {
+      else if (node.every(getIsScalar)) {
         for (const member of node) structure[`${pointer}#${JSON.stringify(member)}`] = ""
       } else node.forEach((item, index) => walk(item, `${pointer}/${String(index)}`, parentKey))
     } else {
@@ -122,7 +124,7 @@ export function flattenSchema(schema: unknown): {
 }
 
 const FLAG = /(?<![\w-])--[A-Za-z][A-Za-z0-9-]*/g
-const flagsOf = (help: string): Set<string> => new Set([...help.matchAll(FLAG)].map((m) => m[0]))
+const getFlagsOf = (help: string): Set<string> => new Set([...help.matchAll(FLAG)].map((m) => m[0]))
 
 function classifyCommand(
   name: string,
@@ -140,8 +142,8 @@ function classifyCommand(
       explanation: `\`${name} --help\` exited ${String(before.exitCode)}, now ${String(after.exitCode)}.`,
     })
   }
-  const was = flagsOf(before.help)
-  const now = flagsOf(after.help)
+  const was = getFlagsOf(before.help)
+  const now = getFlagsOf(after.help)
   for (const flag of [...was].filter((f) => !now.has(f))) {
     changes.push({
       id: `${id}:${flag}`,
@@ -201,7 +203,7 @@ function classifyCli(name: string, before: CliSurface, after: CliSurface): Surfa
 }
 
 /** Pointers that end at a named property, shortest first: `/properties/a`, `/properties/a/properties/b`. */
-function propertyRoots(pointer: string): string[] {
+function getPropertyRoots(pointer: string): string[] {
   const roots: string[] = []
   pointer.replace(/\/properties\/[^/#]+/g, (match, offset: number) => {
     roots.push(pointer.slice(0, offset + match.length))
@@ -214,7 +216,7 @@ function classifySchema(key: string, before: unknown, after: unknown): SurfaceCh
   const a = flattenSchema(before)
   const b = flattenSchema(after)
   const changes: SurfaceChange[] = []
-  const id = (pointer: string): string => `schema:${key}:${pointer}`
+  const getId = (pointer: string): string => `schema:${key}:${pointer}`
   const reported = new Set<string>()
   const add = (
     pointer: string,
@@ -225,9 +227,9 @@ function classifySchema(key: string, before: unknown, after: unknown): SurfaceCh
   ): void => {
     if (reported.has(`${kind}|${pointer}`)) return
     reported.add(`${kind}|${pointer}`)
-    changes.push({ id: id(pointer), kind, impact, widens, explanation })
+    changes.push({ id: getId(pointer), kind, impact, widens, explanation })
   }
-  const startsWith = (map: Record<string, string>, root: string): boolean =>
+  const getStartsWith = (map: Record<string, string>, root: string): boolean =>
     Object.keys(map).some((p) => p === root || p.startsWith(`${root}/`))
   for (const pointer of new Set([...Object.keys(a.structure), ...Object.keys(b.structure)])) {
     const was = a.structure[pointer]
@@ -245,7 +247,7 @@ function classifySchema(key: string, before: unknown, after: unknown): SurfaceCh
         `${pointer} changed from ${was} to ${now} in ${key}.`,
       )
     } else if (now !== undefined) {
-      const root = propertyRoots(pointer).find((r) => !startsWith(a.structure, r))
+      const root = getPropertyRoots(pointer).find((r) => !getStartsWith(a.structure, r))
       if (hash !== -1) {
         const required = setKey === "required"
         add(
@@ -272,7 +274,7 @@ function classifySchema(key: string, before: unknown, after: unknown): SurfaceCh
           `${pointer} is a new constraint in ${key}.`,
         )
     } else {
-      const root = propertyRoots(pointer).find((r) => !startsWith(b.structure, r))
+      const root = getPropertyRoots(pointer).find((r) => !getStartsWith(b.structure, r))
       if (hash !== -1) {
         const required = setKey === "required"
         add(
@@ -469,7 +471,7 @@ function classifyDocuments(baseline: Surface, current: Surface): SurfaceChange[]
  */
 export function classifySurface(baseline: Surface, current: Surface): SurfaceChange[] {
   const changes: SurfaceChange[] = []
-  const whole = (id: string, kind: string, present: boolean, what: string): void => {
+  const getWhole = (id: string, kind: string, present: boolean, what: string): void => {
     changes.push({
       id,
       kind,
@@ -483,7 +485,7 @@ export function classifySurface(baseline: Surface, current: Surface): SurfaceCha
     const now = current.cli[name]
     if (was && now) changes.push(...classifyCli(name, was, now))
     else
-      whole(
+      getWhole(
         `cli:${name}`,
         now ? "cli-added" : "cli-removed",
         now !== undefined,
@@ -495,7 +497,7 @@ export function classifySurface(baseline: Surface, current: Surface): SurfaceCha
     if (key in baseline.schemas && present)
       changes.push(...classifySchema(key, baseline.schemas[key], current.schemas[key]))
     else
-      whole(
+      getWhole(
         `schema:${key}`,
         present ? "schema-added" : "schema-removed",
         present,
@@ -505,7 +507,7 @@ export function classifySurface(baseline: Surface, current: Surface): SurfaceCha
   if (baseline.action && current.action)
     changes.push(...classifyAction(baseline.action, current.action))
   else if (baseline.action || current.action)
-    whole(
+    getWhole(
       "action",
       current.action ? "action-added" : "action-removed",
       current.action !== null,

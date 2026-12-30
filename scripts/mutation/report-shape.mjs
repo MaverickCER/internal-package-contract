@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a mutation report must look like before anything judges it or builds on it. It has a `files`
 // object with at least one entry, each with a `mutants` array. Each mutant has a status Stryker can
 // report. Anything else is not evidence. The policy would skip a file with `mutants: null` or a

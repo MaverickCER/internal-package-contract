@@ -1,50 +1,66 @@
-# This repository's own release: a version bump, a CHANGELOG entry and a git tag. It never runs
-# `npm publish`, because this package is never published to npm (see README and SECURITY.md). That is
-# why it cannot call release-npm-changesets.yml, the shared release this repository hosts for consumers.
+# This repository's own release: a version bump, a CHANGELOG entry, a git tag and, once the owner turns it on, an
+# npm publish. It cannot call release-npm-changesets.yml, the shared release this repository hosts for consumers,
+# because that one also versions and builds a consumer's package.
 #
 # On every push to main, changesets/action opens or updates the "Version Packages" PR while changesets
 # are pending. It never publishes, since no `publish` input is given. Merging that PR pushes to main
 # again. The tag step then sees a version with no git tag and creates one. It also moves the floating
 # major tag (`v0` while this is 0.x, `v1` from 1.0.0), as release-npm-changesets.yml does. A consumer
 # can then pin `#v0` instead of following `#main`.
+#
+# The tag waits for a passing contract run on the same tree. On a push that run is often still going, since the
+# full contract takes about two hours, so CI calls this workflow again (`workflow_call`, input `tag-only`) once its
+# gates pass on a push to main, and the tag step finds the run then. A called run carries CI's push event and
+# commit. No run of this workflow starts from another run's event, so none checks out code that event names.
+#
+# Two jobs follow a new tag, both off until the repository variable NPM_PUBLISH is `true`. The owner sets it
+# after registering this repository as a trusted publisher on npmjs.com with both workflow filenames,
+# `release.yml` and `ci.yml`: npm checks the calling workflow's name when CI calls this one. A release never goes
+# red before then:
+#
+#   publish     id-token write only. Checks out the tagged commit and publishes it to npm with provenance
+#               through OIDC trusted publishing. No long-lived npm token exists.
+#   verify-npm  Installs the version from the registry into an empty project and runs the command line, so a
+#               version npm does not serve, or one that does not start, turns the run red.
 name: Release
 
 on:
   push:
     branches: [main]
-  # The tag waits for a passing contract run on the same tree. On a push that run is often still going,
-  # since the full contract takes about two hours. So this workflow runs again when CI finishes on a push
-  # to main, and the tag step finds the run then. A version already tagged is left alone.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  # CI calls this once its gates pass on a push to main. A version already tagged is left alone.
+  workflow_call:
+    inputs:
+      tag-only:
+        description: Skip the Version Packages pull request and only tag a version that is ready.
+        type: boolean
+        default: false
 
+# One release at a time on a ref, whether it started from the push or from CI. A queued run waits; none is cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.ref }}
 
 permissions:
-  contents: write
-  pull-requests: write
-  # The contract-run attestation below reads this repository's workflow runs and their jobs.
-  actions: read
+  contents: read
 
 jobs:
   release:
-    # `branches: [main]` above matches the head branch name, which a fork's pull request can also call
-    # `main`. Only a push to this repository's own main may version or tag.
-    if: >-
-      github.event_name == 'push' || (github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+    outputs:
+      # The tag this run created, empty when it created none.
+      new-tag: ${{ steps.tag.outputs.new-tag }}
+    # Only a push to main versions or tags: this workflow's own push trigger, or CI calling it for one.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # The contract-run attestation below reads this repository's workflow runs and their jobs.
+      actions: read
     env:
-      # The commit to version and tag: the pushed commit, or on a CI-finished retry the commit that CI ran
-      # on. On `workflow_run`, `github.sha` is the newest main commit. That may be a later merge.
-      TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      # The commit to version and tag: the pushed commit, which a run CI calls shares with CI's own run.
+      TARGET_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -58,8 +74,8 @@ jobs:
 
       - name: Version Packages PR
         id: changesets
-        # Only on a push: the CI-finished run exists to retry the tag, not to version again.
-        if: github.event_name == 'push'
+        # Only on this workflow's own push run: the run CI calls exists to retry the tag, not to version again.
+        if: github.event_name == 'push' && !inputs.tag-only
         uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
           version: npm run version
@@ -96,9 +112,11 @@ jobs:
         if: steps.version.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          # Passes when `contract` succeeded and `required` either succeeded or is not in the run.
+          # Passes when `contract` succeeded and so did every other gate job in the run: `self-check`, which
+          # waits for `mutation`, and `required` where a run has one. A gate job that is skipped or failed
+          # fails the proof.
           GATES_JQ: >-
-            [.jobs[] | select(.name == "contract" or .name == "required")] as $gates | ($gates | map(select(.name == "contract" and .conclusion == "success")) | length) as $c | ($gates | map(select(.name == "required")) | length) as $r | ($gates | map(select(.name == "required" and .conclusion == "success")) | length) as $ok | if $c > 0 and ($r == 0 or $ok > 0) then "pass" else "no" end
+            [.jobs[] | select(.name == "contract" or .name == "required" or .name == "self-check")] as $gates | ($gates | map(select(.name == "contract" and .conclusion == "success")) | length) as $c | ($gates | map(select(.name != "contract" and .conclusion != "success")) | length) as $bad | if $c > 0 and $bad == 0 then "pass" else "no" end
         run: |
           set -eu
           repo="$GITHUB_REPOSITORY"
@@ -110,20 +128,19 @@ jobs:
             [ -n "$sha" ] || continue
             [ "$(gh api "repos/$repo/commits/$sha" --jq '.commit.tree.sha')" = "$tree" ] || continue
             for run in $(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=50" --jq '.workflow_runs[].id'); do
-              # `contract` must have passed, and so must `required` when the run has one. `required`
-              # aggregates every other gate job (runtime, TypeScript, examples), so a merge past a red one
-              # is not released.
+              # `contract` must have passed, and so must `self-check` and `required` when the run has them.
+              # `self-check` waits for `mutation`, so a merge past a red mutation run is not released.
               verdict=$(gh api "repos/$repo/actions/runs/$run/jobs?per_page=100" --jq "$GATES_JQ")
               if [ "$verdict" = "pass" ]; then
-                echo "contract (and required, where the run has it) passed in run $run on $sha (same tree as $TARGET_SHA)"
+                echo "contract (and its other gate jobs) passed in run $run on $sha (same tree as $TARGET_SHA)"
                 exit 0
               fi
             done
           done
-          echo "::error title=No passing contract run::No workflow run on a commit with this tree finished its \`contract\` job (and its \`required\` job, where it has one) with success. Merge the release through a pull request whose contract check is green."
+          echo "::error title=No passing contract run::No workflow run on a commit with this tree finished its \`contract\` job (and its \`self-check\` and \`required\` jobs, where it has them) with success. Merge the release through a pull request whose contract check is green."
           exit 1
 
-      - name: Tag the released version (no npm publish; private package)
+      - name: Tag the released version
         id: tag
         if: steps.version.outputs.tag != ''
         env:
@@ -143,7 +160,7 @@ jobs:
             echo "new-tag=$VERSION" >> "$GITHUB_OUTPUT"
           fi
 
-      # The GitHub Releases page is the first place many people look for what shipped. This private package
+      # The GitHub Releases page is the first place many people look for what shipped. This package
       # is consumed by tag, so each new tag gets a Release. The notes are that version's section of CHANGELOG.md.
       # The consumers' shared release workflow does the same for what it publishes.
       - name: Create the GitHub Release
@@ -165,3 +182,75 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
+
+  # First-party reference for the requirements below: https://docs.npmjs.com/trusted-publishers, read
+  # 2026-12-23 (raw HTML fetched with curl, SHA-256 29998d81401d871e585b2acd43c20c22ca3c91aae75954188760a593f8d2435f).
+  # It says: "Trusted publishing requires npm CLI version 11.5.1 or later and Node version 22.14.0 or higher", the
+  # workflow needs `id-token: write`, the workflow filename registered on npmjs.com must match exactly (here
+  # `release.yml`), and `repository.url` in package.json must match the GitHub repository.
+  publish:
+    needs: release
+    # Only a run that created a tag, and only once the owner has registered the trusted publisher.
+    if: needs.release.outputs.new-tag != '' && vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Lets npm exchange this run's OpenID Connect token for publish rights; no secret is stored.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.new-tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+
+      # Pinned, not `latest`: this job holds the publishing identity. 11.5.1 is the floor npm documents.
+      - name: Install the pinned npm
+        run: npm install -g npm@11.21.0
+
+      - run: npm ci --ignore-scripts
+
+      # A range that excludes a sibling's latest release gives every consumer a second, older copy of it.
+      - name: Check that each MaverickCER dependency range admits its latest release
+        run: node scripts/check-sibling-ranges.mjs
+
+      - name: Publish to npm with provenance
+        run: npm publish --provenance --access public --ignore-scripts
+
+  verify-npm:
+    needs: [release, publish]
+    if: needs.release.outputs.new-tag != '' && vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+
+      - name: Install the published version into an empty project and run it
+        env:
+          TAG: ${{ needs.release.outputs.new-tag }}
+        run: |
+          set -eu
+          VERSION="${TAG#v}"
+          mkdir "$RUNNER_TEMP/verify" && cd "$RUNNER_TEMP/verify"
+          npm init -y > /dev/null
+          # npm can serve an old package document for a while after a publish, so retry for five minutes.
+          deadline=$((SECONDS + 300))
+          until npm install --ignore-scripts --prefer-online "@maverickcer/internal-package-contract@$VERSION" > install.log 2>&1; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              cat install.log
+              echo "::error::npm does not serve @maverickcer/internal-package-contract@$VERSION five minutes after publishing it. Check the publish job and https://www.npmjs.com/package/@maverickcer/internal-package-contract, then re-run this job."
+              exit 1
+            fi
+            sleep 15
+          done
+          cli="$RUNNER_TEMP/verify/node_modules/.bin/internal-package-contract"
+          "$cli" --help > /dev/null
+          mkdir "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
+          "$cli" init --name verify-demo --dry-run

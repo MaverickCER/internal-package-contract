@@ -1,0 +1,7 @@
+{
+  "requirePlacements": [],
+  "beforeAllChecks": [
+    "test/init-scaffold-health.test.ts:35: throw in beforeAll",
+    "test/init-scaffold-health.test.ts:36: throw in beforeAll"
+  ]
+}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * Reads a package's surface besides its TypeScript API. That is the `--help` of each `package.json`
  * `bin` and of every command that help lists, and the JSON Schemas its `exports` serve. It is also
@@ -19,6 +21,7 @@ import path from "node:path"
 import ts from "typescript"
 import { parse } from "yaml"
 
+import { escapeRegExp } from "../escape-regexp.mjs"
 import type { ActionSurface, CliSurface, Surface } from "./classify.js"
 
 /** Runs one CLI with the given arguments (`--help` alone by default) and reports how it ended and what it printed. */
@@ -34,7 +37,7 @@ export type RunBin = (
  * @param args - What to pass; a command's help is `[command, "--help"]`.
  * @returns The exit code and the help text (stdout, or stderr when stdout is empty).
  */
-export const defaultRunBin: RunBin = (file, cwd, args = ["--help"]) => {
+export const getDefaultRunBin: RunBin = (file, cwd, args = ["--help"]) => {
   const result = spawnSync(process.execPath, [file, ...args], {
     cwd,
     encoding: "utf8",
@@ -58,9 +61,8 @@ const normalizeHelp = (text: string): string =>
  * @returns The command names the help lists, sorted and without repeats.
  * @internal Exported for direct unit coverage.
  */
-export function listedCommands(help: string, bin: string): string[] {
-  const escaped = bin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const line = new RegExp(`^  (?:${escaped} )?([a-z][a-z0-9-]*) {2,}\\S`)
+export function getListedCommands(help: string, bin: string): string[] {
+  const line = new RegExp(`^  (?:${escapeRegExp(bin)} )?([a-z][a-z0-9-]*) {2,}\\S`)
   const names = help.split("\n").flatMap((text) => {
     const match = line.exec(text)
     return match === null ? [] : [match[1] as string]
@@ -74,12 +76,16 @@ async function readJson(file: string): Promise<unknown> {
     file.replaceAll("\\", "/"),
     await readFile(file, "utf8"),
   )
-  if (error !== undefined) throw new Error(`${file} is not readable JSON.`)
+  if (error !== undefined) throw new Error(`${file} is not readable JSON. Fix its syntax.`)
   return config as unknown
 }
 
 /** The JSON files an `exports` entry serves: the file itself, or one per match of a `*` pattern. */
-async function schemaFiles(root: string, key: string, target: string): Promise<[string, string][]> {
+async function getSchemaFiles(
+  root: string,
+  key: string,
+  target: string,
+): Promise<[string, string][]> {
   if (!key.includes("*")) return [[key, target]]
   const slash = target.lastIndexOf("/")
   const dir = target.slice(0, slash + 1)
@@ -106,7 +112,7 @@ async function collectWorkflows(root: string): Promise<Record<string, ActionSurf
   const names = (await readdir(dir).catch(() => [] as string[]))
     .filter((n) => /\.ya?ml$/.test(n))
     .sort()
-  const workflows: Record<string, ActionSurface> = {}
+  const workflows = Object.create(null) as Record<string, ActionSurface>
   for (const name of names) {
     const doc = await readFile(path.join(dir, name), "utf8")
       .then((text) => parse(text) as { on?: unknown } | null)
@@ -118,7 +124,10 @@ async function collectWorkflows(root: string): Promise<Record<string, ActionSurf
       outputs?: Record<string, unknown>
       secrets?: Record<string, { required?: boolean } | null>
     }
-    const inputs: Record<string, { required: boolean; default: string | null }> = {}
+    const inputs = Object.create(null) as Record<
+      string,
+      { required: boolean; default: string | null }
+    >
     for (const [input, spec] of Object.entries(call.inputs ?? {})) {
       inputs[input] = {
         required: spec?.required === true,
@@ -178,7 +187,10 @@ async function collectAction(root: string): Promise<ActionSurface | null> {
     inputs?: Record<string, { required?: boolean; default?: unknown } | null>
     outputs?: Record<string, unknown>
   }
-  const inputs: Record<string, { required: boolean; default: string | null }> = {}
+  const inputs = Object.create(null) as Record<
+    string,
+    { required: boolean; default: string | null }
+  >
   for (const [name, input] of Object.entries(doc.inputs ?? {})) {
     inputs[name] = {
       required: input?.required === true,
@@ -198,7 +210,7 @@ export async function collectSurface(
   root: string,
   options: { runBin?: RunBin } = {},
 ): Promise<Surface> {
-  const runBin = options.runBin ?? defaultRunBin
+  const runBin = options.runBin ?? getDefaultRunBin
   const pkg = (await readJson(path.join(root, "package.json"))) as {
     name: string
     bin?: string | Record<string, string>
@@ -209,7 +221,7 @@ export async function collectSurface(
     typeof pkg.bin === "string"
       ? { [pkg.name.slice(pkg.name.lastIndexOf("/") + 1)]: pkg.bin }
       : (pkg.bin ?? {})
-  const cli: Record<string, CliSurface> = {}
+  const cli = Object.create(null) as Record<string, CliSurface>
   for (const name of Object.keys(bins).sort()) {
     const file = path.join(root, bins[name]!)
     if (!existsSync(file)) {
@@ -219,20 +231,23 @@ export async function collectSurface(
     }
     const { exitCode, stdout } = runBin(file, root)
     const help = normalizeHelp(stdout)
-    const commands: Record<string, { exitCode: number | null; help: string }> = {}
-    for (const command of listedCommands(help, name)) {
+    const commands = Object.create(null) as Record<
+      string,
+      { exitCode: number | null; help: string }
+    >
+    for (const command of getListedCommands(help, name)) {
       const sub = runBin(file, root, [command, "--help"])
       commands[command] = { exitCode: sub.exitCode, help: normalizeHelp(sub.stdout) }
     }
     cli[name] = { exitCode, help, commands }
   }
 
-  const schemas: Record<string, unknown> = {}
+  const schemas = Object.create(null) as Record<string, unknown>
   const exported = Object.entries(pkg.exports ?? {})
   for (const [key, target] of exported.sort(([a], [b]) => a.localeCompare(b))) {
     if (typeof target !== "string" || !target.endsWith(".json") || key === "./package.json")
       continue
-    for (const [subpath, file] of await schemaFiles(root, key, target)) {
+    for (const [subpath, file] of await getSchemaFiles(root, key, target)) {
       schemas[subpath] = await readJson(path.join(root, file))
     }
   }

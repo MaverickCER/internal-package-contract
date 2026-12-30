@@ -4,29 +4,31 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
-  areaOf,
-  changedFiles,
-  changesets,
+  getAreaOf,
+  getChangedFiles,
+  getChangesets,
   collect,
-  contractChecks,
-  defaultBase,
-  dependencyChanges,
-  exceptionChanges,
-  newDecisions,
+  getContractChecks,
+  getDefaultBase,
+  getDependencyChanges,
+  getExceptionChanges,
+  getNewDecisions,
 } from "../scripts/report/collect.mjs"
 import { CI_ONLY, EVIDENCE, render } from "../scripts/report/render.mjs"
 import { run } from "../scripts/report/run.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-change-report-"))
-  git("init", "-q", "-b", "main")
-  git("config", "user.email", "t@example.test")
-  git("config", "user.name", "t")
+  getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+  getGit("config", "core.hooksPath", getEmptyHooksPath())
+  getGit("config", "user.email", "t@example.test")
+  getGit("config", "user.name", "t")
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const git = (...args: string[]): string => {
+const getGit = (...args: string[]): string => {
   const run = spawnSync("git", args, { cwd: dir, encoding: "utf8" })
   return run.stdout
 }
@@ -35,16 +37,20 @@ const put = (file: string, text: string): void => {
   writeFileSync(path.join(dir, file), text)
 }
 const commit = (): void => {
-  git("add", "-A")
-  git("commit", "-q", "-m", "x")
+  getGit("add", "-A")
+  getGit("commit", "-q", "-m", "x")
 }
-const withIo = () => {
+const wrapWithIo = () => {
   const out: string[] = []
   const err: string[] = []
-  return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+  return {
+    out,
+    err,
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+  }
 }
 
-describe("areaOf", () => {
+describe("getAreaOf", () => {
   it.each([
     ["src/a.ts", "Source"],
     ["checks/a.ts", "Source"],
@@ -87,24 +93,24 @@ describe("areaOf", () => {
     ["package.json", "Configuration"],
     ["tsconfig.json", "Configuration"],
   ])("puts %s under %s", (file, area) => {
-    expect(areaOf(file)).toBe(area)
+    expect(getAreaOf(file)).toBe(area)
   })
 
   it("puts a changeset under documents, since it is Markdown", () => {
-    expect(areaOf(".changeset/a.md")).toBe("Decisions and documents")
+    expect(getAreaOf(".changeset/a.md")).toBe("Decisions and documents")
   })
 })
 
-describe("defaultBase", () => {
+describe("getDefaultBase", () => {
   it("is main when there is no origin/main, and nothing when there is neither", () => {
-    expect(defaultBase(dir)).toBeUndefined()
+    expect(getDefaultBase(dir)).toBeUndefined()
     put("a.txt", "a")
     commit()
-    expect(defaultBase(dir)).toBe("main")
+    expect(getDefaultBase(dir)).toBe("main")
   })
 })
 
-describe("changedFiles", () => {
+describe("getChangedFiles", () => {
   it("lists what differs from the base, committed or not, with how many lines", () => {
     put("keep.txt", "1\n2\n3\n")
     put("edit.txt", "a\nb\n")
@@ -113,7 +119,7 @@ describe("changedFiles", () => {
     put("edit.txt", "a\nB\nc\n")
     rmSync(path.join(dir, "gone.txt"))
     put("new.txt", "n1\nn2\n")
-    expect(changedFiles(dir, "main")).toEqual([
+    expect(getChangedFiles(dir, "main")).toEqual([
       { path: "edit.txt", status: "M", added: 2, removed: 1 },
       { path: "gone.txt", status: "D", added: 0, removed: 1 },
       { path: "new.txt", status: "A", added: 2, removed: 0 },
@@ -128,7 +134,7 @@ describe("changedFiles", () => {
     put("one.txt", "x")
     put("empty.txt", "")
     const counts = Object.fromEntries(
-      changedFiles(dir, "main").map((file) => [file.path, file.added]),
+      getChangedFiles(dir, "main").map((file) => [file.path, file.added]),
     )
     expect(counts).toEqual({
       "empty.txt": 0,
@@ -145,7 +151,7 @@ describe("changedFiles", () => {
     put("b.txt", "1\n2\n")
     put("a.txt", "new\n")
     put("c.txt", "new\n")
-    expect(changedFiles(dir, "main").map((file) => `${file.status} ${file.path}`)).toEqual([
+    expect(getChangedFiles(dir, "main").map((file) => `${file.status} ${file.path}`)).toEqual([
       "A a.txt",
       "M b.txt",
       "A c.txt",
@@ -155,15 +161,15 @@ describe("changedFiles", () => {
   it("has nothing for a base that does not exist, and nothing when nothing differs", () => {
     put("a.txt", "a")
     commit()
-    expect(changedFiles(dir, "main")).toEqual([])
-    expect(changedFiles(dir, "no-such-ref")).toEqual([])
+    expect(getChangedFiles(dir, "main")).toEqual([])
+    expect(getChangedFiles(dir, "no-such-ref")).toEqual([])
   })
 
   it("counts the lines of a file that changes by more than nine, in either direction", () => {
     put("big.txt", `${"a\n".repeat(30)}`)
     commit()
     put("big.txt", `${"b\n".repeat(22)}`)
-    expect(changedFiles(dir, "main")).toEqual([
+    expect(getChangedFiles(dir, "main")).toEqual([
       { path: "big.txt", status: "M", added: 22, removed: 30 },
     ])
   })
@@ -172,8 +178,8 @@ describe("changedFiles", () => {
     put("a.txt", "a")
     commit()
     writeFileSync(path.join(dir, "image.bin"), Buffer.from([0, 1, 2, 0, 255]))
-    git("add", "image.bin")
-    const [file] = changedFiles(dir, "main").filter((f) => f.path === "image.bin")
+    getGit("add", "image.bin")
+    const [file] = getChangedFiles(dir, "main").filter((f) => f.path === "image.bin")
     expect(file).toMatchObject({ status: "A", added: 0, removed: 0 })
   })
 })
@@ -185,7 +191,7 @@ describe("changesets", () => {
     put(".changeset/a.md", '---\n"pkg-a": minor\n"pkg-c": major\n---\nfeat: first\n\nwith detail\n')
     put(".changeset/notes.txt", "ignored")
     put(".changeset/broken.md", "no frontmatter at all")
-    expect(changesets(dir)).toEqual([
+    expect(getChangesets(dir)).toEqual([
       { package: "pkg-a", bump: "minor", summary: "feat: first\n\nwith detail", file: "a.md" },
       { package: "pkg-c", bump: "major", summary: "feat: first\n\nwith detail", file: "a.md" },
       { package: "pkg-b", bump: "patch", summary: "fix: second", file: "b.md" },
@@ -193,28 +199,28 @@ describe("changesets", () => {
   })
 
   it("is empty without a changeset folder", () => {
-    expect(changesets(dir)).toEqual([])
+    expect(getChangesets(dir)).toEqual([])
   })
 })
 
-describe("exceptionChanges", () => {
-  const registry = (...records: [string, string][]): string =>
+describe("getExceptionChanges", () => {
+  const getRegistry = (...records: [string, string][]): string =>
     JSON.stringify({ exceptions: records.map(([id, justification]) => ({ id, justification })) })
 
   it("names each exception a change records or retires, with its reason, per registry", () => {
     put(
       ".repo-contract/exceptions/mutation.json",
-      registry(["keep", "stays"], ["retire", "no longer needed"]),
+      getRegistry(["keep", "stays"], ["retire", "no longer needed"]),
     )
-    put(".repo-contract/exceptions/removed.json", registry(["old", "whole registry goes"]))
+    put(".repo-contract/exceptions/removed.json", getRegistry(["old", "whole registry goes"]))
     commit()
     put(
       ".repo-contract/exceptions/mutation.json",
-      registry(["keep", "stays"], ["add", "new reason"]),
+      getRegistry(["keep", "stays"], ["add", "new reason"]),
     )
     rmSync(path.join(dir, ".repo-contract/exceptions/removed.json"))
-    put(".repo-contract/exceptions/fresh.json", registry(["first", "brand new"]))
-    expect(exceptionChanges(dir, "main")).toEqual([
+    put(".repo-contract/exceptions/fresh.json", getRegistry(["first", "brand new"]))
+    expect(getExceptionChanges(dir, "main")).toEqual([
       { registry: "fresh", id: "first", justification: "brand new", change: "added" },
       { registry: "mutation", id: "add", justification: "new reason", change: "added" },
       { registry: "mutation", id: "retire", justification: "no longer needed", change: "removed" },
@@ -225,7 +231,7 @@ describe("exceptionChanges", () => {
   it("reads a record with no justification as an empty one, and a registry it cannot parse as having none", () => {
     put(".repo-contract/exceptions/a.json", JSON.stringify({ exceptions: [{ id: "x" }] }))
     put(".repo-contract/exceptions/b.json", "not json")
-    expect(exceptionChanges(dir, "main")).toEqual([
+    expect(getExceptionChanges(dir, "main")).toEqual([
       { registry: "a", id: "x", justification: "", change: "added" },
     ])
   })
@@ -234,25 +240,25 @@ describe("exceptionChanges", () => {
     put("a.txt", "a")
     commit()
     put(".repo-contract/exceptions/notes.md", "x")
-    expect(exceptionChanges(dir, "main")).toEqual([])
+    expect(getExceptionChanges(dir, "main")).toEqual([])
   })
 })
 
-describe("newDecisions", () => {
+describe("getNewDecisions", () => {
   it("lists the decision records a change adds, by their title, or by file name when they have none", () => {
     put("specs/decisions/0001-old.md", "# 0001: old\n")
     commit()
     put("specs/decisions/0002-new.md", "# 0002: a new decision\n\nbody")
     put("specs/decisions/0003-untitled.md", "just text")
     put("specs/decisions/notes.txt", "# not markdown")
-    expect(newDecisions(dir, "main").sort((a, b) => a.file.localeCompare(b.file))).toEqual([
+    expect(getNewDecisions(dir, "main").sort((a, b) => a.file.localeCompare(b.file))).toEqual([
       { file: "specs/decisions/0002-new.md", title: "0002: a new decision" },
       { file: "specs/decisions/0003-untitled.md", title: "0003-untitled" },
     ])
   })
 })
 
-describe("dependencyChanges", () => {
+describe("getDependencyChanges", () => {
   it("says what was added, removed or moved to another range, per field", () => {
     put(
       "package.json",
@@ -270,7 +276,7 @@ describe("dependencyChanges", () => {
         peerDependencies: { peer: ">=1" },
       }),
     )
-    expect(dependencyChanges(dir, "main")).toEqual([
+    expect(getDependencyChanges(dir, "main")).toEqual([
       { name: "added", field: "dependencies", from: undefined, to: "^3.0.0" },
       { name: "drop", field: "dependencies", from: "^2.0.0", to: undefined },
       { name: "move", field: "dependencies", from: "^1.0.0", to: "^2.0.0" },
@@ -281,15 +287,15 @@ describe("dependencyChanges", () => {
   it("is empty with no manifest, or one that cannot be read", () => {
     put("a.txt", "a")
     commit()
-    expect(dependencyChanges(dir, "main")).toEqual([])
+    expect(getDependencyChanges(dir, "main")).toEqual([])
     put("package.json", "not json")
-    expect(dependencyChanges(dir, "main")).toEqual([])
+    expect(getDependencyChanges(dir, "main")).toEqual([])
   })
 })
 
-describe("contractChecks", () => {
+describe("getContractChecks", () => {
   it("reads what each check found, an empty reason when it gave none, and nothing when there was no run", () => {
-    expect(contractChecks(dir)).toBeUndefined()
+    expect(getContractChecks(dir)).toBeUndefined()
     put(
       "reports/contract/report.json",
       JSON.stringify({
@@ -299,12 +305,12 @@ describe("contractChecks", () => {
         ],
       }),
     )
-    expect(contractChecks(dir)).toEqual([
+    expect(getContractChecks(dir)).toEqual([
       { id: "A", outcome: "pass", rationale: "fine" },
       { id: "B", outcome: "warn", rationale: "" },
     ])
     put("reports/contract/report.json", "not json")
-    expect(contractChecks(dir)).toBeUndefined()
+    expect(getContractChecks(dir)).toBeUndefined()
   })
 })
 
@@ -315,7 +321,7 @@ describe("what the pending changesets are", () => {
     put(".changeset/notes.txt", body)
     put(".changeset/md", body)
     put(".changeset/real.md", body)
-    expect(changesets(dir).map((set) => set.file)).toEqual(["real.md"])
+    expect(getChangesets(dir).map((set) => set.file)).toEqual(["real.md"])
   })
 
   it("reads only a header that opens the file, and only lines that name a package and a bump", () => {
@@ -326,7 +332,7 @@ describe("what the pending changesets are", () => {
       ".changeset/mixed.md",
       '---\n  "indented": patch  \n"two words": minor\nunquoted: minor\n"junk": minor extra\nx "prefixed": minor\n"": minor\n"ok": major\n---\n\n  the summary  \n\nmore\n\n',
     )
-    expect(changesets(dir)).toEqual([
+    expect(getChangesets(dir)).toEqual([
       { package: "indented", bump: "patch", summary: "the summary  \n\nmore", file: "mixed.md" },
       { package: "two words", bump: "minor", summary: "the summary  \n\nmore", file: "mixed.md" },
       { package: "ok", bump: "major", summary: "the summary  \n\nmore", file: "mixed.md" },
@@ -336,46 +342,45 @@ describe("what the pending changesets are", () => {
   it("lists them in file order whatever order they were made in", () => {
     for (const name of ["c", "a", "b"])
       put(`.changeset/${name}.md`, `---\n"${name}": patch\n---\n${name}\n`)
-    expect(changesets(dir).map((set) => set.package)).toEqual(["a", "b", "c"])
+    expect(getChangesets(dir).map((set) => set.package)).toEqual(["a", "b", "c"])
   })
 })
 
-describe("defaultBase, and the ref it prefers", () => {
+describe("getDefaultBase, and the ref it prefers", () => {
   it("prefers origin/main to main, and takes main when there is no origin/main", () => {
     put("a.txt", "a")
     commit()
-    expect(defaultBase(dir)).toBe("main")
-    git("update-ref", "refs/remotes/origin/main", "HEAD")
-    expect(defaultBase(dir)).toBe("origin/main")
+    expect(getDefaultBase(dir)).toBe("main")
+    getGit("update-ref", "refs/remotes/origin/main", "HEAD")
+    expect(getDefaultBase(dir)).toBe("origin/main")
   })
 })
 
 describe("exception changes in more detail", () => {
-  const registry = (...ids: string[]): string =>
+  const getRegistry = (...ids: string[]): string =>
     JSON.stringify({ exceptions: ids.map((id) => ({ id, justification: `why ${id}` })) })
 
   it("lists registries in name order, including one that exists only on the base, and ignores what is not a registry", () => {
-    put(".repo-contract/exceptions/a-gone.json", registry("old"))
+    put(".repo-contract/exceptions/a-gone.json", getRegistry("old"))
     commit()
     rmSync(path.join(dir, ".repo-contract/exceptions/a-gone.json"))
-    put(".repo-contract/exceptions/m-new.json", registry("new"))
+    put(".repo-contract/exceptions/m-new.json", getRegistry("new"))
     put(".repo-contract/exceptions/notes.md", "# not a registry")
     put(".repo-contract/exceptions/broken.json", "{ nope")
     put(".repo-contract/exceptions/shape.json", JSON.stringify({ other: [] }))
-    expect(exceptionChanges(dir, "main").map((e) => `${e.registry}:${e.change}:${e.id}`)).toEqual([
-      "a-gone:removed:old",
-      "m-new:added:new",
-    ])
+    expect(
+      getExceptionChanges(dir, "main").map((e) => `${e.registry}:${e.change}:${e.id}`),
+    ).toEqual(["a-gone:removed:old", "m-new:added:new"])
   })
 
   it("names a registry by its file name without the extension, and reads a registry that was already broken as empty", () => {
-    put(".repo-contract/exceptions/x.json.json", registry("a"))
-    expect(exceptionChanges(dir, "main")[0]?.registry).toBe("x.json")
+    put(".repo-contract/exceptions/x.json.json", getRegistry("a"))
+    expect(getExceptionChanges(dir, "main")[0]?.registry).toBe("x.json")
   })
 
   it("has nothing to say about a base that does not exist", () => {
-    put(".repo-contract/exceptions/a.json", registry("a"))
-    expect(exceptionChanges(dir, "no-such-ref").map((e) => e.change)).toEqual(["added"])
+    put(".repo-contract/exceptions/a.json", getRegistry("a"))
+    expect(getExceptionChanges(dir, "no-such-ref").map((e) => e.change)).toEqual(["added"])
   })
 })
 
@@ -384,12 +389,12 @@ describe("decision records in more detail", () => {
     put("specs/decisions/0001-old.md", "# 0001: old\n")
     commit()
     put("specs/decisions/0009-staged.md", "# 0009: staged\n")
-    git("add", "specs/decisions/0009-staged.md")
+    getGit("add", "specs/decisions/0009-staged.md")
     put("specs/decisions/0003-untracked.md", "intro\n## not the title\n# 0003: the title\nbody\n")
     put("specs/decisions/0004-none.md", "## only a subheading\n")
     put("specs/decisions/notes.txt", "# not Markdown")
     put("other/0005-elsewhere.md", "# not a decision")
-    expect(newDecisions(dir, "main")).toEqual([
+    expect(getNewDecisions(dir, "main")).toEqual([
       { file: "specs/decisions/0003-untracked.md", title: "0003: the title" },
       { file: "specs/decisions/0004-none.md", title: "0004-none" },
       { file: "specs/decisions/0009-staged.md", title: "0009: staged" },
@@ -399,8 +404,8 @@ describe("decision records in more detail", () => {
   it("does not list a record that was already on the base, and is empty for a base that does not exist", () => {
     put("specs/decisions/0001-old.md", "# 0001: old\n")
     commit()
-    expect(newDecisions(dir, "main")).toEqual([])
-    expect(newDecisions(dir, "no-such-ref")).toEqual([])
+    expect(getNewDecisions(dir, "main")).toEqual([])
+    expect(getNewDecisions(dir, "no-such-ref")).toEqual([])
   })
 })
 
@@ -421,7 +426,7 @@ describe("dependency changes in more detail", () => {
         devDependencies: { shared: "^2.0.0" },
       }),
     )
-    expect(dependencyChanges(dir, "main")).toEqual([
+    expect(getDependencyChanges(dir, "main")).toEqual([
       { name: "shared", field: "devDependencies", from: "^1.0.0", to: "^2.0.0" },
     ])
   })
@@ -433,7 +438,7 @@ describe("dependency changes in more detail", () => {
     )
     commit()
     rmSync(path.join(dir, "package.json"))
-    expect(dependencyChanges(dir, "main")).toEqual([
+    expect(getDependencyChanges(dir, "main")).toEqual([
       { name: "a", field: "dependencies", from: "1.0.0", to: undefined },
       { name: "b", field: "optionalDependencies", from: "2.0.0", to: undefined },
     ])
@@ -444,7 +449,7 @@ describe("dependency changes in more detail", () => {
       "package.json",
       JSON.stringify({ devDependencies: { z: "1", a: "1" }, dependencies: { m: "1" } }),
     )
-    expect(dependencyChanges(dir, "no-such-ref").map((d) => `${d.field}:${d.name}`)).toEqual([
+    expect(getDependencyChanges(dir, "no-such-ref").map((d) => `${d.field}:${d.name}`)).toEqual([
       "dependencies:m",
       "devDependencies:a",
       "devDependencies:z",
@@ -504,7 +509,7 @@ describe("collect", () => {
   })
 })
 
-const facts = (over: Partial<ReturnType<typeof collect>> = {}): ReturnType<typeof collect> => ({
+const getFacts = (over: Partial<ReturnType<typeof collect>> = {}): ReturnType<typeof collect> => ({
   package: "demo",
   version: "1.0.0",
   base: "origin/main",
@@ -526,7 +531,7 @@ const facts = (over: Partial<ReturnType<typeof collect>> = {}): ReturnType<typeo
 
 describe("render", () => {
   it("opens with the package, the base and head and the version, then what changed by area", () => {
-    const text = render(facts())
+    const text = render(getFacts())
     expect(
       text.startsWith(
         "# demo: what this change does\n\nMeasured against `origin/main` at `abc1234`, version 1.0.0.\n",
@@ -538,23 +543,23 @@ describe("render", () => {
   })
 
   it("says what the release is, by changeset, and what it is when there is none", () => {
-    expect(render(facts())).toContain(
+    expect(render(getFacts())).toContain(
       "## What it means for a release\n\n- `demo` **minor**: feat: do it\n",
     )
-    expect(render(facts({ changesets: [] }))).toContain(
+    expect(render(getFacts({ changesets: [] }))).toContain(
       "No changeset: nothing is released from this change as it stands.",
     )
   })
 
   it("leaves out a section with nothing in it", () => {
-    const text = render(facts())
+    const text = render(getFacts())
     for (const heading of ["## Decisions recorded", "## Exceptions", "## Dependencies"])
       expect(text).not.toContain(heading)
   })
 
   it("lists decisions, exceptions with the first sentence of their reason, and dependencies", () => {
     const text = render(
-      facts({
+      getFacts({
         decisions: [{ file: "specs/decisions/0050-x.md", title: "0050: x" }],
         exceptions: [
           {
@@ -582,7 +587,7 @@ describe("render", () => {
 
   it("shows the checks a reviewer wants in a fixed order, with the first line of what each said", () => {
     const text = render(
-      facts({
+      getFacts({
         checks: [
           { id: "Mutation", outcome: "pass", rationale: "score 100%" },
           { id: "Tests", outcome: "pass", rationale: "12 tests\nsecond line" },
@@ -599,7 +604,7 @@ describe("render", () => {
 
   it("names every check that is not clean, and the ones skipped", () => {
     const text = render(
-      facts({
+      getFacts({
         checks: [
           { id: "Tests", outcome: "pass", rationale: "ok" },
           { id: "Lint", outcome: "fail", rationale: "3 errors | in 2 files\ndetail" },
@@ -618,7 +623,7 @@ describe("render", () => {
   it("shortens a long line, and escapes a table separator inside a cell", () => {
     const long = "x".repeat(300)
     const text = render(
-      facts({
+      getFacts({
         checks: [
           { id: "Tests", outcome: "pass", rationale: `${long}` },
           { id: "Coverage", outcome: "pass", rationale: "a | b" },
@@ -630,7 +635,7 @@ describe("render", () => {
   })
 
   it("says the contract has not been run when there is no report, and names what no local run can see", () => {
-    const text = render(facts({ checks: undefined }))
+    const text = render(getFacts({ checks: undefined }))
     expect(text).toContain("The contract has not been run here: run it, then this report again.")
     expect(text).toContain("## Not seen by this report\n\n")
     for (const item of CI_ONLY) expect(text).toContain(`- ${item}\n`)
@@ -638,7 +643,7 @@ describe("render", () => {
   })
 
   it("says so when nothing differs, and leaves out the head and version when it has none", () => {
-    const text = render(facts({ files: [], head: "", version: undefined }))
+    const text = render(getFacts({ files: [], head: "", version: undefined }))
     expect(text).toContain("Measured against `origin/main`.\n")
     expect(text).toContain("Nothing differs from the base.")
     expect(text).not.toContain("## What changed")
@@ -646,8 +651,8 @@ describe("render", () => {
 })
 
 describe("render, exactly", () => {
-  const rich = (): ReturnType<typeof collect> =>
-    facts({
+  const getRich = (): ReturnType<typeof collect> =>
+    getFacts({
       files: [
         { path: "src/a.ts", status: "M", added: 10, removed: 2 },
         { path: "test/a.test.ts", status: "A", added: 30, removed: 0 },
@@ -682,45 +687,49 @@ describe("render, exactly", () => {
     })
 
   it("is exactly this when every section has something in it", () => {
-    expect(render(rich())).toMatchSnapshot()
+    expect(render(getRich())).toMatchSnapshot()
   })
 
   it("is exactly this when there is nothing to report and the contract has not been run", () => {
     expect(
-      render(facts({ files: [], changesets: [], checks: undefined, version: undefined, head: "" })),
+      render(
+        getFacts({ files: [], changesets: [], checks: undefined, version: undefined, head: "" }),
+      ),
     ).toMatchSnapshot()
   })
 
   it("is exactly this when the checks are all clean and none is one a reviewer asks for", () => {
     expect(
-      render(facts({ checks: [{ id: "Other", outcome: "pass", rationale: "fine" }] })),
+      render(getFacts({ checks: [{ id: "Other", outcome: "pass", rationale: "fine" }] })),
     ).toMatchSnapshot()
   })
 
   it("shows a table of checks, and says what is not clean or skipped, only when there is something to say", () => {
-    const clean = render(facts({ checks: [{ id: "Other", outcome: "pass", rationale: "fine" }] }))
+    const clean = render(
+      getFacts({ checks: [{ id: "Other", outcome: "pass", rationale: "fine" }] }),
+    )
     expect(clean).not.toContain("| Check |")
     expect(clean).not.toContain("Not clean:")
     expect(clean).not.toContain("Skipped in this run")
     const evidenceOnly = render(
-      facts({ checks: [{ id: "Tests", outcome: "pass", rationale: "ok" }] }),
+      getFacts({ checks: [{ id: "Tests", outcome: "pass", rationale: "ok" }] }),
     )
     expect(evidenceOnly).toContain("| Check |")
     expect(evidenceOnly).not.toContain("Not clean:")
     expect(evidenceOnly).not.toContain("Skipped in this run")
     const warnOnly = render(
-      facts({ checks: [{ id: "Docs", outcome: "warn", rationale: "stale" }] }),
+      getFacts({ checks: [{ id: "Docs", outcome: "warn", rationale: "stale" }] }),
     )
     expect(warnOnly).toContain("Not clean:")
     expect(warnOnly).not.toContain("| Check |")
     expect(warnOnly).not.toContain("Skipped in this run")
     const skippedOnly = render(
-      facts({ checks: [{ id: "Slow", outcome: "skipped", rationale: "x" }] }),
+      getFacts({ checks: [{ id: "Slow", outcome: "skipped", rationale: "x" }] }),
     )
     expect(skippedOnly).toContain("Skipped in this run: `Slow`.")
     expect(skippedOnly).not.toContain("Not clean:")
     const twoSkipped = render(
-      facts({
+      getFacts({
         checks: [
           { id: "A", outcome: "skipped", rationale: "" },
           { id: "B", outcome: "skipped", rationale: "" },
@@ -734,7 +743,7 @@ describe("render, exactly", () => {
     const exact = "x".repeat(220)
     const over = "x".repeat(221)
     const text = render(
-      facts({
+      getFacts({
         checks: [
           { id: "Tests", outcome: "pass", rationale: `  ${exact}  \nsecond` },
           { id: "Mutation", outcome: "pass", rationale: over },
@@ -746,31 +755,31 @@ describe("render, exactly", () => {
   })
 
   it("keeps the first sentence of an exception's reason, however it is wrapped and punctuated", () => {
-    const line = (justification: string): string =>
-      render(facts({ exceptions: [{ registry: "r", id: "i", justification, change: "added" }] }))
+    const getLine = (justification: string): string =>
+      render(getFacts({ exceptions: [{ registry: "r", id: "i", justification, change: "added" }] }))
         .split("\n")
         .filter((row) => row.startsWith("- **added**"))
         .join("")
-    expect(line("One sentence only")).toBe("- **added** in `r`: `i`: One sentence only")
-    expect(line("First part\nwrapped  across   lines. Second.")).toBe(
+    expect(getLine("One sentence only")).toBe("- **added** in `r`: `i`: One sentence only")
+    expect(getLine("First part\nwrapped  across   lines. Second.")).toBe(
       "- **added** in `r`: `i`: First part wrapped across lines.",
     )
-    expect(line("Is it? Yes.")).toBe("- **added** in `r`: `i`: Is it?")
-    expect(line("Stop! Then more.")).toBe("- **added** in `r`: `i`: Stop!")
-    expect(line("Ends here.")).toBe("- **added** in `r`: `i`: Ends here.")
-    expect(line("Version 1.2 is not a sentence end. But this is.")).toBe(
+    expect(getLine("Is it? Yes.")).toBe("- **added** in `r`: `i`: Is it?")
+    expect(getLine("Stop! Then more.")).toBe("- **added** in `r`: `i`: Stop!")
+    expect(getLine("Ends here.")).toBe("- **added** in `r`: `i`: Ends here.")
+    expect(getLine("Version 1.2 is not a sentence end. But this is.")).toBe(
       "- **added** in `r`: `i`: Version 1.2 is not a sentence end.",
     )
-    expect(line("  padded  ")).toBe("- **added** in `r`: `i`: padded")
+    expect(getLine("  padded  ")).toBe("- **added** in `r`: `i`: padded")
   })
 
   it("counts the checks in the singular and the plural", () => {
-    expect(render(facts({ checks: [{ id: "A", outcome: "pass", rationale: "" }] }))).toContain(
+    expect(render(getFacts({ checks: [{ id: "A", outcome: "pass", rationale: "" }] }))).toContain(
       "\n1 check: 1 pass.\n",
     )
     expect(
       render(
-        facts({
+        getFacts({
           checks: [
             { id: "A", outcome: "pass", rationale: "" },
             { id: "B", outcome: "pass", rationale: "" },
@@ -782,7 +791,7 @@ describe("render, exactly", () => {
 
   it("names an area only when something changed in it, in a fixed order", () => {
     const text = render(
-      facts({
+      getFacts({
         files: [
           { path: "package.json", status: "M", added: 1, removed: 0 },
           { path: "src/a.ts", status: "M", added: 1, removed: 0 },
@@ -799,8 +808,8 @@ describe("run", () => {
     put("package.json", JSON.stringify({ name: "demo", version: "0.1.0" }))
     commit()
     put("src/a.ts", "export {}\n")
-    const { out, err, io } = withIo()
-    expect(run([], dir, io)).toBe(0)
+    const { out, err, io } = wrapWithIo()
+    expect(run({ argv: [], cwd: dir, io })).toBe(0)
     expect(out.join("")).toContain("# demo: what this change does")
     expect(out.join("")).toContain("Measured against `main`")
     expect(err).toEqual([])
@@ -809,8 +818,8 @@ describe("run", () => {
   it("writes it to a file, relative to the package, when asked", () => {
     put("package.json", JSON.stringify({ name: "demo" }))
     commit()
-    const { out, io } = withIo()
-    expect(run(["--out", "report.md", "--base", "main"], dir, io)).toBe(0)
+    const { out, io } = wrapWithIo()
+    expect(run({ argv: ["--out", "report.md", "--base", "main"], cwd: dir, io })).toBe(0)
     expect(out.join("")).toBe("[report] wrote report.md\n")
     expect(readFileSync(path.join(dir, "report.md")).toString()).toContain(
       "# demo: what this change does",
@@ -818,17 +827,17 @@ describe("run", () => {
   })
 
   it("refuses what it does not understand, a missing value, and a repository with nothing to measure against", () => {
-    const unknown = withIo()
-    expect(run(["--nope"], dir, unknown.io)).toBe(1)
+    const unknown = wrapWithIo()
+    expect(run({ argv: ["--nope"], cwd: dir, io: unknown.io })).toBe(1)
     expect(unknown.err.join("")).toContain("report: unknown argument --nope.")
-    const missing = withIo()
-    expect(run(["--base"], dir, missing.io)).toBe(1)
+    const missing = wrapWithIo()
+    expect(run({ argv: ["--base"], cwd: dir, io: missing.io })).toBe(1)
     expect(missing.err.join("")).toContain("report: --base needs a value.")
-    const noOut = withIo()
-    expect(run(["--out"], dir, noOut.io)).toBe(1)
+    const noOut = wrapWithIo()
+    expect(run({ argv: ["--out"], cwd: dir, io: noOut.io })).toBe(1)
     expect(noOut.err.join("")).toContain("report: --out needs a value.")
-    const none = withIo()
-    expect(run([], dir, none.io)).toBe(1)
+    const none = wrapWithIo()
+    expect(run({ argv: [], cwd: dir, io: none.io })).toBe(1)
     expect(none.err.join("")).toContain("no base to measure against")
   })
 })

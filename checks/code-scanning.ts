@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `CodeScanning`: every open GitHub code-scanning alert on this ref is fixed, or sits in
  * development-only code and is rejected by a committed record.
@@ -69,26 +71,25 @@ import {
   CODE_SCANNING_EXCEPTION_TYPES,
   EXCEPTION_V2_FIELD_KEYS,
   SECURITY_EXCEPTION_FIELD_KEYS,
-  emptyV2Fields,
+  createEmptyV2Fields,
   evaluateFindingVerdict,
-  isValidNonEmptyStringField,
+  getIsValidNonEmptyStringField,
   loadAndReconcileExceptionRegistry,
   validateExceptionRegistry,
   validateSecurityExceptionFields,
 } from "./exception-record.js"
-import { degraded } from "./environment-exceptions.js"
+import { formatCweSuffix } from "./cwe.js"
+import { judgeDegradation } from "./environment-exceptions.js"
 import type {
   ExceptionMethod,
   ExceptionRegistrySchema,
   ExceptionType,
   ExceptionV2Fields,
 } from "./exception-record.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "code-scanning-alerts.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "code-scanning-alerts.mjs")
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/code-scanning.json"
-const MAX_LISTED = 20
-
 /** The tool name OpenSSF Scorecard uploads its findings under; they rate the repository, not code. */
 const SCORECARD_TOOL = "Scorecard"
 
@@ -134,6 +135,8 @@ interface CodeScanningAlert {
   readonly line: number
   readonly tool: string
   readonly message: string
+  /** The CWE ids in the rule's tags, as `CWE-<n>`; absent or empty when the rule names none. */
+  readonly cwe?: readonly string[]
 }
 
 interface AlertsReport {
@@ -178,7 +181,7 @@ export function deriveCodeScanningId(rule: string, filePath: string): string {
  * @param publishedEntries - the package.json `files` entries.
  * @internal Exported for direct unit coverage.
  */
-export function isDevPath(filePath: string, publishedEntries: readonly string[]): boolean {
+export function getIsDevPath(filePath: string, publishedEntries: readonly string[]): boolean {
   const published = publishedEntries.some((entry) => {
     const bare = entry.replace(/^\.\//, "").replace(/\/(?:\*\*?)?$/, "")
     return filePath === bare || filePath.startsWith(`${bare}/`)
@@ -201,7 +204,7 @@ export function createDevStub(finding: Finding, id: string): CodeScanningRecord 
     // No person reviewed this: the standing location rule in this check decided it, and the record says so.
     method: "policy-rule",
     exceptionType: "dev-only-not-shipped",
-    ...emptyV2Fields(),
+    ...createEmptyV2Fields(),
     ruleBroken: DEV_RULE_BROKEN,
     attempted: DEV_ATTEMPTED,
     constraint: DEV_CONSTRAINT,
@@ -226,14 +229,14 @@ export const CODE_SCANNING_SCHEMA: ExceptionRegistrySchema<CodeScanningRecord> =
       errors,
     )
     const { rule, path: recordPath } = raw
-    const ruleValid = isValidNonEmptyStringField(rule, `${at}.rule`, errors)
-    const pathValid = isValidNonEmptyStringField(recordPath, `${at}.path`, errors)
+    const ruleValid = getIsValidNonEmptyStringField(rule, `${at}.rule`, errors)
+    const pathValid = getIsValidNonEmptyStringField(recordPath, `${at}.path`, errors)
     if (security === undefined || !ruleValid || !pathValid) return undefined
 
     const derived = deriveCodeScanningId(rule, recordPath)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own rule and path (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own rule and path (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -248,7 +251,7 @@ export const CODE_SCANNING_SCHEMA: ExceptionRegistrySchema<CodeScanningRecord> =
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly CodeScanningRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly CodeScanningRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -276,7 +279,7 @@ const POLICY: ExceptionPolicyConfig = {
 }
 
 /** Steps for the one situation each failure kind means. */
-function guidance(kind: string | undefined, message: string | undefined): string {
+function getGuidance(kind: string | undefined, message: string | undefined): string {
   const steps =
     kind === "no-token"
       ? [
@@ -320,7 +323,7 @@ function guidance(kind: string | undefined, message: string | undefined): string
  * @returns repo-relative directories (`scripts/github-action/`), or the file itself when it sits at the root.
  * @internal Exported for direct unit coverage.
  */
-export function actionEntries(actionYml: string): string[] {
+export function listActionEntries(actionYml: string): string[] {
   const referenced = [
     ...[...actionYml.matchAll(/^\s*(?:main|pre|post):\s*["']?([^"'\s#]+)/gm)].map((m) => m[1]),
     ...[
@@ -345,7 +348,7 @@ async function readOptional(file: string): Promise<string> {
   }
 }
 
-async function publishedEntries(): Promise<readonly string[]> {
+async function getPublishedEntries(): Promise<readonly string[]> {
   const action = (await readOptional("action.yml")) || (await readOptional("action.yaml"))
   let files: unknown
   try {
@@ -356,14 +359,14 @@ async function publishedEntries(): Promise<readonly string[]> {
   return [
     // Stryker disable next-line ArrayDeclaration: an equivalent mutant; its stand-in entry "Stryker was here" names no file an alert can carry.
     ...(Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []),
-    ...actionEntries(action),
+    ...listActionEntries(action),
   ]
 }
 
 /** @returns the `CodeScanning` check. */
-export function codeScanning(): CheckDefinitionConfig {
+export function createCodeScanningCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<AlertsReport>(
@@ -375,7 +378,7 @@ export function codeScanning(): CheckDefinitionConfig {
       const report = envelope.value
 
       if (!report.ok) {
-        return { outcome: "fail", rationale: guidance(report.data?.kind, report.message) }
+        return { outcome: "fail", rationale: getGuidance(report.data?.kind, report.message) }
       }
       const skipped = report.data?.skipped
       if (skipped !== undefined) {
@@ -383,7 +386,7 @@ export function codeScanning(): CheckDefinitionConfig {
         // in CI (--strict) a failure unless environment.json records why this repository has no code
         // scanning (`not-enabled`) or no GitHub remote (`no-remote`).
         const code = /not enabled/.test(skipped) ? "not-enabled" : "no-remote"
-        return degraded({
+        return judgeDegradation({
           check: "CodeScanning",
           code,
           rationale: `Code scanning review skipped: ${skipped}.`,
@@ -401,25 +404,18 @@ export function codeScanning(): CheckDefinitionConfig {
         leftOut === 0
           ? ""
           : ` (${String(leftOut)} OpenSSF Scorecard finding(s) left out: they rate repository settings and practices, not code)`
-      const entries = await publishedEntries()
-      const shipped = alerts.filter((alert) => !isDevPath(alert.path, entries))
+      const entries = await getPublishedEntries()
+      const shipped = alerts.filter((alert) => !getIsDevPath(alert.path, entries))
       if (shipped.length > 0) {
-        const lines = shipped
-          .slice(0, MAX_LISTED)
-          .map(
-            (alert) =>
-              `- ${alert.rule} in ${alert.path}:${String(alert.line)} [${alert.severity}]: ${alert.message}`,
-          )
-        const more =
-          shipped.length > MAX_LISTED
-            ? [`- ...and ${String(shipped.length - MAX_LISTED)} more`]
-            : []
+        const lines = shipped.map(
+          (alert) =>
+            `- ${alert.rule} in ${alert.path}:${String(alert.line)} [${alert.severity}]${formatCweSuffix(alert.cwe)}: ${alert.message}`,
+        )
         return {
           outcome: "fail",
           rationale: [
-            `${String(shipped.length)} open code-scanning alert(s) are in code that builds, runs or ships, so they must be fixed (there is no exception for them):`,
+            `${String(shipped.length)} open code-scanning alert(s) are in code that builds, runs or ships, so they must be fixed (there is no exception for them). Fix each alert:`,
             ...lines,
-            ...more,
           ].join("\n"),
         }
       }
@@ -439,7 +435,7 @@ export function codeScanning(): CheckDefinitionConfig {
       const persisted = await loadAndReconcileExceptionRegistry(
         path.join(process.cwd(), REGISTRY_RELATIVE_PATH),
         REGISTRY_RELATIVE_PATH,
-        registrySchema,
+        REGISTRY_SCHEMA,
         findings,
         createDevStub,
       )
@@ -462,7 +458,7 @@ export function codeScanning(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            `${String(incomplete.length)} development-only finding(s) have an incomplete record in ${REGISTRY_RELATIVE_PATH}:`,
+            `${String(incomplete.length)} development-only finding(s) have an incomplete record in ${REGISTRY_RELATIVE_PATH}. Fix each record:`,
             ...incomplete.map((finding) => `- ${finding.id}`),
           ].join("\n"),
         }

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "exceptions-naming.schema.json",
+  "title": ".repo-contract/exceptions/naming.json",
+  "description": "The registry of names the Naming check accepts because another party fixes them. The standard rewrites the file with the `exceptions` list only, so a key beside it is dropped.",
+  "type": "object",
+  "properties": {
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    }
+  },
+  "required": ["exceptions"],
+  "$defs": {
+    "record": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^naming:[\\s\\S]+$",
+          "description": "The record's id; it starts with \"naming:\" and is derived from the fields that identify the finding."
+        },
+        "version": {
+          "enum": [1, 2],
+          "description": "2 is the current shape. 1 is the legacy shape, still read."
+        },
+        "justification": {
+          "type": "string",
+          "description": "Why the exception is accepted."
+        },
+        "kind": {
+          "enum": ["verb", "pascal", "const", "params"],
+          "description": "The rule the name breaks."
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name, or (anonymous)."
+        },
+        "ruleBroken": {
+          "type": "string",
+          "description": "The rule this record breaks."
+        },
+        "attempted": {
+          "type": "string",
+          "description": "What was tried first."
+        },
+        "constraint": {
+          "type": "string",
+          "description": "The technical constraint that forced the exception."
+        },
+        "whyPreferable": {
+          "type": "string",
+          "description": "Why this outcome beats the alternatives."
+        },
+        "residualRisk": {
+          "type": "string",
+          "description": "The risk that remains."
+        },
+        "revisitWhen": {
+          "type": "string",
+          "description": "The condition under which the record is reopened."
+        },
+        "expires": {
+          "type": "string",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "description": "A YYYY-MM-DD day after which the record no longer counts, or \"\" for none."
+        }
+      },
+      "required": ["id", "version", "justification", "kind", "file", "name"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": 2
+              }
+            },
+            "required": ["version"]
+          },
+          "then": {
+            "required": [
+              "ruleBroken",
+              "attempted",
+              "constraint",
+              "whyPreferable",
+              "residualRisk",
+              "revisitWhen",
+              "expires"
+            ]
+          },
+          "else": {
+            "properties": {
+              "ruleBroken": false,
+              "attempted": false,
+              "constraint": false,
+              "whyPreferable": false,
+              "residualRisk": false,
+              "revisitWhen": false,
+              "expires": false
+            }
+          }
+        }
+      ]
+    }
+  }
+}

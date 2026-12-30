@@ -1,6 +1,6 @@
 {
   // Extends internal-package-contract's org-wide strict baseline; add overrides only with a reason.
-  "extends": "internal-package-contract/tsconfig",
+  "extends": "@maverickcer/internal-package-contract/tsconfig",
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",

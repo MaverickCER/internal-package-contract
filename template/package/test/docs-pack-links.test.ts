@@ -9,15 +9,15 @@ import { describe, expect, it } from "vitest"
  * target is itself in the published package. A link to anything that is not published (source, tests,
  * examples, workflows) must be an absolute URL.
  */
-const root = path.resolve(import.meta.dirname, "..")
+const ROOT = path.resolve(import.meta.dirname, "..")
 
 interface PackResult {
   files: { path: string }[]
 }
 
-function publishedFiles(): string[] {
+function listPublishedFiles(): string[] {
   const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-    cwd: root,
+    cwd: ROOT,
     encoding: "utf8",
     shell: process.platform === "win32",
     // stderr stays visible so a failing `npm pack` explains itself.
@@ -49,7 +49,7 @@ function decodeTarget(target: string): string | undefined {
 const LINK = /\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(\S+)/g
 
 /** Relative link targets (anchor stripped) with the 1-based line they appear on; code fences are skipped. */
-function relativeLinks(markdown: string): { line: number; target: string }[] {
+function listRelativeLinks(markdown: string): { line: number; target: string }[] {
   const links: { line: number; target: string }[] = []
   // CommonMark: a fence opens with three or more backticks or tildes and closes only with the same
   // character, at least as many of them, and nothing else on the line.
@@ -85,7 +85,7 @@ describe("decodeTarget", () => {
   })
 })
 
-describe("relativeLinks", () => {
+describe("listRelativeLinks", () => {
   it("skips links inside backtick and tilde fences, honouring the opening length", () => {
     const markdown = [
       "[a](./a.md)",
@@ -100,25 +100,25 @@ describe("relativeLinks", () => {
       "~~~",
       "[b](./b.md)",
     ].join("\n")
-    expect(relativeLinks(markdown)).toEqual([
+    expect(listRelativeLinks(markdown)).toEqual([
       { line: 1, target: "./a.md" },
       { line: 11, target: "./b.md" },
     ])
   })
   it("does not close a fence on a different character or on a line with text after the marker", () => {
     const markdown = ["```", "~~~", "``` text", "[x](./x.md)", "```", "[y](./y.md)"].join("\n")
-    expect(relativeLinks(markdown)).toEqual([{ line: 6, target: "./y.md" }])
+    expect(listRelativeLinks(markdown)).toEqual([{ line: 6, target: "./y.md" }])
   })
   it("reads reference definitions indented by up to three spaces, but not four", () => {
-    expect(relativeLinks("  [details]: ./missing.md")).toEqual([
+    expect(listRelativeLinks("  [details]: ./missing.md")).toEqual([
       { line: 1, target: "./missing.md" },
     ])
-    expect(relativeLinks("    [code]: ./code.md")).toEqual([])
+    expect(listRelativeLinks("    [code]: ./code.md")).toEqual([])
   })
 })
 
 describe("published documentation links", () => {
-  const published = publishedFiles()
+  const published = listPublishedFiles()
   const documents = published.filter((file) => file.endsWith(".md"))
 
   it("publishes a meaningful number of documents", () => {
@@ -143,7 +143,9 @@ describe("published documentation links", () => {
   it("only links, by relative path, to files that are published", () => {
     const offenders: string[] = []
     for (const file of documents) {
-      for (const { line, target } of relativeLinks(readFileSync(path.join(root, file), "utf8"))) {
+      for (const { line, target } of listRelativeLinks(
+        readFileSync(path.join(ROOT, file), "utf8"),
+      )) {
         const decoded = decodeTarget(target)
         if (decoded === undefined) {
           offenders.push(`${file}:${String(line)}: ${target} (malformed percent-encoding)`)

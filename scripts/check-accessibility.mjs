@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `Accessibility` check (see checks/accessibility.ts). Runs pa11y over the built docs
 // site in the working directory and prints one JSON envelope: `{ ok: true, value, pagesScanned, ... }`
 // or `{ ok: false, error }`. The policy decides the verdict; a finding never makes this exit non-zero.
@@ -6,12 +8,15 @@
 // file:// URL in a headless Chrome. Two runners judge each page, axe-core and HTML_CodeSniffer, because
 // each finds problems the other does not. The pages are committed HTML, so nothing is built first.
 //
-// Where Chrome comes from: package.json `overrides` aliases pa11y's `puppeteer` to
-// `puppeteer-core`. So no browser is downloaded and no install script runs (a supply-chain scanner
-// flags install scripts). A browser must already be on the machine. The search order:
-// `PUPPETEER_EXECUTABLE_PATH` or `CHROME_PATH` when set, then the platform's usual install
-// locations, then a PATH lookup. None found is `{ ok: false }` with the error the policy records as
-// the `Accessibility:no-chrome` degradation. Chrome runs with its sandbox off because a CI runner
+// Where Chrome comes from: SECURITY.md's overrides recipe, which this package's own package.json
+// follows, aliases pa11y's `puppeteer` to `puppeteer-core`, so an install downloads no browser and
+// runs no install script (a supply-chain scanner flags install scripts). The search order: `PUPPETEER_EXECUTABLE_PATH` or
+// `CHROME_PATH` when set, then the platform's usual install locations, then a PATH lookup. With
+// none found, the pinned Chrome for Testing build is fetched on demand into
+// node_modules/.cache/internal-package-contract/chrome, checked against the SHA-256 this package
+// recorded for it (scripts/chrome/fetch.mjs), and reused while its executable is unchanged.
+// `IPC_CHROME_FETCH=0` turns the fetch off. No Chrome is `{ ok: false }` with the error the
+// policy records as the `Accessibility:no-chrome` degradation. Chrome runs with its sandbox off because a CI runner
 // restricts the kernel feature the sandbox needs. Every page it loads is the package's own
 // committed HTML.
 //
@@ -26,10 +31,11 @@ import { sync as spawnSync } from "cross-spawn"
 import { access } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { pathToFileURL } from "node:url"
-import { resolvePages } from "./accessibility-pages.mjs"
+import { PAGES_AT_ONCE, mapWithLimit, resolvePages } from "./accessibility-pages.mjs"
+import { fetchChrome, resolveChromeExecutable } from "./chrome/fetch.mjs"
 
-const repoRoot = process.cwd()
-const docsDir = join(repoRoot, "docs")
+const REPO_ROOT = process.cwd()
+const DOCS_DIR = join(REPO_ROOT, "docs")
 
 // The Chrome and Chromium install locations to try, in priority order, per platform. They are
 // checked only when neither `PUPPETEER_EXECUTABLE_PATH` nor `CHROME_PATH` is set. The list covers
@@ -55,7 +61,7 @@ const CANDIDATE_EXECUTABLE_PATHS = {
 // The last resort, looked up on PATH: covers a Chromium installed somewhere the list above misses.
 const PATH_LOOKUP_NAMES = ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium"]
 
-async function pathExists(path) {
+async function getPathExists(path) {
   try {
     await access(path)
     return true
@@ -71,11 +77,11 @@ async function pathExists(path) {
  */
 async function findChromeExecutable() {
   const override = process.env.PUPPETEER_EXECUTABLE_PATH ?? process.env.CHROME_PATH
-  if (override && (await pathExists(override))) return override
+  if (override && (await getPathExists(override))) return override
 
   const candidates = CANDIDATE_EXECUTABLE_PATHS[process.platform] ?? []
   for (const candidate of candidates) {
-    if (await pathExists(candidate)) return candidate
+    if (await getPathExists(candidate)) return candidate
   }
 
   for (const name of PATH_LOOKUP_NAMES) {
@@ -90,7 +96,7 @@ async function findChromeExecutable() {
 }
 
 /** An axe result axe itself could not decide (its `incomplete` bucket). */
-function isNeedsReview(issue) {
+function getIsNeedsReview(issue) {
   return issue.runner === "axe" && issue.runnerExtras?.needsFurtherReview === true
 }
 
@@ -100,7 +106,7 @@ function isNeedsReview(issue) {
  * entry's label, so removing it would break navigation. It is an upstream defect, so it is counted
  * rather than failed on. The same violation anywhere else in a page still fails.
  */
-function isTypedocNavNestedInteractive(issue) {
+function getIsTypedocNavNestedInteractive(issue) {
   return (
     issue.runner === "axe" &&
     issue.code === "nested-interactive" &&
@@ -113,7 +119,7 @@ function isTypedocNavNestedInteractive(issue) {
  * names an `Object.prototype` member (TypeDoc's `#constructor` section) duplicates itself. Verified
  * by hand: the document has exactly one such id. Counted, not failed on.
  */
-function isHtmlcsPrototypeIdFalsePositive(issue) {
+function getIsHtmlcsPrototypeIdFalsePositive(issue) {
   return (
     issue.runner === "htmlcs" &&
     /F77$/.test(issue.code ?? "") &&
@@ -124,13 +130,19 @@ function isHtmlcsPrototypeIdFalsePositive(issue) {
 }
 
 try {
-  const executablePath = await findChromeExecutable()
+  const { executablePath, fetchProblem } = await resolveChromeExecutable({
+    findInstalled: findChromeExecutable,
+    fetchPinned: () =>
+      fetchChrome({
+        cacheDir: join(REPO_ROOT, "node_modules", ".cache", "internal-package-contract", "chrome"),
+        env: process.env,
+      }),
+  })
   if (executablePath === undefined) {
     process.stdout.write(
       JSON.stringify({
         ok: false,
-        error:
-          "no system Chrome/Chromium executable found. Install one, or set PUPPETEER_EXECUTABLE_PATH.",
+        error: `no Chrome or Chromium on this machine, and none fetched: ${String(fetchProblem)}`,
       }),
     )
     process.exitCode = 0
@@ -144,19 +156,18 @@ try {
       args: ["--no-sandbox", "--disable-setuid-sandbox"],
     }
 
-    const existingPages = await resolvePages(docsDir)
+    const existingPages = await resolvePages(DOCS_DIR)
 
-    const perPage = await Promise.all(
-      existingPages.map(async (path) => {
-        const result = await pa11y(pathToFileURL(path).href, {
-          chromeLaunchConfig,
-          runners: ["axe", "htmlcs"],
-        })
-        // With more than one page scanned, a finding is actionable only if it names its page.
-        const page = relative(repoRoot, path)
-        return result.issues.map((issue) => ({ ...issue, page }))
-      }),
-    )
+    // A few pages at a time: pa11y starts a Chrome per scan, and 40 at once can exhaust a runner's memory.
+    const perPage = await mapWithLimit(existingPages, PAGES_AT_ONCE, async (path) => {
+      const result = await pa11y(pathToFileURL(path).href, {
+        chromeLaunchConfig,
+        runners: ["axe", "htmlcs"],
+      })
+      // With more than one page scanned, a finding is actionable only if it names its page.
+      const page = relative(REPO_ROOT, path)
+      return result.issues.map((issue) => ({ ...issue, page }))
+    })
 
     // `pagesScanned` separates "0 issues across N pages" from "0 pages to scan" (no built docs
     // site). Both leave `value` empty, and only the first is a clean pass. See resolvePages()
@@ -169,17 +180,17 @@ try {
     // package's tests check the benchmark charts' colour pairs numerically
     // (benchmark-render-page.test.ts).
     const all = perPage.flat()
-    const needsReview = all.filter(isNeedsReview)
-    const upstream = all.filter(isTypedocNavNestedInteractive)
-    const htmlcsBug = all.filter(isHtmlcsPrototypeIdFalsePositive)
+    const needsReview = all.filter(getIsNeedsReview)
+    const upstream = all.filter(getIsTypedocNavNestedInteractive)
+    const htmlcsBug = all.filter(getIsHtmlcsPrototypeIdFalsePositive)
     process.stdout.write(
       JSON.stringify({
         ok: true,
         value: all.filter(
           (issue) =>
-            !isNeedsReview(issue) &&
-            !isTypedocNavNestedInteractive(issue) &&
-            !isHtmlcsPrototypeIdFalsePositive(issue),
+            !getIsNeedsReview(issue) &&
+            !getIsTypedocNavNestedInteractive(issue) &&
+            !getIsHtmlcsPrototypeIdFalsePositive(issue),
         ),
         needsReview: needsReview.length,
         typedocNavNestedInteractive: upstream.length,

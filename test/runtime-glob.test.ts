@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { globToRegExp, matchesAllowList } from "../runtime/glob.js"
+import { convertGlobToRegExp, getMatchesAllowList } from "../runtime/glob.js"
 
 // discover.ts's schema-discovery walk only ever exercises this module
 // through `**`-heavy patterns in its own test fixtures: a bare single `*`
 // segment wildcard and `?` are never exercised anywhere else, so this file
-// drives globToRegExp() directly.
-describe("globToRegExp", () => {
+// drives convertGlobToRegExp() directly.
+describe("convertGlobToRegExp", () => {
   it("matches a `**` segment as any number of path segments, including zero", () => {
-    const re = globToRegExp("**/env.schema.ts")
+    const re = convertGlobToRegExp("**/env.schema.ts")
     expect(re.test("env.schema.ts")).toBe(true)
     expect(re.test("features/payments/env.schema.ts")).toBe(true)
   })
@@ -16,29 +16,29 @@ describe("globToRegExp", () => {
     // e.g. "foo**bar" or a trailing "**" with no following "/": not the
     // "any number of path segments" idiom, since that requires "**/" or a
     // leading/start-anchored "**/".
-    const re = globToRegExp("foo**bar")
+    const re = convertGlobToRegExp("foo**bar")
     expect(re.test("fooXYZbar")).toBe(true)
     expect(re.test("foo/nested/bar")).toBe(true)
 
-    const trailing = globToRegExp("features/**")
+    const trailing = convertGlobToRegExp("features/**")
     expect(trailing.test("features/anything")).toBe(true)
   })
 
   it("matches a bare `*` as any characters within one path segment only", () => {
-    const re = globToRegExp("features/*/env.schema.ts")
+    const re = convertGlobToRegExp("features/*/env.schema.ts")
     expect(re.test("features/payments/env.schema.ts")).toBe(true)
     expect(re.test("features/payments/nested/env.schema.ts")).toBe(false)
   })
 
   it("matches `?` as exactly one character within a path segment", () => {
-    const re = globToRegExp("env.schema.t?")
+    const re = convertGlobToRegExp("env.schema.t?")
     expect(re.test("env.schema.ts")).toBe(true)
     expect(re.test("env.schema.tsx")).toBe(false)
     expect(re.test("env.schema.t")).toBe(false)
   })
 
   it("escapes regex-special characters so they match literally", () => {
-    const re = globToRegExp("env.schema.ts")
+    const re = convertGlobToRegExp("env.schema.ts")
     expect(re.test("envXschemaXts")).toBe(false)
     expect(re.test("env.schema.ts")).toBe(true)
   })
@@ -70,8 +70,8 @@ describe("globToRegExp", () => {
     // corrupted detection drops the trailing character entirely instead of
     // emitting `.*` in the middle).
     ["a**b", "^a.*b$"],
-  ])("globToRegExp(%j) produces exactly %s", (pattern, expectedSource) => {
-    expect(globToRegExp(pattern).source).toBe(expectedSource)
+  ])("convertGlobToRegExp(%j) produces exactly %s", (pattern, expectedSource) => {
+    expect(convertGlobToRegExp(pattern).source).toBe(expectedSource)
   })
 
   // Match table ported from data-cap's suite, which exercised the same behavior case by case.
@@ -114,39 +114,39 @@ describe("globToRegExp", () => {
     // anchored at both ends
     ["user.ts", "src/user.ts", false],
     ["src/user", "src/user.ts", false],
-  ])("globToRegExp(%j) vs %j -> %s", (pattern, input, matches) => {
-    expect(globToRegExp(pattern).test(input)).toBe(matches)
+  ])("convertGlobToRegExp(%j) vs %j -> %s", (pattern, input, matches) => {
+    expect(convertGlobToRegExp(pattern).test(input)).toBe(matches)
   })
 
   it("produces the exact source for a representative pattern", () => {
     // note: `RegExp.prototype.source` escapes `/` as `\/`
-    expect(globToRegExp("**/*.ts").source).toBe("^(?:.*\\/)?[^/]*\\.ts$")
-    expect(globToRegExp("a**b").source).toBe("^a.*b$")
-    expect(globToRegExp("?").source).toBe("^[^/]$")
+    expect(convertGlobToRegExp("**/*.ts").source).toBe("^(?:.*\\/)?[^/]*\\.ts$")
+    expect(convertGlobToRegExp("a**b").source).toBe("^a.*b$")
+    expect(convertGlobToRegExp("?").source).toBe("^[^/]$")
   })
 })
 
-describe("matchesAllowList", () => {
+describe("getMatchesAllowList", () => {
   const cli = ["src/cli/**"]
   it("matches a relative pattern against the path as given", () => {
-    expect(matchesAllowList(cli, "src/cli/index.ts", "/repo")).toBe(true)
-    expect(matchesAllowList(cli, "src/build/index.ts", "/repo")).toBe(false)
+    expect(getMatchesAllowList(cli, "src/cli/index.ts", "/repo")).toBe(true)
+    expect(getMatchesAllowList(cli, "src/build/index.ts", "/repo")).toBe(false)
   })
   it("matches it against an absolute path inside the working directory, on Windows too", () => {
-    expect(matchesAllowList(cli, "/repo/src/cli/index.ts", "/repo")).toBe(true)
-    expect(matchesAllowList(cli, "C:\\repo\\src\\cli\\index.ts", "C:\\repo")).toBe(true)
+    expect(getMatchesAllowList(cli, "/repo/src/cli/index.ts", "/repo")).toBe(true)
+    expect(getMatchesAllowList(cli, "C:\\repo\\src\\cli\\index.ts", "C:\\repo")).toBe(true)
   })
   it("never treats a folder that only starts like the working directory, or one outside it, as inside", () => {
-    expect(matchesAllowList(cli, "/repoXsrc/cli/index.ts", "/repo")).toBe(false)
-    expect(matchesAllowList(cli, "/zzzz/src/cli/index.ts", "/repo")).toBe(false)
+    expect(getMatchesAllowList(cli, "/repoXsrc/cli/index.ts", "/repo")).toBe(false)
+    expect(getMatchesAllowList(cli, "/zzzz/src/cli/index.ts", "/repo")).toBe(false)
   })
   it("matches inside a working directory that is a filesystem root", () => {
-    expect(matchesAllowList(cli, "/src/cli/index.ts", "/")).toBe(true)
-    expect(matchesAllowList(cli, "C:\\src\\cli\\index.ts", "C:\\")).toBe(true)
-    expect(matchesAllowList(cli, "/src/build/index.ts", "/")).toBe(false)
+    expect(getMatchesAllowList(cli, "/src/cli/index.ts", "/")).toBe(true)
+    expect(getMatchesAllowList(cli, "C:\\src\\cli\\index.ts", "C:\\")).toBe(true)
+    expect(getMatchesAllowList(cli, "/src/build/index.ts", "/")).toBe(false)
   })
   it("is true when any one pattern matches, and false for an empty list", () => {
-    expect(matchesAllowList(["docs/**", ...cli], "/repo/src/cli/index.ts", "/repo")).toBe(true)
-    expect(matchesAllowList([], "src/cli/index.ts", "/repo")).toBe(false)
+    expect(getMatchesAllowList(["docs/**", ...cli], "/repo/src/cli/index.ts", "/repo")).toBe(true)
+    expect(getMatchesAllowList([], "src/cli/index.ts", "/repo")).toBe(false)
   })
 })

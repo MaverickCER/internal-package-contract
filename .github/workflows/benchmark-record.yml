@@ -34,10 +34,12 @@ on:
         type: string
         default: ""
       benchmark-command:
+        description: Command that runs every suite and writes each directory's results.json and BENCHMARKS.md.
         required: false
         type: string
         default: npm run benchmark
       build-command:
+        description: Command that builds the package before the suites run.
         required: false
         type: string
         default: npm run build
@@ -46,6 +48,10 @@ on:
         required: false
         type: string
         default: 24.x
+
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
 
 jobs:
   record:
@@ -122,7 +128,7 @@ jobs:
           for index in "${!dirs[@]}"; do
             args=("${dirs[$index]}/results.json" "${histories[$index]}" --commit "$SHA")
             [ -n "$PR" ] && args+=(--pr "$PR")
-            node node_modules/internal-package-contract/scripts/benchmark/append-history.mjs "${args[@]}"
+            node node_modules/@maverickcer/internal-package-contract/scripts/benchmark/append-history.mjs "${args[@]}"
           done
           echo "record=true" >> "$GITHUB_OUTPUT"
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { EXCEPTION_V2_FIELD_KEYS } from "../../checks/exception-record.js"
 import type { ExceptionPolicy, ExceptionPolicyConfig } from "repo-contract/helpers"
 

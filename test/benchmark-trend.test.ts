@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { describeGroup, renderTrendTable, trendOf, trendRows } from "../scripts/benchmark/trend.mjs"
+import {
+  describeGroup,
+  renderTrendTable,
+  getTrendOf,
+  getTrendRows,
+} from "../scripts/benchmark/trend.mjs"
 
-const entry = (cls: string | null, notation: string | null, extra: object = {}) => ({
+const getEntry = (cls: string | null, notation: string | null, extra: object = {}) => ({
   class: cls,
   notation,
   ...extra,
@@ -30,54 +35,56 @@ describe("describeGroup", () => {
   })
 })
 
-describe("trendOf", () => {
-  const linear = entry("linear", "O(n)")
-  const quadratic = entry("quadratic", "O(n²)")
+describe("getTrendOf", () => {
+  const linear = getEntry("linear", "O(n)")
+  const quadratic = getEntry("quadratic", "O(n²)")
   it("says the same, worse or improved, with both notations", () => {
-    expect(trendOf(linear, linear, true)).toBe("same")
-    expect(trendOf(quadratic, linear, true)).toBe("worse (O(n) → O(n²))")
-    expect(trendOf(linear, quadratic, true)).toBe("improved (O(n²) → O(n))")
+    expect(getTrendOf(linear, linear, true)).toBe("same")
+    expect(getTrendOf(quadratic, linear, true)).toBe("worse (O(n) → O(n²))")
+    expect(getTrendOf(linear, quadratic, true)).toBe("improved (O(n²) → O(n))")
   })
   it("compares neighbouring classes too", () => {
-    expect(trendOf(entry("linearithmic", "O(n log n)"), linear, true)).toBe(
+    expect(getTrendOf(getEntry("linearithmic", "O(n log n)"), linear, true)).toBe(
       "worse (O(n) → O(n log n))",
     )
-    expect(trendOf(entry("constant", "O(1)"), entry("logarithmic", "O(log n)"), true)).toBe(
-      "improved (O(log n) → O(1))",
-    )
+    expect(
+      getTrendOf(getEntry("constant", "O(1)"), getEntry("logarithmic", "O(log n)"), true),
+    ).toBe("improved (O(log n) → O(1))")
   })
   it("says N/A, and why, when either run could not determine it", () => {
-    expect(trendOf(entry(null, null), linear, true)).toBe("N/A (this run could not determine it)")
-    expect(trendOf(undefined, linear, true)).toBe("N/A (this run could not determine it)")
-    expect(trendOf(linear, entry(null, null), true)).toBe(
+    expect(getTrendOf(getEntry(null, null), linear, true)).toBe(
+      "N/A (this run could not determine it)",
+    )
+    expect(getTrendOf(undefined, linear, true)).toBe("N/A (this run could not determine it)")
+    expect(getTrendOf(linear, getEntry(null, null), true)).toBe(
       "N/A (the previous run could not determine it)",
     )
-    expect(trendOf(linear, { notation: "O(n)" }, true)).toBe(
+    expect(getTrendOf(linear, { notation: "O(n)" }, true)).toBe(
       "N/A (the previous run could not determine it)",
     )
-    expect(trendOf({ notation: "O(n)" }, linear, true)).toBe(
+    expect(getTrendOf({ notation: "O(n)" }, linear, true)).toBe(
       "N/A (this run could not determine it)",
     )
   })
   it("says N/A when there was nothing to compare with", () => {
-    expect(trendOf(linear, undefined, false)).toBe("N/A (no previous run)")
-    expect(trendOf(linear, undefined, true)).toBe("N/A (not measured in the previous run)")
-    expect(trendOf(entry(null, null), undefined, false)).toBe(
+    expect(getTrendOf(linear, undefined, false)).toBe("N/A (no previous run)")
+    expect(getTrendOf(linear, undefined, true)).toBe("N/A (not measured in the previous run)")
+    expect(getTrendOf(getEntry(null, null), undefined, false)).toBe(
       "N/A (this run could not determine it)",
     )
   })
 })
 
-describe("trendRows and renderTrendTable", () => {
+describe("getTrendRows and renderTrendTable", () => {
   const run = (complexity: object) => ({ analysis: { complexity } })
   it("gives one row per group, in order, with the variable each varies", () => {
-    const rows = trendRows(
+    const rows = getTrendRows(
       run({
-        "fn:a": entry("linear", "O(n)", { variable: "item" }),
-        "fn:a#width": entry("constant", "O(1)", { variable: "width" }),
-        "fn:b": entry(null, null),
+        "fn:a": getEntry("linear", "O(n)", { variable: "item" }),
+        "fn:a#width": getEntry("constant", "O(1)", { variable: "width" }),
+        "fn:b": getEntry(null, null),
       }),
-      run({ "fn:a": entry("quadratic", "O(n²)"), "fn:b": entry("linear", "O(n)") }),
+      run({ "fn:a": getEntry("quadratic", "O(n²)"), "fn:b": getEntry("linear", "O(n)") }),
     )
     expect(rows).toEqual([
       { name: "a", variable: "item", bigO: "O(n)", trend: "improved (O(n²) → O(n))" },
@@ -96,18 +103,18 @@ describe("trendRows and renderTrendTable", () => {
     ])
   })
   it("tells a first run, or a previous run without an analysis, from a new group", () => {
-    const current = run({ "fn:a": entry("linear", "O(n)") })
+    const current = run({ "fn:a": getEntry("linear", "O(n)") })
     for (const previous of [undefined, null, {}, { analysis: {} }]) {
-      expect(trendRows(current, previous)[0]?.trend).toBe("N/A (no previous run)")
+      expect(getTrendRows(current, previous)[0]?.trend).toBe("N/A (no previous run)")
     }
   })
   it("has no rows without an analysis", () => {
-    expect(trendRows(undefined, undefined)).toEqual([])
-    expect(trendRows({}, {})).toEqual([])
-    expect(trendRows({ analysis: {} }, {})).toEqual([])
+    expect(getTrendRows(undefined, undefined)).toEqual([])
+    expect(getTrendRows({}, {})).toEqual([])
+    expect(getTrendRows({ analysis: {} }, {})).toEqual([])
   })
   it("tolerates a group recorded as nothing", () => {
-    expect(trendRows(run({ "fn:a": null }), run({}))).toEqual([
+    expect(getTrendRows(run({ "fn:a": null }), run({}))).toEqual([
       {
         name: "a",
         variable: "—",

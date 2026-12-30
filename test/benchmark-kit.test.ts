@@ -2,26 +2,28 @@ import { describe, expect, it } from "vitest"
 import {
   COMPLEXITY_NOTATION,
   DEFAULT_RATES,
+  MAX_SENTENCE_WORDS,
   QUICK_TIERS,
   STANDARD_TIERS,
   SuiteDefinitionError,
-  agreement,
+  judgeAgreement,
   analyze,
   computeDurationStats,
   defineSuite,
   estimateCost,
-  expectationOf,
-  groupName,
+  getExpectation,
+  getLongSentence,
+  formatGroupName,
   parseGroup,
   formatBytes,
   formatMs,
   formatUsd,
-  percentile,
+  computePercentile,
   renderReport,
   runSuite,
   sample,
-  tierName,
-  timed,
+  formatTierName,
+  measureTimed,
   validateResults,
   validateTiers,
 } from "../scripts/benchmark/kit/index.mjs"
@@ -29,7 +31,7 @@ import type { Suite } from "../scripts/benchmark/kit/index.mjs"
 
 const LONG = "A sufficiently long and honest explanation."
 
-function validSuite(overrides: Partial<Suite> = {}): Suite {
+function getValidSuite(overrides: Partial<Suite> = {}): Suite {
   return {
     package: { name: "demo", version: "1.2.3" },
     workload: { unit: "item", description: "One item processed per unit of n.", typicalN: 640 },
@@ -73,27 +75,36 @@ describe("tiers", () => {
   it("is the ten-point doubling ladder, with a five-point quick ladder", () => {
     expect(STANDARD_TIERS).toEqual([20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240])
     expect(QUICK_TIERS).toEqual([20, 40, 80, 160, 320])
-    expect(tierName(640)).toBe("n640")
+    expect(formatTierName(640)).toBe("n640")
   })
   it("validates a tier list", () => {
     expect(validateTiers(STANDARD_TIERS)).toEqual([])
     expect(validateTiers([1, 2, 3])).toEqual([
-      "tiers must list at least 4 sizes, or the growth rate (big-O) cannot be estimated",
+      "tiers must list at least 4 sizes, or the growth rate (big-O) cannot be estimated. Add more sizes",
     ])
-    expect(validateTiers("x" as never)).toHaveLength(1)
-    expect(validateTiers([1, 2, 3, 4.5])).toEqual(["tiers must all be positive integers"])
-    expect(validateTiers([1, 2, 3, 0])).toContain("tiers must all be positive integers")
-    expect(validateTiers([1, 2, 2, 3])).toEqual(["tiers must be strictly ascending"])
-    expect(validateTiers([1, 3, 2, 4])).toEqual(["tiers must be strictly ascending"])
+    // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+    expect(validateTiers("x")).toHaveLength(1)
+    expect(validateTiers([1, 2, 3, 4.5])).toEqual([
+      "tiers must all be positive integers. Replace the others with positive integers",
+    ])
+    expect(validateTiers([1, 2, 3, 0])).toContain(
+      "tiers must all be positive integers. Replace the others with positive integers",
+    )
+    expect(validateTiers([1, 2, 2, 3])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
+    expect(validateTiers([1, 3, 2, 4])).toEqual([
+      "tiers must be strictly ascending. Sort them and remove duplicates",
+    ])
   })
 })
 
 describe("measure", () => {
   it("computes percentiles, tolerating an empty list", () => {
-    expect(percentile([], 0.5)).toBe(0)
-    expect(percentile([1, 2, 3, 4], 0.5)).toBe(3)
-    expect(percentile([1, 2, 3, 4], 0.95)).toBe(4)
-    expect(percentile([1, 2, 3, 4], 0)).toBe(1)
+    expect(computePercentile([], 0.5)).toBe(0)
+    expect(computePercentile([1, 2, 3, 4], 0.5)).toBe(3)
+    expect(computePercentile([1, 2, 3, 4], 0.95)).toBe(4)
+    expect(computePercentile([1, 2, 3, 4], 0)).toBe(1)
   })
   it("computes duration statistics", () => {
     const stats = computeDurationStats([4, 1, 3, 2], 2)
@@ -140,8 +151,8 @@ describe("measure", () => {
       batchSize: 1,
     })
   })
-  it("records a duration reported with timed(), but never reads a plain returned number as a time", async () => {
-    const reported = await sample(() => timed(7), {
+  it("records a duration reported with measureTimed(), but never reads a plain returned number as a time", async () => {
+    const reported = await sample(() => measureTimed(7), {
       warmupIterations: 0,
       minIterations: 2,
       maxIterations: 2,
@@ -157,7 +168,7 @@ describe("measure", () => {
       minSampleMs: 0,
     })
     expect(plain.wallMs[0]).toBeLessThan(5)
-    const nonFinite = await sample(() => timed(Number.NaN), {
+    const nonFinite = await sample(() => measureTimed(Number.NaN), {
       warmupIterations: 0,
       minIterations: 1,
       maxIterations: 1,
@@ -275,20 +286,20 @@ describe("cost model", () => {
 
 describe("defineSuite()", () => {
   it("accepts a fully documented suite and applies defaults", () => {
-    const suite = defineSuite(validSuite())
+    const suite = defineSuite(getValidSuite())
     expect(suite.tiers).toEqual(STANDARD_TIERS)
     expect(Object.isFrozen(suite)).toBe(true)
   })
   it("defaults typicalN to 640 and rejects one that is not a tier", () => {
-    const noTypical = validSuite()
+    const noTypical = getValidSuite()
     delete (noTypical.workload as { typicalN?: number }).typicalN
     expect((defineSuite(noTypical).workload as { typicalN: number }).typicalN).toBe(640)
     expect(() =>
-      defineSuite(validSuite({ workload: { unit: "item", description: LONG, typicalN: 7 } })),
+      defineSuite(getValidSuite({ workload: { unit: "item", description: LONG, typicalN: 7 } })),
     ).toThrow("workload.typicalN (7) must be one of the tiers.")
   })
   it("rejects undocumented or placeholder documentation, listing every problem at once", () => {
-    const bad = validSuite()
+    const bad = getValidSuite()
     bad.functions[0] = {
       ...bad.functions[0]!,
       why: "todo",
@@ -316,7 +327,7 @@ describe("defineSuite()", () => {
     }
   })
   it("validates shape: package, workload, tiers, end-to-end, functions", () => {
-    const messages = (suite: unknown): string => {
+    const getMessages = (suite: unknown): string => {
       try {
         defineSuite(suite as Suite)
         return ""
@@ -324,34 +335,36 @@ describe("defineSuite()", () => {
         return (error as SuiteDefinitionError).problems.join("\n")
       }
     }
-    expect(messages({})).toContain("package.name is required.")
-    expect(messages({})).toContain("workload.unit is required")
-    expect(messages({})).toContain("endToEnd.purpose")
-    expect(messages({})).toContain("functions must list at least one benchmarked function.")
-    expect(messages(validSuite({ tiers: [1, 2] }))).toContain(
+    expect(getMessages({})).toContain("package.name is required.")
+    expect(getMessages({})).toContain("workload.unit is required")
+    expect(getMessages({})).toContain("endToEnd.purpose")
+    expect(getMessages({})).toContain("functions must list at least one benchmarked function.")
+    expect(getMessages(getValidSuite({ tiers: [1, 2] }))).toContain(
       "tiers: tiers must list at least 4 sizes",
     )
-    const noRun = validSuite()
+    const noRun = getValidSuite()
     ;(noRun.endToEnd.baseline as { run?: unknown }).run = undefined
-    expect(messages(noRun)).toContain(
-      "endToEnd.baseline.run must be a function (or give call and input).",
+    expect(getMessages(noRun)).toContain(
+      "endToEnd.baseline.run must be a function (or give call and createInput).",
     )
-    const dup = validSuite()
+    const dup = getValidSuite()
     dup.functions.push({ ...dup.functions[0]! })
-    expect(messages(dup)).toContain("sum).id is duplicated.")
-    const badId = validSuite()
+    expect(getMessages(dup)).toContain("sum).id is duplicated.")
+    const badId = getValidSuite()
     badId.functions[0] = { ...badId.functions[0]!, id: "Not Kebab" }
-    expect(messages(badId)).toContain(".id must be kebab-case")
-    const badSetup = validSuite()
+    expect(getMessages(badId)).toContain(".id must be kebab-case")
+    const badSetup = getValidSuite()
     ;(badSetup.functions[0] as { setup?: unknown }).setup = 5
-    expect(messages(badSetup)).toContain(".setup must be a function.")
-    const noRunFn = validSuite()
+    expect(getMessages(badSetup)).toContain(".setup must be a function.")
+    const noRunFn = getValidSuite()
     ;(noRunFn.functions[0] as { run?: unknown }).run = undefined
-    expect(messages(noRunFn)).toContain(".run must be a function (or give call and input).")
+    expect(getMessages(noRunFn)).toContain(
+      ".run must be a function (or give call and createInput).",
+    )
   })
   it("validates variables, variants, notCovered and inEndToEnd", () => {
-    const messages = (mutate: (fn: Suite["functions"][number]) => void): string => {
-      const suite = validSuite()
+    const getMessages = (mutate: (fn: Suite["functions"][number]) => void): string => {
+      const suite = getValidSuite()
       mutate(suite.functions[0]!)
       try {
         defineSuite(suite)
@@ -361,52 +374,52 @@ describe("defineSuite()", () => {
       }
     }
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.variables = [{ name: "", how: "later" as never, description: "short" }]
       }),
     ).toContain("variables[0].name is required.")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.variables = [{ name: "x", how: "fixed", description: "A fixed variable." }]
       }),
     ).toContain('variables[0].value is required for a "fixed" variable')
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.variables = [{ name: "x", how: "fixed", value: 1, description: "A fixed variable." }]
       }),
     ).toBe("")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.variants = [{ name: "Bad Name", description: "x" }]
       }),
     ).toContain("variants[0].name must be kebab-case.")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.variants = [{ name: "ok", description: "A real description." }]
       }),
     ).toBe("")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.notCovered = [{ name: "", reason: "short" }]
       }),
     ).toContain("notCovered[0] needs a name and a reason")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.notCovered = [{ name: "x", reason: "A genuine reason here." }]
       }),
     ).toBe("")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.inEndToEnd = { callsPerOperation: "many" as never, description: "A real description." }
       }),
     ).toContain("callsPerOperation must be a number or a function of n.")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.inEndToEnd = { callsPerOperation: (n) => n, description: "A real description." }
       }),
     ).toBe("")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.inEndToEnd = { callsPerOperation: 1, description: "x" }
       }),
     ).toContain("inEndToEnd.description")
@@ -417,14 +430,14 @@ describe("defineSuite()", () => {
   })
 })
 
-describe("call/input shorthand", () => {
+describe("call/createInput shorthand", () => {
   const LADDER = [20, 40, 80, 160]
-  const base = () => ({
+  const getBase = () => ({
     tiers: LADDER,
     workload: { unit: "item", description: LONG, typicalN: 80 },
   })
-  const messages = (mutate: (fn: Suite["functions"][number]) => void): string => {
-    const suite = validSuite(base())
+  const getMessages = (mutate: (fn: Suite["functions"][number]) => void): string => {
+    const suite = getValidSuite(getBase())
     mutate(suite.functions[0]!)
     try {
       defineSuite(suite)
@@ -435,67 +448,69 @@ describe("call/input shorthand", () => {
   }
   it("accepts an imported function plus an argument builder", () => {
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         delete fn.run
         delete fn.setup
         fn.call = (a: number, b: number) => a + b
-        fn.input = (n) => [n, 1]
+        fn.createInput = (n) => [n, 1]
       }),
     ).toBe("")
   })
-  it("rejects a non-function call, a missing input, and mixing both forms", () => {
+  it("rejects a non-function call, a missing createInput, and mixing both forms", () => {
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.call = 5 as never
-        fn.input = (n) => [n]
+        fn.createInput = (n) => [n]
       }),
     ).toContain(".call must be the function to benchmark.")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         delete fn.run
         fn.call = () => 1
       }),
-    ).toContain(".input must be a function of n returning the argument list for call.")
+    ).toContain(".createInput must be a function of n returning the argument list for call.")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.call = () => 1
-        fn.input = (n) => [n]
+        fn.createInput = (n) => [n]
       }),
-    ).toContain("must use either call/input or setup/run, not both.")
+    ).toContain("must use either call/createInput or setup/run, not both.")
   })
-  it("invokes call with the arguments input builds at size n, for functions and end-to-end sides", async () => {
+  it("invokes call with the arguments createInput builds at size n, for functions and end-to-end sides", async () => {
     const seen: unknown[][] = []
+    // The call/createInput form: the valid function without its setup/run pair.
+    const callForm = { ...getValidSuite().functions[0]! }
+    delete callForm.run
+    delete callForm.setup
     const suite = defineSuite(
-      validSuite({
-        ...base(),
+      getValidSuite({
+        ...getBase(),
         endToEnd: {
-          ...validSuite().endToEnd,
+          ...getValidSuite().endToEnd,
           baseline: {
             description: LONG,
             call: (...args: unknown[]) => {
               seen.push(args)
             },
-            input: (n) => [n, "base"],
+            createInput: (n) => [n, "base"],
           },
           withPackage: {
             description: LONG,
             call: (...args: unknown[]) => {
               seen.push(args)
             },
-            input: (n, options) => [n, "pkg", options],
+            createInput: (n, options) => [n, "pkg", options],
           },
         },
         functions: [
           {
-            ...validSuite().functions[0]!,
-            run: undefined,
-            setup: undefined,
+            ...callForm,
             call: (...args: unknown[]) => {
               seen.push(args)
             },
-            input: (n: number, options?: unknown) => [n, "fn", options],
+            createInput: (n: number, options?: unknown) => [n, "fn", options],
             variants: [{ name: "warm", description: "A warm cache.", options: { warm: true } }],
-          } as never,
+          },
         ],
       }),
     )
@@ -519,7 +534,7 @@ describe("call/input shorthand", () => {
 describe("validateResults()", () => {
   it("accepts a real run and reports every departure from the documented shape", async () => {
     const suite = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
       }),
@@ -535,7 +550,7 @@ describe("validateResults()", () => {
       root: process.cwd(),
     })
     expect(validateResults(results)).toEqual([])
-    expect(validateResults(null)).toEqual(["results must be an object."])
+    expect(validateResults(null)).toEqual(["results must be an object. Add the object."])
     const broken = JSON.parse(JSON.stringify(results))
     broken.metadata.schemaVersion = 2
     delete broken.metadata.package
@@ -582,14 +597,14 @@ describe("validateResults()", () => {
       expect(text).toContain(expected)
     }
     expect(validateResults({ metadata: 1, results: 1, analysis: 1 })).toEqual([
-      "metadata must be an object.",
-      "results must map each group to its tiers.",
-      "analysis must be an object.",
+      "metadata must be an object. Add the object.",
+      "results must map each group to its tiers. Add the groups map.",
+      "analysis must be an object. Add the object.",
     ])
   })
   it("tolerates derived entries without CPU or heap data", async () => {
     const suite = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
       }),
@@ -623,16 +638,16 @@ describe("validateResults()", () => {
 
 describe("per-variant expectations", () => {
   const LADDER = [20, 40, 80, 160]
-  const base = () => ({
+  const getBase = () => ({
     tiers: LADDER,
     workload: { unit: "item", description: LONG, typicalN: 80 },
   })
-  const withVariants = () =>
-    validSuite({
-      ...base(),
+  const wrapWithVariants = () =>
+    getValidSuite({
+      ...getBase(),
       functions: [
         {
-          ...validSuite().functions[0]!,
+          ...getValidSuite().functions[0]!,
           variants: [
             { name: "all", description: "Everything is processed." },
             {
@@ -647,35 +662,35 @@ describe("per-variant expectations", () => {
       ],
     })
   it("uses a variant's own expectation, falling back to the function's", () => {
-    const fn = withVariants().functions[0]!
-    expect(expectationOf(fn, fn.variants![0])).toEqual({
+    const fn = wrapWithVariants().functions[0]!
+    expect(getExpectation(fn, fn.variants![0])).toEqual({
       expectedComplexity: "linear",
       complexityReason: LONG,
     })
-    expect(expectationOf(fn, fn.variants![1])).toMatchObject({ expectedComplexity: "constant" })
-    expect(expectationOf(fn, undefined).expectedComplexity).toBe("linear")
+    expect(getExpectation(fn, fn.variants![1])).toMatchObject({ expectedComplexity: "constant" })
+    expect(getExpectation(fn, undefined).expectedComplexity).toBe("linear")
   })
   it("uses a swept variable's own expectation over the variant's and the function's", () => {
     const fn = {
-      ...withVariants().functions[0]!,
+      ...wrapWithVariants().functions[0]!,
       sweeps: [
         { variable: "width", expectedComplexity: "quadratic", complexityReason: "wide is slow" },
       ],
     }
-    expect(expectationOf(fn, fn.variants![1], "width")).toEqual({
+    expect(getExpectation(fn, fn.variants![1], "width")).toEqual({
       expectedComplexity: "quadratic",
       complexityReason: "wide is slow",
     })
-    expect(expectationOf(fn, fn.variants![1], "other").expectedComplexity).toBe("constant")
-    expect(expectationOf({ ...fn, sweeps: undefined }, undefined, "width").expectedComplexity).toBe(
-      "linear",
-    )
+    expect(getExpectation(fn, fn.variants![1], "other").expectedComplexity).toBe("constant")
+    expect(
+      getExpectation({ ...fn, sweeps: undefined }, undefined, "width").expectedComplexity,
+    ).toBe("linear")
   })
   it("names and parses the group of a function, a variant and a swept variable", () => {
-    expect(groupName("sum")).toBe("fn:sum")
-    expect(groupName("sum", "cold")).toBe("fn:sum@cold")
-    expect(groupName("sum", undefined, "width")).toBe("fn:sum#width")
-    expect(groupName("sum", "cold", "width")).toBe("fn:sum@cold#width")
+    expect(formatGroupName("sum")).toBe("fn:sum")
+    expect(formatGroupName("sum", "cold")).toBe("fn:sum@cold")
+    expect(formatGroupName("sum", undefined, "width")).toBe("fn:sum#width")
+    expect(formatGroupName("sum", "cold", "width")).toBe("fn:sum@cold#width")
     expect(parseGroup("fn:sum")).toStrictEqual({ id: "sum" })
     expect(parseGroup("fn:sum@cold")).toStrictEqual({ id: "sum", variant: "cold" })
     expect(parseGroup("fn:sum#width")).toStrictEqual({ id: "sum", variable: "width" })
@@ -691,16 +706,12 @@ describe("per-variant expectations", () => {
     expect(parseGroup("fn:")).toBeUndefined()
   })
   it("validates a variant's expectation and reason", () => {
-    const messages = (
-      mutate: (v: {
-        name: string
-        description: string
-        expectedComplexity?: string
-        complexityReason?: string
-      }) => void,
-    ): string => {
-      const suite = withVariants()
-      mutate(suite.functions[0]!.variants![1] as never)
+    type Variant = NonNullable<Suite["functions"][number]["variants"]>[number]
+    const getMessages = (mutate: (v: Variant) => void): string => {
+      const suite = wrapWithVariants()
+      const variant = suite.functions[0]?.variants?.[1]
+      expect(variant).toBeDefined()
+      if (variant !== undefined) mutate(variant)
       try {
         defineSuite(suite)
         return ""
@@ -708,23 +719,24 @@ describe("per-variant expectations", () => {
         return (error as SuiteDefinitionError).problems.join("\n")
       }
     }
-    expect(messages(() => undefined)).toBe("")
+    expect(getMessages(() => undefined)).toBe("")
     expect(
-      messages((v) => {
+      getMessages((v) => {
+        // @ts-expect-error: a suite file is JavaScript; an expectation that is not a complexity class is what this refuses
         v.expectedComplexity = "fast"
       }),
     ).toContain("variants[1].expectedComplexity must be one of")
     expect(
-      messages((v) => {
+      getMessages((v) => {
         v.complexityReason = ""
       }),
     ).toContain("variants[1].complexityReason (why this variant differs)")
   })
   it("compares each variant with its own expectation in the analysis and the report", async () => {
-    const suite = defineSuite(withVariants())
+    const suite = defineSuite(wrapWithVariants())
     const group = (fn: (n: number) => number) => ({
       area: "function",
-      tiers: Object.fromEntries(LADDER.map((n) => [tierName(n), entry(n, fn(n))])),
+      tiers: Object.fromEntries(LADDER.map((n) => [formatTierName(n), getEntry(n, fn(n))])),
     })
     const results = { "fn:sum@all": group((n) => n * 0.1), "fn:sum@scoped": group(() => 1) }
     const analysis = analyze({ suite, results, tiers: LADDER })
@@ -736,23 +748,23 @@ describe("per-variant expectations", () => {
       expected: "constant",
       agreement: "matches",
     })
-    const text = renderReport({ ...fakeResultsShell(suite), results, analysis }, suite)
+    const text = renderReport({ ...getFakeResultsShell(suite), results, analysis }, suite)
     expect(text).toContain("**Expected for this variant: O(1).** Scoping selects a single item")
   })
 })
 
-describe("agreement()", () => {
+describe("judgeAgreement()", () => {
   it("compares measured with documented class", () => {
-    expect(agreement(null, "linear")).toBe("unknown")
-    expect(agreement("linear", "linear")).toBe("matches")
-    expect(agreement("linearithmic", "linear")).toBe("close")
-    expect(agreement("logarithmic", "constant")).toBe("close")
-    expect(agreement("quadratic", "linear")).toBe("differs")
-    expect(agreement("constant", "quadratic")).toBe("differs")
+    expect(judgeAgreement(null, "linear")).toBe("unknown")
+    expect(judgeAgreement("linear", "linear")).toBe("matches")
+    expect(judgeAgreement("linearithmic", "linear")).toBe("close")
+    expect(judgeAgreement("logarithmic", "constant")).toBe("close")
+    expect(judgeAgreement("quadratic", "linear")).toBe("differs")
+    expect(judgeAgreement("constant", "quadratic")).toBe("differs")
   })
 })
 
-function entry(n: number, medianMs: number, extra: Record<string, unknown> = {}) {
+function getEntry(n: number, medianMs: number, extra: Record<string, unknown> = {}) {
   return {
     id: `x@n${String(n)}`,
     status: "completed",
@@ -776,11 +788,11 @@ function entry(n: number, medianMs: number, extra: Record<string, unknown> = {})
 describe("analyze()", () => {
   const tiers = [20, 40, 80, 160]
   const suite = defineSuite(
-    validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } }),
+    getValidSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } }),
   )
   const group = (area: string, fn: (n: number) => number, extra: Record<string, unknown> = {}) => ({
     area,
-    tiers: Object.fromEntries(tiers.map((n) => [tierName(n), entry(n, fn(n), extra)])),
+    tiers: Object.fromEntries(tiers.map((n) => [formatTierName(n), getEntry(n, fn(n), extra)])),
   })
   const results = {
     "end-to-end:baseline": group("end-to-end", () => 1),
@@ -854,12 +866,12 @@ describe("analyze()", () => {
   })
   it("supports a function-of-n call count, a named variant, and zero overhead", () => {
     const withVariant = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers,
         workload: { unit: "item", description: LONG, typicalN: 80 },
         functions: [
           {
-            ...validSuite().functions[0]!,
+            ...getValidSuite().functions[0]!,
             variants: [
               { name: "cold", description: "A cold cache." },
               { name: "warm", description: "A warm cache." },
@@ -894,7 +906,10 @@ describe("analyze()", () => {
     )
   })
   it("subtracts the time of a function it includes, so nested calls are counted once", () => {
-    const base = validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } })
+    const base = getValidSuite({
+      tiers,
+      workload: { unit: "item", description: LONG, typicalN: 80 },
+    })
     const outer = {
       ...base.functions[0]!,
       inEndToEnd: {
@@ -929,8 +944,11 @@ describe("analyze()", () => {
     expect(tiny.contribution[0]!.rows[0].exclusiveMs).toBe(0)
   })
   it("rejects an includes list that names itself, an unknown function, or is not a list", () => {
-    const base = validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } })
-    const problems = (includes: unknown) => {
+    const base = getValidSuite({
+      tiers,
+      workload: { unit: "item", description: LONG, typicalN: 80 },
+    })
+    const getProblems = (includes: unknown) => {
       try {
         defineSuite({
           ...base,
@@ -950,22 +968,22 @@ describe("analyze()", () => {
         return (error as { problems: string[] }).problems
       }
     }
-    expect(problems(["sum"])).toContain(
-      "functions[0] (sum).inEndToEnd.includes cannot list itself.",
+    expect(getProblems(["sum"])).toContain(
+      "functions[0] (sum).inEndToEnd.includes cannot list itself. Remove its own id from the list.",
     )
-    expect(problems(["ghost"])).toContain(
-      'functions[0] (sum).inEndToEnd.includes names "ghost", which is not a function in this suite.',
+    expect(getProblems(["ghost"])).toContain(
+      'functions[0] (sum).inEndToEnd.includes names "ghost", which is not a function in this suite. Fix the id or add that function.',
     )
-    expect(problems("sum")).toContain(
-      "functions[0] (sum).inEndToEnd.includes must be a list of function ids.",
+    expect(getProblems("sum")).toContain(
+      "functions[0] (sum).inEndToEnd.includes must be a list of function ids. Set it to a list of ids.",
     )
-    expect(problems([3])).toContain(
-      "functions[0] (sum).inEndToEnd.includes must be a list of function ids.",
+    expect(getProblems([3])).toContain(
+      "functions[0] (sum).inEndToEnd.includes must be a list of function ids. Set it to a list of ids.",
     )
-    expect(problems(undefined)).toEqual([])
+    expect(getProblems(undefined)).toEqual([])
   })
   it("ignores functions without inEndToEnd and sizes a variant lacks", () => {
-    const plain = validSuite({ tiers })
+    const plain = getValidSuite({ tiers })
     delete (plain.functions[0] as { inEndToEnd?: unknown }).inEndToEnd
     const none = analyze({
       suite: defineSuite({ ...plain, workload: { unit: "item", description: LONG, typicalN: 80 } }),
@@ -975,7 +993,7 @@ describe("analyze()", () => {
     expect(none.contribution).toEqual([])
     const partial = analyze({
       suite,
-      results: { ...results, "fn:sum": { area: "function", tiers: { n20: entry(20, 2) } } },
+      results: { ...results, "fn:sum": { area: "function", tiers: { n20: getEntry(20, 2) } } },
       tiers,
     })
     expect(partial.contribution[0].rows).toHaveLength(1)
@@ -983,7 +1001,7 @@ describe("analyze()", () => {
   it("picks the measured size nearest the typical one, and the last as largest", () => {
     const { cost } = analyze({
       suite: defineSuite(
-        validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 160 } }),
+        getValidSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 160 } }),
       ),
       results,
       tiers: [20, 40],
@@ -997,7 +1015,7 @@ describe("analyze()", () => {
 
 describe("runSuite() and renderReport()", () => {
   const smallSuite = defineSuite(
-    validSuite({
+    getValidSuite({
       tiers: [20, 40, 80, 160],
       workload: { unit: "item", description: LONG, typicalN: 80 },
     }),
@@ -1067,12 +1085,12 @@ describe("runSuite() and renderReport()", () => {
   })
   it("records a failing function as a failed tier instead of aborting", async () => {
     const failing = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
         functions: [
           {
-            ...validSuite().functions[0]!,
+            ...getValidSuite().functions[0]!,
             run: () => {
               throw new TypeError("boom")
             },
@@ -1101,12 +1119,12 @@ describe("runSuite() and renderReport()", () => {
   it("builds fresh state per sample and tears it down", async () => {
     const events: string[] = []
     const fresh = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
         functions: [
           {
-            ...validSuite().functions[0]!,
+            ...getValidSuite().functions[0]!,
             fresh: true,
             setup: (n) => {
               events.push("setup")
@@ -1155,7 +1173,7 @@ describe("runSuite() and renderReport()", () => {
     largest.cost.opsPerSecondPerCore = 1000
     const report = renderReport(results, smallSuite)
     expect(report).toContain(
-      "adds **no overhead this run could measure** (its median was at or below the baseline's",
+      "adds **no overhead this run could measure**. Its median was at or below the baseline's",
     )
     expect(report).toMatch(
       /Single-core throughput ceiling of the overhead alone \| not measurable \(no overhead measured\) \| 1,000 ops\/s \|/,
@@ -1179,7 +1197,7 @@ describe("runSuite() and renderReport()", () => {
       "## What adopting this package costs",
       "## 1. End-to-end: the package's total impact",
       "## 2. Function by function",
-      "### `sum`",
+      "### sum",
       "## 3. What makes up one end-to-end operation",
       "## Cost model",
       "## Environment and method",
@@ -1220,12 +1238,12 @@ describe("runSuite() and renderReport()", () => {
     const report = renderReport(onlyFn, smallSuite)
     expect(report).toContain("produced no complete result at the typical workload size")
     const failing = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
         functions: [
           {
-            ...validSuite().functions[0]!,
+            ...getValidSuite().functions[0]!,
             inEndToEnd: undefined,
             run: () => {
               throw new Error(
@@ -1256,13 +1274,13 @@ describe("runSuite() and renderReport()", () => {
     expect(failedReport).toMatch(/: Error: bad \| worse \\\| still\n/)
     expect(failedReport).not.toContain("/home/runner/work")
     expect(failedReport).toContain("**Deliberately not covered**")
-    expect(failedReport).toContain("Variant `cold`")
+    expect(failedReport).toContain("#### Variant cold\n")
     expect(failedReport).toContain("not enough data")
     const noCalls = defineSuite(
-      validSuite({
+      getValidSuite({
         tiers: [20, 40, 80, 160],
         workload: { unit: "item", description: LONG, typicalN: 80 },
-        functions: [{ ...validSuite().functions[0]!, inEndToEnd: undefined }],
+        functions: [{ ...getValidSuite().functions[0]!, inEndToEnd: undefined }],
       }),
     )
     const noAttribution = renderReport(
@@ -1284,13 +1302,13 @@ describe("runSuite() and renderReport()", () => {
 
 describe("per-function ladders and sampling", () => {
   const LADDER = [20, 40, 80, 160]
-  const base = () => ({
+  const getBase = () => ({
     tiers: LADDER,
     workload: { unit: "item", description: LONG, typicalN: 80 },
   })
   it("accepts a shorter ladder only with a reason, and validates it", () => {
-    const messages = (mutate: (fn: Suite["functions"][number]) => void): string => {
-      const suite = validSuite(base())
+    const getMessages = (mutate: (fn: Suite["functions"][number]) => void): string => {
+      const suite = getValidSuite(getBase())
       mutate(suite.functions[0]!)
       try {
         defineSuite(suite)
@@ -1300,18 +1318,18 @@ describe("per-function ladders and sampling", () => {
       }
     }
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.tiers = [10, 20, 40, 80]
         fn.tiersReason = "The function refuses more than one hundred attempts."
       }),
     ).toBe("")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.tiers = [10, 20, 40, 80]
       }),
     ).toContain("tiersReason")
     expect(
-      messages((fn) => {
+      getMessages((fn) => {
         fn.tiers = [10, 20, 30]
         fn.tiersReason = "The function refuses more than one hundred attempts."
       }),
@@ -1319,11 +1337,11 @@ describe("per-function ladders and sampling", () => {
   })
   it("measures a function on its own ladder and lets it override sampling", async () => {
     const suite = defineSuite(
-      validSuite({
-        ...base(),
+      getValidSuite({
+        ...getBase(),
         functions: [
           {
-            ...validSuite().functions[0]!,
+            ...getValidSuite().functions[0]!,
             tiers: [5, 10, 15, 20],
             tiersReason: "The function is only defined up to twenty.",
             sampling: {
@@ -1347,12 +1365,12 @@ describe("per-function ladders and sampling", () => {
   })
   it("applies sampling overrides to the end-to-end sides too", async () => {
     const suite = defineSuite(
-      validSuite({
-        ...base(),
+      getValidSuite({
+        ...getBase(),
         endToEnd: {
-          ...validSuite().endToEnd,
+          ...getValidSuite().endToEnd,
           baseline: {
-            ...validSuite().endToEnd.baseline,
+            ...getValidSuite().endToEnd.baseline,
             sampling: {
               minIterations: 2,
               maxIterations: 2,
@@ -1381,13 +1399,13 @@ describe("per-function ladders and sampling", () => {
   })
   it("falls back to the nearest measured size for the typical workload when there is no end-to-end data", () => {
     const suite = defineSuite(
-      validSuite({ ...base(), workload: { unit: "item", description: LONG, typicalN: 160 } }),
+      getValidSuite({ ...getBase(), workload: { unit: "item", description: LONG, typicalN: 160 } }),
     )
     expect(analyze({ suite, results: {}, tiers: [20, 40] }).cost.typicalN).toBe(40)
   })
 })
 
-function fakeResultsShell(suite: Suite) {
+function getFakeResultsShell(suite: Suite) {
   return {
     metadata: {
       package: { name: "demo" },
@@ -1413,15 +1431,15 @@ function fakeResultsShell(suite: Suite) {
 }
 
 describe("report presentation", () => {
-  const fakeResults = (baselineMs: number, withMs: number, cpuWithMs: number) => {
+  const getFakeResults = (baselineMs: number, withMs: number, cpuWithMs: number) => {
     const tiers = [20, 40, 80, 160]
     const suite = defineSuite(
-      validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } }),
+      getValidSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 80 } }),
     )
     const group = (area: string, ms: number, cpu: number) => ({
       area,
       tiers: Object.fromEntries(
-        tiers.map((n) => [tierName(n), entry(n, ms, { cpuMs: { medianMs: cpu } })]),
+        tiers.map((n) => [formatTierName(n), getEntry(n, ms, { cpuMs: { medianMs: cpu } })]),
       ),
     })
     const results = {
@@ -1459,23 +1477,23 @@ describe("report presentation", () => {
     }
   }
   it("shows an enormous relative overhead as a multiple of the baseline, and a modest one as a percent", () => {
-    const huge = fakeResults(0.0001, 0.2, 0.2)
+    const huge = getFakeResults(0.0001, 0.2, 0.2)
     expect(renderReport(huge.results, huge.suite)).toMatch(/\*\*[\d,]+× the baseline\*\*/)
-    const modest = fakeResults(1, 1.5, 1.5)
+    const modest = getFakeResults(1, 1.5, 1.5)
     const text = renderReport(modest.results, modest.suite)
     expect(text).toContain("**50% of the baseline**")
     expect(text).not.toContain("× baseline")
-    const tiny = fakeResults(10, 10.5, 10.5)
+    const tiny = getFakeResults(10, 10.5, 10.5)
     expect(renderReport(tiny.results, tiny.suite)).toContain("5.0%")
   })
   it("shows a function's nearest measured size, labelled, and calls out functions that differ from their documentation", async () => {
     const tiers = [20, 40, 80, 160]
     const suite = defineSuite(
-      validSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 160 } }),
+      getValidSuite({ tiers, workload: { unit: "item", description: LONG, typicalN: 160 } }),
     )
     const group = (area: string, fn: (n: number) => number) => ({
       area,
-      tiers: Object.fromEntries([20, 40].map((n) => [tierName(n), entry(n, fn(n))])),
+      tiers: Object.fromEntries([20, 40].map((n) => [formatTierName(n), getEntry(n, fn(n))])),
     })
     const quadratic = group("function", (n) => n * n)
     const results = {
@@ -1484,7 +1502,7 @@ describe("report presentation", () => {
       "fn:sum": quadratic,
     }
     const analysis = analyze({ suite, results, tiers })
-    const text = renderReport({ ...fakeResults(1, 2, 2).results, results, analysis }, suite)
+    const text = renderReport({ ...getFakeResults(1, 2, 2).results, results, analysis }, suite)
     expect(text).toContain("(at 40)")
     expect(text).toContain("> **Needs attention.**")
     expect(text).toContain(
@@ -1492,7 +1510,7 @@ describe("report presentation", () => {
     )
   })
   it("prints a price range smallest first even when CPU time exceeds wall time", () => {
-    const { suite, results } = fakeResults(0.001, 0.5, 5)
+    const { suite, results } = getFakeResults(0.001, 0.5, 5)
     const text = renderReport(results, suite)
     const row = text.split("\n").find((line) => line.startsWith("| 80 |"))!
     const cells = row.split("|").map((cell) => cell.trim())
@@ -1518,5 +1536,21 @@ describe("formatters", () => {
     expect(formatBytes(2048)).toBe("2.0 KiB")
     expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MiB")
     expect(formatBytes(-2048)).toBe("-2.0 KiB")
+  })
+})
+
+describe("getLongSentence", () => {
+  const words = (count: number): string => Array.from({ length: count }, () => "word").join(" ")
+
+  it("allows MAX_SENTENCE_WORDS words in a sentence and finds the first sentence over it", () => {
+    expect(MAX_SENTENCE_WORDS).toBe(25)
+    expect(getLongSentence(`${words(25)}.`)).toBeUndefined()
+    expect(getLongSentence(`Short. ${words(26)}. ${words(30)}.`)).toBe(`${words(26)}.`)
+  })
+
+  it("ends a sentence at . ! or ? followed by white space, and counts a code span as one word", () => {
+    expect(getLongSentence(`${words(20)}! ${words(20)}? ${words(20)}.`)).toBeUndefined()
+    expect(getLongSentence(`${words(24)} \`a b c d e f\`.`)).toBeUndefined()
+    expect(getLongSentence(`${words(26)}.fine`)).toBe(`${words(26)}.fine`)
   })
 })

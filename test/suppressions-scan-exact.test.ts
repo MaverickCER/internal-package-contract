@@ -15,11 +15,12 @@ import {
   scanRepository,
   scanSource,
 } from "../scripts/suppressions-scan.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 const anchor = (directive: string, rule: string, covered: string): string =>
-  createHash("sha256").update(`${directive}|${rule}|${covered}`).digest("hex").slice(0, 12)
+  createHash("sha256").update(`${directive}|${rule}|${covered}`).digest("hex")
 
-const d = (
+const getD = (
   domain: string,
   directive: string,
   rules: string[],
@@ -49,134 +50,143 @@ describe("parseDirective -- every tool and form", () => {
   it.each([
     [
       "eslint-disable-next-line no-console",
-      [d("eslint", "eslint-disable-next-line", ["no-console"], "", false, false)],
+      [getD("eslint", "eslint-disable-next-line", ["no-console"], "", false, false)],
     ],
     [
       "eslint-disable-line a, b",
-      [d("eslint", "eslint-disable-line", ["a", "b"], "", false, false)],
+      [getD("eslint", "eslint-disable-line", ["a", "b"], "", false, false)],
     ],
     [
       "eslint-disable a b -- because it is fine",
-      [d("eslint", "eslint-disable", ["a", "b"], "because it is fine", false, false)],
+      [getD("eslint", "eslint-disable", ["a", "b"], "because it is fine", false, false)],
     ],
-    ["eslint-disable", [d("eslint", "eslint-disable", [], "", true, false)]],
-    ["eslint-enable", [d("eslint", "eslint-enable", [], "", false, true)]],
-    ["eslint-enable a", [d("eslint", "eslint-enable", ["a"], "", false, true)]],
-    ["eslint-disable -- all of it", [d("eslint", "eslint-disable", [], "all of it", true, false)]],
+    ["eslint-disable", [getD("eslint", "eslint-disable", [], "", true, false)]],
+    ["eslint-enable", [getD("eslint", "eslint-enable", [], "", false, true)]],
+    ["eslint-enable a", [getD("eslint", "eslint-enable", ["a"], "", false, true)]],
+    [
+      "eslint-disable -- all of it",
+      [getD("eslint", "eslint-disable", [], "all of it", true, false)],
+    ],
     [
       "eslint-disable   a,\tb  --  spaced   out ",
-      [d("eslint", "eslint-disable", ["a", "b"], "spaced out", false, false)],
+      [getD("eslint", "eslint-disable", ["a", "b"], "spaced out", false, false)],
     ],
     [
       "eslint-disable a: not a separator",
-      [d("eslint", "eslint-disable", ["a:", "not", "a", "separator"], "", false, false)],
+      [getD("eslint", "eslint-disable", ["a:", "not", "a", "separator"], "", false, false)],
     ],
     ["eslint-disabled", []],
     ["not eslint-disable", []],
     ["", []],
     [
       "@ts-expect-error",
-      [d("typescript", "@ts-expect-error", ["ts-expect-error"], "", false, false)],
+      [getD("typescript", "@ts-expect-error", ["ts-expect-error"], "", false, false)],
     ],
     [
       "@ts-expect-error -- legacy typings",
-      [d("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
+      [getD("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
     ],
     [
       "@ts-expect-error: legacy typings",
-      [d("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
+      [getD("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
     ],
     [
       "@ts-expect-error legacy typings",
-      [d("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
+      [getD("typescript", "@ts-expect-error", ["ts-expect-error"], "legacy typings", false, false)],
     ],
-    ["@ts-ignore", [d("typescript", "@ts-ignore", ["ts-ignore"], "", true, false)]],
+    ["@ts-ignore", [getD("typescript", "@ts-ignore", ["ts-ignore"], "", true, false)]],
     [
       "@ts-nocheck -- generated",
-      [d("typescript", "@ts-nocheck", ["ts-nocheck"], "generated", true, false)],
+      [getD("typescript", "@ts-nocheck", ["ts-nocheck"], "generated", true, false)],
     ],
     ["@ts-nocheckx", []],
-    ["Stryker disable", [d("stryker", "Stryker disable", [], "", false, false)]],
+    ["Stryker disable", [getD("stryker", "Stryker disable", [], "", false, false)]],
     [
       "Stryker disable next-line StringLiteral",
-      [d("stryker", "Stryker disable next-line", ["StringLiteral"], "", false, false)],
+      [getD("stryker", "Stryker disable next-line", ["StringLiteral"], "", false, false)],
     ],
     [
       "Stryker disable next-line A, B: it is equivalent",
-      [d("stryker", "Stryker disable next-line", ["A", "B"], "it is equivalent", false, false)],
+      [getD("stryker", "Stryker disable next-line", ["A", "B"], "it is equivalent", false, false)],
     ],
     [
       "Stryker disable A -- reason here",
-      [d("stryker", "Stryker disable", ["A"], "reason here", false, false)],
+      [getD("stryker", "Stryker disable", ["A"], "reason here", false, false)],
     ],
     [
       "Stryker disable A: why -- not this",
-      [d("stryker", "Stryker disable", ["A"], "why -- not this", false, false)],
+      [getD("stryker", "Stryker disable", ["A"], "why -- not this", false, false)],
     ],
     [
       "Stryker disable A -- why: not this",
-      [d("stryker", "Stryker disable", ["A"], "why: not this", false, false)],
+      [getD("stryker", "Stryker disable", ["A"], "why: not this", false, false)],
     ],
-    ["Stryker disable all", [d("stryker", "Stryker disable", ["all"], "", false, false)]],
+    ["Stryker disable all", [getD("stryker", "Stryker disable", ["all"], "", false, false)]],
     [
       "Stryker   disable   next-line   A",
-      [d("stryker", "Stryker disable next-line", ["A"], "", false, false)],
+      [getD("stryker", "Stryker disable next-line", ["A"], "", false, false)],
     ],
     [
       "Stryker disable next-linex A",
-      [d("stryker", "Stryker disable", ["next-linex", "A"], "", false, false)],
+      [getD("stryker", "Stryker disable", ["next-linex", "A"], "", false, false)],
     ],
-    ["Stryker restore A", [d("stryker", "Stryker restore", ["A"], "", false, true)]],
-    ["Stryker restore", [d("stryker", "Stryker restore", [], "", false, true)]],
+    ["Stryker restore A", [getD("stryker", "Stryker restore", ["A"], "", false, true)]],
+    ["Stryker restore", [getD("stryker", "Stryker restore", [], "", false, true)]],
     ["Stryker disabled", []],
-    ["v8 ignore next", [d("coverage", "v8 ignore next", ["v8"], "", false, false)]],
+    ["v8 ignore next", [getD("coverage", "v8 ignore next", ["v8"], "", false, false)]],
     [
       "c8 ignore start -- reason text",
-      [d("coverage", "c8 ignore start", ["c8"], "reason text", false, false)],
+      [getD("coverage", "c8 ignore start", ["c8"], "reason text", false, false)],
     ],
     [
       "istanbul ignore stop",
-      [d("coverage", "istanbul ignore stop", ["istanbul"], "", false, true)],
+      [getD("coverage", "istanbul ignore stop", ["istanbul"], "", false, true)],
     ],
-    ["v8 ignore file", [d("coverage", "v8 ignore file", ["v8"], "", false, false)]],
-    ["c8   ignore   if", [d("coverage", "c8 ignore if", ["c8"], "", false, false)]],
+    ["v8 ignore file", [getD("coverage", "v8 ignore file", ["v8"], "", false, false)]],
+    ["c8   ignore   if", [getD("coverage", "c8 ignore if", ["c8"], "", false, false)]],
     [
       "istanbul ignore else",
-      [d("coverage", "istanbul ignore else", ["istanbul"], "", false, false)],
+      [getD("coverage", "istanbul ignore else", ["istanbul"], "", false, false)],
     ],
     ["v8 ignore nextx", []],
     ["v8 ignorenext", []],
-    ["jscpd:ignore-start", [d("jscpd", "jscpd:ignore-start", ["duplication"], "", false, false)]],
+    [
+      "jscpd:ignore-start",
+      [getD("jscpd", "jscpd:ignore-start", ["duplication"], "", false, false)],
+    ],
     [
       "jscpd:ignore-end -- done",
-      [d("jscpd", "jscpd:ignore-end", ["duplication"], "done", false, true)],
+      [getD("jscpd", "jscpd:ignore-end", ["duplication"], "done", false, true)],
     ],
     ["jscpd:ignore-middle", []],
-    ["prettier-ignore", [d("prettier", "prettier-ignore", ["format"], "", false, false)]],
+    ["prettier-ignore", [getD("prettier", "prettier-ignore", ["format"], "", false, false)]],
     [
       "prettier-ignore -- keep alignment",
-      [d("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
+      [getD("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
     ],
     [
       "prettier-ignore: keep alignment",
-      [d("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
+      [getD("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
     ],
     [
       "prettier-ignore keep alignment",
-      [d("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
+      [getD("prettier", "prettier-ignore", ["format"], "keep alignment", false, false)],
     ],
     ["prettier-ignored", []],
     [
       "secretlint-disable-next-line rule-a",
-      [d("secretlint", "secretlint-disable-next-line", ["rule-a"], "", false, false)],
+      [getD("secretlint", "secretlint-disable-next-line", ["rule-a"], "", false, false)],
     ],
-    ["secretlint-disable-line", [d("secretlint", "secretlint-disable-line", [], "", true, false)]],
+    [
+      "secretlint-disable-line",
+      [getD("secretlint", "secretlint-disable-line", [], "", true, false)],
+    ],
     [
       "secretlint-disable r -- test key",
-      [d("secretlint", "secretlint-disable", ["r"], "test key", false, false)],
+      [getD("secretlint", "secretlint-disable", ["r"], "test key", false, false)],
     ],
-    ["secretlint-enable", [d("secretlint", "secretlint-enable", [], "", false, true)]],
-    ["secretlint-enable r", [d("secretlint", "secretlint-enable", ["r"], "", false, true)]],
+    ["secretlint-enable", [getD("secretlint", "secretlint-enable", [], "", false, true)]],
+    ["secretlint-enable r", [getD("secretlint", "secretlint-enable", ["r"], "", false, true)]],
     ["secretlint-disabled", []],
     ["just a comment", []],
   ])("%j", (body, expected) => {
@@ -185,19 +195,19 @@ describe("parseDirective -- every tool and form", () => {
 
   it("ignores leading whitespace on a line comment, and a leading star run on a block comment", () => {
     expect(parseDirective("   eslint-disable a", "line")).toEqual([
-      d("eslint", "eslint-disable", ["a"], "", false, false),
+      getD("eslint", "eslint-disable", ["a"], "", false, false),
     ])
     expect(parseDirective(" \t eslint-disable a", "block")).toEqual([
-      d("eslint", "eslint-disable", ["a"], "", false, false),
+      getD("eslint", "eslint-disable", ["a"], "", false, false),
     ])
     expect(parseDirective("* eslint-disable a", "block")).toEqual([
-      d("eslint", "eslint-disable", ["a"], "", false, false),
+      getD("eslint", "eslint-disable", ["a"], "", false, false),
     ])
     expect(parseDirective("  ** eslint-disable a", "block")).toEqual([
-      d("eslint", "eslint-disable", ["a"], "", false, false),
+      getD("eslint", "eslint-disable", ["a"], "", false, false),
     ])
     expect(parseDirective("*\n eslint-disable a", "block")).toEqual([
-      d("eslint", "eslint-disable", ["a"], "", false, false),
+      getD("eslint", "eslint-disable", ["a"], "", false, false),
     ])
     expect(parseDirective("* eslint-disable a", "line")).toEqual([])
     expect(parseDirective("x eslint-disable a", "block")).toEqual([])
@@ -219,30 +229,33 @@ describe("parseDirective -- every tool and form", () => {
   })
 
   it("takes the earliest separator, and a colon only for Stryker", () => {
-    const stryker = (body: string) => parseDirective(body, "line")[0]
-    expect(stryker("Stryker disable A: first -- second")).toMatchObject({
+    const getStryker = (body: string) => parseDirective(body, "line")[0]
+    expect(getStryker("Stryker disable A: first -- second")).toMatchObject({
       rules: ["A"],
       reason: "first -- second",
     })
-    expect(stryker("Stryker disable A -- first: second")).toMatchObject({
+    expect(getStryker("Stryker disable A -- first: second")).toMatchObject({
       rules: ["A"],
       reason: "first: second",
     })
-    expect(stryker("Stryker disable A B: why")).toMatchObject({ rules: ["A", "B"], reason: "why" })
-    expect(stryker("Stryker disable -- all of it")).toMatchObject({
+    expect(getStryker("Stryker disable A B: why")).toMatchObject({
+      rules: ["A", "B"],
+      reason: "why",
+    })
+    expect(getStryker("Stryker disable -- all of it")).toMatchObject({
       rules: [],
       reason: "all of it",
     })
-    expect(stryker("Stryker disable next-line")).toMatchObject({
+    expect(getStryker("Stryker disable next-line")).toMatchObject({
       directive: "Stryker disable next-line",
       rules: [],
       reason: "",
     })
-    expect(stryker("Stryker disable next-line-foo")).toMatchObject({
+    expect(getStryker("Stryker disable next-line-foo")).toMatchObject({
       directive: "Stryker disable next-line",
       rules: ["-foo"],
     })
-    expect(stryker("Stryker disable A next-line B")).toMatchObject({
+    expect(getStryker("Stryker disable A next-line B")).toMatchObject({
       directive: "Stryker disable",
       rules: ["A", "next-line", "B"],
     })
@@ -342,7 +355,7 @@ describe("scanSource", () => {
       [["*", 1, true, true]].slice(0, 0).concat([
         ["*", 1, true, true],
         ["*", 2, true, false],
-      ] as never),
+      ]),
     )
     expect(found[0]?.id).toBe(
       `suppression:eslint:*:src/a.ts:${anchor("eslint-disable-line", "*", "const a = 1 // eslint-disable-line -- fine because tests")}`,
@@ -360,12 +373,12 @@ describe("scanSource", () => {
   })
 
   it("needs 30 characters above and 15 on the directive, but no reason for a closing one", () => {
-    const above = (n: number) => `// ${"x".repeat(n)}\n// Stryker disable A\nconst a = 1\n`
-    expect(scan(above(30))[0]?.documented).toBe(true)
-    expect(scan(above(29))[0]?.documented).toBe(false)
-    const inline = (n: number) => `// Stryker disable A: ${"y".repeat(n)}\nconst a = 1\n`
-    expect(scan(inline(15))[0]?.documented).toBe(true)
-    expect(scan(inline(14))[0]?.documented).toBe(false)
+    const getAbove = (n: number) => `// ${"x".repeat(n)}\n// Stryker disable A\nconst a = 1\n`
+    expect(scan(getAbove(30))[0]?.documented).toBe(true)
+    expect(scan(getAbove(29))[0]?.documented).toBe(false)
+    const getInline = (n: number) => `// Stryker disable A: ${"y".repeat(n)}\nconst a = 1\n`
+    expect(scan(getInline(15))[0]?.documented).toBe(true)
+    expect(scan(getInline(14))[0]?.documented).toBe(false)
     const closing = scan(`// ${"x".repeat(40)}\n// Stryker restore A\nconst a = 1\n`)[0]
     expect(closing?.closing).toBe(true)
     expect(closing?.blockReason).toBe("x".repeat(40))
@@ -394,6 +407,10 @@ describe("scanSource", () => {
     expect(stopped.find((f) => f.domain === "stryker")?.blockReason).toBe(
       "words above this one are here",
     )
+    const unspaced = scan(
+      "//words with no space\n//after the marker\n// Stryker disable A\nconst a = 1\n",
+    )
+    expect(unspaced[0]?.blockReason).toBe("words with no space after the marker")
     const separated = scan(
       "// words that are separated by a blank line\n\n// Stryker disable A\nconst a = 1\n",
     )
@@ -411,15 +428,15 @@ describe("scanSource", () => {
   })
 
   it("strips a whole run of slashes from a line comment and keeps slashes inside rule names", () => {
-    const rules = (text: string) => scan(text)[0]?.rule
-    expect(rules("/// eslint-disable-next-line a -- triple slash here\nx\n")).toBe("a")
-    expect(rules("//// eslint-disable-next-line a -- quad slash here\nx\n")).toBe("a")
+    const getRules = (text: string) => scan(text)[0]?.rule
+    expect(getRules("/// eslint-disable-next-line a -- triple slash here\nx\n")).toBe("a")
+    expect(getRules("//// eslint-disable-next-line a -- quad slash here\nx\n")).toBe("a")
     expect(
-      rules("// eslint-disable-next-line react/no-danger -- slash in the rule name\nx\n"),
+      getRules("// eslint-disable-next-line react/no-danger -- slash in the rule name\nx\n"),
     ).toBe("react/no-danger")
-    expect(rules("//eslint-disable-next-line a -- no space here\nx\n")).toBe("a")
-    expect(rules("/** eslint-disable a -- double star here */\nx\n")).toBe("a")
-    expect(rules("/*** eslint-disable a -- triple star here ***/\nx\n")).toBe("a")
+    expect(getRules("//eslint-disable-next-line a -- no space here\nx\n")).toBe("a")
+    expect(getRules("/** eslint-disable a -- double star here */\nx\n")).toBe("a")
+    expect(getRules("/*** eslint-disable a -- triple star here ***/\nx\n")).toBe("a")
     expect(scan("/* eslint-disable a -- why **/\nx\n")[0]?.reason).toBe("why")
     expect(scan("// eslint-disable a\n")[0]?.reason).toBe("")
   })
@@ -475,18 +492,18 @@ describe("scanSource", () => {
   })
 
   it("reads each comment marker style above a directive, without its marker", () => {
-    const reason = (...above: string[]) =>
+    const getReason = (...above: string[]) =>
       scan(`${above.join("\n")}\n// Stryker disable A\nconst a = 1\n`)[0]?.blockReason
-    expect(reason("/// triple slash words")).toBe("triple slash words")
-    expect(reason("/** double star words */")).toBe("double star words")
-    expect(reason("/* block words */")).toBe("block words")
-    expect(reason("** stars words")).toBe("stars words")
-    expect(reason("*/")).toBe("")
-    expect(reason("//no space words")).toBe("no space words")
-    expect(reason("//   indented  words")).toBe("indented words")
-    expect(reason("<!-- html words -->")).toBe("html words")
-    expect(reason("// one", "// two")).toBe("one two")
-    expect(reason("  // padded words  ")).toBe("padded words")
+    expect(getReason("/// triple slash words")).toBe("triple slash words")
+    expect(getReason("/** double star words */")).toBe("double star words")
+    expect(getReason("/* block words */")).toBe("block words")
+    expect(getReason("** stars words")).toBe("stars words")
+    expect(getReason("*/")).toBe("")
+    expect(getReason("//no space words")).toBe("no space words")
+    expect(getReason("//   indented  words")).toBe("indented words")
+    expect(getReason("<!-- html words -->")).toBe("html words")
+    expect(getReason("// one", "// two")).toBe("one two")
+    expect(getReason("  // padded words  ")).toBe("padded words")
   })
 
   it("reads the reason from the later lines of a block comment, and strips its stars", () => {
@@ -639,10 +656,10 @@ describe("listScannableFiles and scanRepository", () => {
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, content)
   }
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" })
+  const getGit = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" })
 
   it("in a git repository: tracked and untracked, not ignored, only source and Markdown, minus generated trees", () => {
-    git("init", "-q")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
     put(".gitignore", "ignored.ts\n")
     for (const rel of [
       "src/a.ts",
@@ -663,6 +680,7 @@ describe("listScannableFiles and scanRepository", () => {
       "coverage/o.ts",
       "reports/o.ts",
       ".stryker-tmp/o.ts",
+      ".stryker-tmp-shard1/o.ts",
       "docs/api/o.ts",
       "docs/api-report/o.md",
       "template/o.ts",
@@ -674,7 +692,7 @@ describe("listScannableFiles and scanRepository", () => {
       "src/space name.ts",
     ])
       put(rel)
-    git("add", "-A")
+    getGit("add", "-A")
     put("untracked.ts")
     rmSync(path.join(dir, "src/h.cjs"))
     expect(listScannableFiles(dir)).toEqual([

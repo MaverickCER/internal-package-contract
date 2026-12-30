@@ -659,6 +659,58 @@ section[id] {
   color: #fff;
 }
 
+/* Install tabs. Without script every panel shows under its own label; with it the panels become tabs. */
+.install-tabs {
+  margin-bottom: var(--space-2);
+}
+
+.install-tabs-label {
+  margin: 0 0 var(--space-1);
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.install-tablist {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.install-tab {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  padding: 0.35rem 0.9rem;
+}
+
+.install-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-weight: 600;
+}
+
+.install-tab:hover,
+.install-tab:focus-visible {
+  color: #fff;
+  border-color: #fff;
+}
+
+.install-panel + .install-panel {
+  margin-top: var(--space-1);
+}
+
+.install-tabs[data-tabs-ready] .code-block-filename {
+  display: none;
+}
+
+.install-panel[hidden] {
+  display: none;
+}
+
 .code-block pre {
   margin: 0;
   padding: var(--space-2) var(--space-3);

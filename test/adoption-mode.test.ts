@@ -3,16 +3,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { adoptionModeCheck } from "../checks/adoption-mode.js"
+import { createAdoptionModeCheck } from "../checks/adoption-mode.js"
 import {
   ADOPTION_FILE,
   DEFAULT_DAYS,
-  advisoryFailures,
-  newAdoption,
+  getAdvisoryFailures,
+  getNewAdoption,
   promote,
   readAdoption,
-  unpromotedChecks,
+  getUnpromotedChecks,
   writeAdoption,
+  type Adoption,
 } from "../scripts/adoption/mode.mjs"
 import { runContract } from "../scripts/contract-run.mjs"
 import { diagnose } from "../scripts/doctor/run.mjs"
@@ -28,7 +29,7 @@ const write = (text: string): void => {
   writeFileSync(path.join(dir, ADOPTION_FILE), text)
 }
 const NOW = new Date("2026-10-12T12:00:00Z")
-const valid = (over: Record<string, unknown> = {}) =>
+const getValid = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
     version: 1,
     startedAt: "2026-10-01",
@@ -36,10 +37,14 @@ const valid = (over: Record<string, unknown> = {}) =>
     enforce: ["Lint"],
     ...over,
   })
-const io = () => {
+const getIo = () => {
   const out: string[] = []
   const err: string[] = []
-  return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+  return {
+    out,
+    err,
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+  }
 }
 
 describe("readAdoption", () => {
@@ -47,7 +52,7 @@ describe("readAdoption", () => {
     expect(readAdoption(dir, NOW)).toEqual({ state: "absent" })
   })
   it("is active before the end date, with the days left and what is enforced", () => {
-    write(valid())
+    write(getValid())
     expect(readAdoption(dir, NOW)).toEqual({
       state: "active",
       startedAt: "2026-10-01",
@@ -57,7 +62,7 @@ describe("readAdoption", () => {
     })
   })
   it("is still active during the whole of the end date, and expired the day after", () => {
-    write(valid({ expiresAt: "2026-10-12" }))
+    write(getValid({ expiresAt: "2026-10-12" }))
     expect(readAdoption(dir, NOW).state).toBe("active")
     expect(readAdoption(dir, new Date("2026-10-12T23:59:59Z")).state).toBe("active")
     expect(readAdoption(dir, new Date("2026-10-12T23:59:59.999Z")).state).toBe("active")
@@ -72,10 +77,13 @@ describe("readAdoption", () => {
     for (const [text, problem] of [
       ["null", "needs version 1."],
       ['{"version":2}', "needs version 1."],
-      [valid({ startedAt: "yesterday" }), 'needs "startedAt" and "expiresAt" dates (YYYY-MM-DD).'],
-      [valid({ expiresAt: undefined }), 'needs "startedAt" and "expiresAt" dates (YYYY-MM-DD).'],
-      [valid({ enforce: "Lint" }), '"enforce" must be a list of check ids.'],
-      [valid({ enforce: [1] }), '"enforce" must be a list of check ids.'],
+      [
+        getValid({ startedAt: "yesterday" }),
+        'needs "startedAt" and "expiresAt" dates (YYYY-MM-DD).',
+      ],
+      [getValid({ expiresAt: undefined }), 'needs "startedAt" and "expiresAt" dates (YYYY-MM-DD).'],
+      [getValid({ enforce: "Lint" }), '"enforce" must be a list of check ids.'],
+      [getValid({ enforce: [1] }), '"enforce" must be a list of check ids.'],
     ] as const) {
       write(text)
       expect(readAdoption(dir, NOW)).toEqual({
@@ -86,25 +94,25 @@ describe("readAdoption", () => {
   })
 })
 
-describe("newAdoption / writeAdoption", () => {
+describe("getNewAdoption / writeAdoption", () => {
   it("starts today, ends after the default period, and enforces nothing", () => {
     expect(DEFAULT_DAYS).toBe(90)
-    expect(newAdoption(NOW)).toEqual({
+    expect(getNewAdoption(NOW)).toEqual({
       version: 1,
       startedAt: "2026-10-12",
       expiresAt: "2027-01-10",
       enforce: [],
     })
-    expect(newAdoption(NOW, 7).expiresAt).toBe("2026-10-19")
+    expect(getNewAdoption(NOW, 7).expiresAt).toBe("2026-10-19")
   })
   it("writes a file readAdoption reads back, creating the folder", () => {
-    writeAdoption(dir, newAdoption(NOW))
+    writeAdoption(dir, getNewAdoption(NOW))
     expect(readAdoption(dir, NOW).state).toBe("active")
     expect(readFileSync(path.join(dir, ADOPTION_FILE), "utf8").endsWith("}\n")).toBe(true)
   })
 })
 
-describe("advisoryFailures", () => {
+describe("getAdvisoryFailures", () => {
   const results = {
     Lint: { outcome: "fail" },
     Docs: { outcome: "fail" },
@@ -113,16 +121,16 @@ describe("advisoryFailures", () => {
     AdoptionMode: { outcome: "fail" },
   }
   it("names the failing checks the package has not promoted, in the order they ran", () => {
-    expect(advisoryFailures(results, { state: "active", enforce: ["Lint"] })).toEqual(["Docs"])
-    expect(advisoryFailures(results, { state: "active", enforce: [] })).toEqual(["Lint", "Docs"])
+    expect(getAdvisoryFailures(results, { state: "active", enforce: ["Lint"] })).toEqual(["Docs"])
+    expect(getAdvisoryFailures(results, { state: "active", enforce: [] })).toEqual(["Lint", "Docs"])
   })
   it("never counts a pass, a warning, a promoted check, or the AdoptionMode check itself", () => {
-    const names = advisoryFailures(results, { state: "active", enforce: [] })
+    const names = getAdvisoryFailures(results, { state: "active", enforce: [] })
     for (const id of ["Tests", "Socket", "AdoptionMode"]) expect(names).not.toContain(id)
   })
   it("names nothing when the package is not adopting, or its time is up", () => {
     for (const state of ["absent", "expired", "invalid"] as const) {
-      expect(advisoryFailures(results, { state, enforce: [] })).toEqual([])
+      expect(getAdvisoryFailures(results, { state, enforce: [] })).toEqual([])
     }
   })
 })
@@ -130,36 +138,36 @@ describe("advisoryFailures", () => {
 describe("promote", () => {
   const checks = ["Lint", "Docs", "Tests"]
   it("refuses outside adoption mode, and on an invalid file", () => {
-    let h = io()
+    let h = getIo()
     expect(promote(["Lint"], dir, checks, h.io, NOW)).toBe(1)
     expect(h.err.join("")).toBe(
       "[promote] this package is not in adoption mode: every check already enforces.\n",
     )
     write("{ nope")
-    h = io()
+    h = getIo()
     expect(promote(["Lint"], dir, checks, h.io, NOW)).toBe(1)
     expect(h.err.join("")).toContain("is not valid JSON.")
   })
   it("asks which checks, rejects --all mixed with names, and names a check that does not exist", () => {
-    write(valid({ enforce: [] }))
-    let h = io()
+    write(getValid({ enforce: [] }))
+    let h = getIo()
     expect(promote([], dir, checks, h.io, NOW)).toBe(2)
     const usage = "Usage: internal-package-contract promote <Check> [<Check>...] | --all\n"
     expect(h.err.join("")).toBe(`[promote] name the checks to enforce, or --all.\n${usage}`)
-    h = io()
+    h = getIo()
     expect(promote(["--all", "Lint"], dir, checks, h.io, NOW)).toBe(2)
     expect(h.err.join("")).toBe(`[promote] --all stands alone.\n${usage}`)
-    h = io()
+    h = getIo()
     expect(promote(["Lnt", "Docs"], dir, checks, h.io, NOW)).toBe(2)
     expect(h.err.join("")).toBe("[promote] not a check: Lnt. Checks: Lint, Docs, Tests.\n")
-    h = io()
+    h = getIo()
     expect(promote(["Lnt", "Dcs", "Lint"], dir, checks, h.io, NOW)).toBe(2)
     expect(h.err.join("")).toBe("[promote] not a check: Lnt, Dcs. Checks: Lint, Docs, Tests.\n")
     expect(JSON.parse(readFileSync(path.join(dir, ADOPTION_FILE), "utf8")).enforce).toEqual([])
   })
   it("adds the checks to what is enforced, sorted and without repeats, keeping the dates", () => {
-    write(valid({ enforce: ["Tests"] }))
-    const h = io()
+    write(getValid({ enforce: ["Tests"] }))
+    const h = getIo()
     expect(promote(["Lint", "Tests"], dir, checks, h.io, NOW)).toBe(0)
     expect(JSON.parse(readFileSync(path.join(dir, ADOPTION_FILE), "utf8"))).toEqual({
       version: 1,
@@ -172,8 +180,8 @@ describe("promote", () => {
     )
   })
   it("ends adoption mode with --all by removing the file", () => {
-    write(valid())
-    const h = io()
+    write(getValid())
+    const h = getIo()
     expect(promote(["--all"], dir, checks, h.io, NOW)).toBe(0)
     expect(existsSync(path.join(dir, ADOPTION_FILE))).toBe(false)
     expect(h.out.join("")).toBe(
@@ -182,10 +190,11 @@ describe("promote", () => {
   })
 })
 
-describe("adoptionModeCheck (policy)", () => {
-  const judge = (value: unknown) => adoptionModeCheck().policy(makeContext(makeJsonResult(value)))
+describe("createAdoptionModeCheck (policy)", () => {
+  const judge = (value: unknown) =>
+    createAdoptionModeCheck().policy(makeContext(makeJsonResult(value)))
   it("runs the bundled script and asks for JSON", () => {
-    const check = adoptionModeCheck()
+    const check = createAdoptionModeCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-adoption-mode\.mjs$/)
@@ -222,16 +231,19 @@ describe("adoptionModeCheck (policy)", () => {
     })
     expect(await judge({ ok: true, state: "invalid", problem: "bad file" })).toEqual({
       outcome: "fail",
-      rationale: "AdoptionMode: bad file",
+      rationale:
+        "AdoptionMode: bad file Fix .repo-contract/adoption.json, or delete it and run `internal-package-contract init`.",
     })
     expect((await judge({ ok: true, state: "invalid" })).rationale).toBe(
-      "AdoptionMode: the adoption file is invalid.",
+      "AdoptionMode: the adoption file is invalid. Fix .repo-contract/adoption.json, or delete it and run `internal-package-contract init`.",
     )
   })
   it("fails closed, naming the tool, on output that is not the envelope or a run that did not finish", async () => {
-    const bad = await adoptionModeCheck().policy(makeContext(makeResult({ stdout: "oops" })))
-    expect(bad.rationale).toBe("AdoptionMode: output could not be parsed as JSON.\noops")
-    const stopped = await adoptionModeCheck().policy(
+    const bad = await createAdoptionModeCheck().policy(makeContext(makeResult({ stdout: "oops" })))
+    expect(bad.rationale).toBe(
+      "AdoptionMode: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
+    const stopped = await createAdoptionModeCheck().policy(
       makeContext(makeResult({ status: "timed_out" })),
     )
     expect(stopped.rationale).toBe(
@@ -246,13 +258,13 @@ describe("check-adoption-mode (script)", () => {
     const run = () =>
       JSON.parse(spawnSync(process.execPath, [script], { cwd: dir, encoding: "utf8" }).stdout)
     expect(run()).toEqual({ ok: true, state: "absent" })
-    write(valid({ expiresAt: "2999-01-01" }))
+    write(getValid({ expiresAt: "2999-01-01" }))
     expect(run()).toMatchObject({ ok: true, state: "active", enforce: ["Lint"] })
   })
 })
 
 describe("runContract in adoption mode", () => {
-  const evidence = (ids: string[]) => ({
+  const getEvidence = (ids: string[]) => ({
     version: 1,
     startedAt: "2026-01-01T00:00:00.000Z",
     completedAt: "2026-01-01T00:00:01.000Z",
@@ -264,7 +276,7 @@ describe("runContract in adoption mode", () => {
     (_c: unknown, options?: { checks: readonly string[] }) => {
       const ids = options?.checks ?? Object.keys(outcomes)
       return Promise.resolve({
-        evidence: evidence([...ids]),
+        evidence: getEvidence([...ids]),
         verdict: {
           passed: !ids.some((id) => outcomes[id] === "fail"),
           checks: Object.fromEntries(
@@ -273,7 +285,7 @@ describe("runContract in adoption mode", () => {
         },
       })
     }
-  const go = async (outcomes: Record<string, "pass" | "fail">) => {
+  const getGo = async (outcomes: Record<string, "pass" | "fail">) => {
     let text = ""
     const result = await runContract({
       runRepoContract: run(outcomes) as never,
@@ -288,8 +300,8 @@ describe("runContract in adoption mode", () => {
     return { ...result, text }
   }
   it("passes, showing every failure in full as an error, and says how to promote", async () => {
-    write(valid({ enforce: [] }))
-    const result = await go({ Lint: "fail", Docs: "pass" })
+    write(getValid({ enforce: [] }))
+    const result = await getGo({ Lint: "fail", Docs: "pass" })
     expect(result.passed).toBe(true)
     expect(result.text).toContain("[FAIL (advisory)] Lint: Lint said so")
     expect(result.text).toContain("1 fail")
@@ -298,20 +310,20 @@ describe("runContract in adoption mode", () => {
     )
     expect(process.exitCode).toBe(0)
   })
-  it("unpromotedChecks() names every check the package has not promoted, and none when it is not adopting", () => {
+  it("getUnpromotedChecks() names every check the package has not promoted, and none when it is not adopting", () => {
     const results = {
       Lint: { outcome: "fail" },
       Docs: { outcome: "pass" },
       AdoptionMode: { outcome: "warn" },
     }
-    const active = { state: "active", enforce: ["Docs"] } as never
-    expect(unpromotedChecks(results, active)).toEqual(["Lint"])
-    expect(unpromotedChecks(results, { state: "absent", enforce: [] } as never)).toEqual([])
-    expect(unpromotedChecks(results, { state: "expired", enforce: [] } as never)).toEqual([])
+    const active: Adoption = { state: "active", enforce: ["Docs"] }
+    expect(getUnpromotedChecks(results, active)).toEqual(["Lint"])
+    expect(getUnpromotedChecks(results, { state: "absent", enforce: [] })).toEqual([])
+    expect(getUnpromotedChecks(results, { state: "expired", enforce: [] })).toEqual([])
   })
   it("lists every advisory failure, separated by commas", async () => {
-    write(valid({ enforce: [] }))
-    const result = await go({ Lint: "fail", Docs: "fail" })
+    write(getValid({ enforce: [] }))
+    const result = await getGo({ Lint: "fail", Docs: "fail" })
     expect(result.text).toContain("are advisory and do not fail the run (Lint, Docs). Fix one,")
   })
   it("holds a promoted check to the strict gate while adopting, and an unpromoted one only once it is not", async () => {
@@ -319,12 +331,12 @@ describe("runContract in adoption mode", () => {
       outcome: "warn",
       rationale: "Not evaluated (no exception recorded; add x): y",
     }
-    const strict = async () => {
+    const getStrict = async () => {
       let text = ""
       const result = await runContract({
         runRepoContract: (() =>
           Promise.resolve({
-            evidence: evidence(["Chrome"]),
+            evidence: getEvidence(["Chrome"]),
             verdict: { passed: true, checks: { Chrome: unexcepted } },
           })) as never,
         config: { checks: { Chrome: {} } },
@@ -337,28 +349,28 @@ describe("runContract in adoption mode", () => {
       })
       return { ...result, text }
     }
-    write(valid({ enforce: [] }))
-    expect((await strict()).passed).toBe(true)
+    write(getValid({ enforce: [] }))
+    expect((await getStrict()).passed).toBe(true)
     // Promoted: it could not run and nothing records why, so strict fails the run even while adopting.
-    write(valid({ enforce: ["Chrome"] }))
-    expect((await strict()).passed).toBe(false)
+    write(getValid({ enforce: ["Chrome"] }))
+    expect((await getStrict()).passed).toBe(false)
     rmSync(path.join(dir, ADOPTION_FILE))
-    expect((await strict()).passed).toBe(false)
+    expect((await getStrict()).passed).toBe(false)
     process.exitCode = 0
   })
   it("still fails on a check that has been promoted", async () => {
-    write(valid({ enforce: ["Lint"] }))
-    const result = await go({ Lint: "fail", Docs: "fail" })
+    write(getValid({ enforce: ["Lint"] }))
+    const result = await getGo({ Lint: "fail", Docs: "fail" })
     expect(result.passed).toBe(false)
     expect(result.text).toContain("[FAIL] Lint: Lint said so")
     expect(result.text).toContain("[FAIL (advisory)] Docs: Docs said so")
     process.exitCode = 0
   })
   it("fails as before once the period has ended, and when the package is not adopting", async () => {
-    write(valid({ expiresAt: "2020-01-01" }))
-    expect((await go({ Lint: "fail" })).passed).toBe(false)
+    write(getValid({ expiresAt: "2020-01-01" }))
+    expect((await getGo({ Lint: "fail" })).passed).toBe(false)
     rmSync(path.join(dir, ADOPTION_FILE))
-    const plain = await go({ Lint: "fail" })
+    const plain = await getGo({ Lint: "fail" })
     expect(plain.passed).toBe(false)
     expect(plain.text).not.toContain("Adoption mode")
     process.exitCode = 0
@@ -379,16 +391,16 @@ describe("diagnose: adoption", () => {
     expect((await find())?.state).toBe("ok")
   })
   it("asks for promotions while adoption mode is on", async () => {
-    write(valid({ expiresAt: "2999-01-01", enforce: ["Lint", "Docs"] }))
+    write(getValid({ expiresAt: "2999-01-01", enforce: ["Lint", "Docs"] }))
     const item = await find()
     expect(item?.state).toBe("todo")
     expect(item?.what).toContain("until 2999-01-01")
     expect(item?.what).toContain("Lint, Docs enforce")
-    write(valid({ expiresAt: "2999-01-01", enforce: [] }))
+    write(getValid({ expiresAt: "2999-01-01", enforce: [] }))
     expect((await find())?.what).toContain("nothing enforces yet")
   })
   it("asks to end adoption mode when its time is up or its file is broken", async () => {
-    write(valid({ expiresAt: "2020-01-01" }))
+    write(getValid({ expiresAt: "2020-01-01" }))
     expect((await find())?.what).toBe("The adoption period ended on 2020-01-01.")
     write("{ nope")
     expect((await find())?.what).toBe(`${ADOPTION_FILE} is not valid JSON.`)

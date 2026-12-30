@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * Release-level arithmetic for `ApiContract`: which of `none`/`patch`/`minor`/`major` is larger, whether a
  * declared bump covers a required one, and what a classified diff requires. Below 1.0.0 the requirement is
@@ -19,12 +21,12 @@ const LEVEL_RANK: Record<RequiredReleaseLevel, number> = {
 
 /**
  * The higher-magnitude of two release levels. `undefined` is treated as identity
- * (`maxLevel(x, undefined) === x`), so folding an empty list of levels yields `undefined`.
+ * (`getMaxLevel(x, undefined) === x`), so folding an empty list of levels yields `undefined`.
  * @param a - one level, or `undefined`.
  * @param b - the other level, or `undefined`.
  * @returns whichever ranks higher, or the one defined operand, or `undefined` if both are.
  */
-export function maxLevel(
+export function getMaxLevel(
   a: RequiredReleaseLevel | undefined,
   b: RequiredReleaseLevel | undefined,
 ): RequiredReleaseLevel | undefined {
@@ -58,7 +60,7 @@ export function rankAtLeast(
  * @param preOne - whether the package is below 1.0.0.
  * @returns the required level, or `undefined` when the impact is indeterminate.
  */
-export function requiredLevelFor(
+export function getRequiredLevelFor(
   impact: ContractImpact,
   widensSurface: boolean,
   preOne: boolean,

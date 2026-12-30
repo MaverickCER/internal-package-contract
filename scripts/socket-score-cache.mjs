@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // On-disk cache for `socket package score` results (socket-package-score.mjs).
 //
 // Socket scores a published version. So the answer depends only on `<package>@<version>` and
@@ -16,9 +18,10 @@
 // not read or written. An entry is used only when it is shaped like a score for exactly the package
 // and version asked about.
 
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
+import { writeFileAtomic } from "./write-file-atomic.mjs"
 
 const DEFAULT_TTL_HOURS = 24
 
@@ -40,7 +43,7 @@ export function cacheTtlMs(env) {
  * @param {string} dir
  * @returns {boolean}
  */
-export function isTrustedDir(dir) {
+export function getIsTrustedDir(dir) {
   try {
     const stats = statSync(dir)
     if (!stats.isDirectory()) return false
@@ -58,7 +61,7 @@ export function isTrustedDir(dir) {
  * @param {string} version
  * @returns {boolean}
  */
-export function isValidEntry(entry, name, version) {
+export function getIsValidEntry(entry, name, version) {
   const data = entry?.data
   if (!data) return false
   return (
@@ -70,7 +73,7 @@ export function isValidEntry(entry, name, version) {
   )
 }
 
-function entryPath(dir, name, version) {
+function getEntryPath(dir, name, version) {
   return path.join(dir, `${`${name}@${version}`.replace(/[^A-Za-z0-9._@-]/g, "_")}.json`)
 }
 
@@ -83,11 +86,11 @@ function entryPath(dir, name, version) {
  * @returns {object | undefined} the cached `data` payload, or undefined when absent, stale or unreadable.
  */
 export function readCached(dir, name, version, ttlMs, now) {
-  // No directory is never trusted: `statSync(undefined)` throws, which `isTrustedDir` reports as untrusted.
-  if (!isTrustedDir(dir)) return undefined
+  // No directory is never trusted: `statSync(undefined)` throws, which `getIsTrustedDir` reports as untrusted.
+  if (!getIsTrustedDir(dir)) return undefined
   try {
-    const entry = JSON.parse(readFileSync(entryPath(dir, name, version)).toString())
-    return isValidEntry(entry, name, version) && now - entry.savedAt <= ttlMs
+    const entry = JSON.parse(readFileSync(getEntryPath(dir, name, version)).toString())
+    return getIsValidEntry(entry, name, version) && now - entry.savedAt <= ttlMs
       ? entry.data
       : undefined
   } catch {
@@ -102,11 +105,28 @@ export function writeCached(dir, name, version, data, now) {
   if (dir === undefined) return
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (!isTrustedDir(dir)) return
-    const file = entryPath(dir, name, version)
-    writeFileSync(`${file}.tmp`, JSON.stringify({ savedAt: now, data }))
-    renameSync(`${file}.tmp`, file)
+    if (!getIsTrustedDir(dir)) return
+    const file = getEntryPath(dir, name, version)
+    writeFileAtomic(file, JSON.stringify({ savedAt: now, data }), { mode: 0o600 })
   } catch {
     // Read-only or full disk: the next run scans again.
   }
+}
+
+/**
+ * Whether a name and version may go into a `name@version` argument for npm or the socket CLI: an npm package name,
+ * optionally scoped, in lower case and starting with a letter or digit, and a semantic version. Anything else, such as
+ * a name that starts with `-` and would read as an option, is refused before a process starts.
+ * @param {unknown} name
+ * @param {unknown} version
+ * @returns {boolean}
+ */
+export function getIsPackageSpec(name, version) {
+  return (
+    typeof name === "string" &&
+    typeof version === "string" &&
+    name.length <= 214 &&
+    /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/u.test(name) &&
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(version)
+  )
 }

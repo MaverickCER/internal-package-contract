@@ -37,7 +37,9 @@
   "files": [
     "dist",
     "/*.md",
-    "LICENSE"
+    "LICENSE",
+    "!**/[Tt][Oo][Dd][Oo].[Mm][Dd]",
+    "!**/[Bb][Aa][Cc][Kk][Ll][Oo][Gg].[Mm][Dd]"
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
@@ -53,10 +55,10 @@
     "docs:api:report": "typedoc --options typedoc.markdown.json",
     "docs:env": "internal-package-contract env",
     "contract": "internal-package-contract",
-    "version": "changeset version && npm install --package-lock-only --ignore-scripts && npm run build && internal-package-contract update-baseline",
+    "version": "changeset version && npm install --package-lock-only --ignore-scripts && npm run build && internal-package-contract release-files",
     "release": "changeset publish",
-    "benchmark": "node node_modules/internal-package-contract/scripts/benchmark/run-suite.mjs benchmarks/suite.mjs",
-    "benchmark:check": "node node_modules/internal-package-contract/scripts/benchmark/run-suite.mjs benchmarks/suite.mjs --check",
+    "benchmark": "node node_modules/@maverickcer/internal-package-contract/scripts/benchmark/run-suite.mjs benchmarks/suite.mjs",
+    "benchmark:check": "node node_modules/@maverickcer/internal-package-contract/scripts/benchmark/run-suite.mjs benchmarks/suite.mjs --check",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm run build && npm run test:coverage",
     "prepublishOnly": "npm run verify"
   },
@@ -66,7 +68,7 @@
     "@vitest/coverage-v8": "^5.0.3",
     "eslint": "^10.9.0",
     "eslint-config-prettier": "10.1.8",
-    "internal-package-contract": "github:MaverickCER/internal-package-contract#{{ipcRef}}",
+    "@maverickcer/internal-package-contract": "^{{ipcVersion}}",
     "prettier": "3.9.9",
     "tsup": "^8.0.0",
     "typedoc": "^0.28.20",
@@ -79,6 +81,10 @@
     "node": ">=22.0.0"
   },
   "internal-package-contract": {
+    "ecosystem": {
+      "summary": "{{description}}",
+      "bridges": []
+    },
     "copies": [
       "benchmark-budgets",
       "code-of-conduct",
@@ -89,8 +95,5 @@
       "typedoc-markdown",
       "writing-benchmarks"
     ]
-  },
-  "overrides": {
-    "adm-zip": "0.6.1"
   }
 }

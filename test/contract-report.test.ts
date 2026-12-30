@@ -61,18 +61,18 @@ describe("mergeEvidence()", () => {
   })
 })
 
-const results = {
+const RESULTS = {
   Lint: { outcome: "pass", rationale: "ok" },
   Docs: { outcome: "warn", rationale: "1 broken external link\nsecond line" },
   Chrome: { outcome: "warn", rationale: `${NOT_EVALUATED_UNEXCEPTED}; add id): no chrome` },
   Review: { outcome: "warn", rationale: `${NOT_EVALUATED_ACCEPTED} id): ci` },
   Tests: { outcome: "fail", rationale: "2 failing\nfoo.test.ts" },
 }
-const evidenceChecks = { Lint: { durationMs: 1500 }, Tests: { durationMs: 9000 } }
+const EVIDENCE_CHECKS = { Lint: { durationMs: 1500 }, Tests: { durationMs: 9000 } }
 const build = (over: Record<string, unknown> = {}) =>
   buildReport({
-    results,
-    evidenceChecks,
+    results: RESULTS,
+    evidenceChecks: EVIDENCE_CHECKS,
     skipped: ["SecuritySocket"],
     strict: false,
     generatedAt: "2026-10-02T00:00:00.000Z",
@@ -85,6 +85,7 @@ describe("buildReport()", () => {
     expect(report.counts).toEqual({
       pass: 1,
       warn: 1,
+      unverified: 0,
       "not-evaluated": 1,
       unexcepted: 1,
       fail: 1,
@@ -102,17 +103,17 @@ describe("buildReport()", () => {
 
   it("fails on a failing check, and on an unexcepted degradation only when strict", () => {
     expect(build().passed).toBe(false)
-    const clean = { Chrome: results.Chrome }
+    const clean = { Chrome: RESULTS.Chrome }
     expect(build({ results: clean, strict: false }).passed).toBe(true)
     expect(build({ results: clean, strict: true }).passed).toBe(false)
-    expect(build({ results: { Review: results.Review }, strict: true }).passed).toBe(true)
+    expect(build({ results: { Review: RESULTS.Review }, strict: true }).passed).toBe(true)
   })
 })
 
 describe("buildReport(): advisory failures", () => {
   it("counts an advisory failure as a failure but does not let it fail the run", () => {
     const report = build({
-      results: { Tests: results.Tests, Lint: results.Lint },
+      results: { Tests: RESULTS.Tests, Lint: RESULTS.Lint },
       advisory: ["Tests"],
     })
     expect(report.counts.fail).toBe(1)
@@ -144,7 +145,7 @@ describe("buildReport(): advisory failures", () => {
 
 describe("renderMarkdown(): advisory failures", () => {
   it("says so in the summary and marks the check, keeping its whole reason", () => {
-    const report = build({ results: { Tests: results.Tests }, advisory: ["Tests"] })
+    const report = build({ results: { Tests: RESULTS.Tests }, advisory: ["Tests"] })
     const md = renderMarkdown(report, { title: "Contract" })
     expect(md).toContain(
       "## Contract: passed\n\n1 failing check(s) are advisory, because the package is adopting the standard: Tests. They do not fail the run.\n",
@@ -155,7 +156,7 @@ describe("renderMarkdown(): advisory failures", () => {
   it("lists several advisory checks separated by commas", () => {
     const report = build({
       results: {
-        Tests: results.Tests,
+        Tests: RESULTS.Tests,
         Lint: { outcome: "fail", rationale: "1 error" },
       },
       advisory: ["Tests", "Lint"],

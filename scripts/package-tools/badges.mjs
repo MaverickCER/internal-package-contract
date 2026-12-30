@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Badge data for the Pages site: reads coverage/coverage-summary.json (the coverage reporter's "json-summary")
 // and coverage/size-summary.json (`size --json`), and writes shields.io "endpoint badge" JSON into docs/. Beside
 // each badge goes a file saying what the number is (scripts/badges/meaning.mjs). A missing input fails with a
@@ -8,7 +10,7 @@
 // "internal-package-contract" in package.json, else the first one in the summary. `--no-size` is for a package
 // with no size budget.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 import {
@@ -17,9 +19,10 @@ import {
   COVERAGE_METRICS,
   SIZE_MEANING,
 } from "../badges/meaning.mjs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 /** @param {number} pct */
-export function coverageColor(pct) {
+export function getCoverageColor(pct) {
   if (pct >= 85) return "brightgreen"
   return pct >= 70 ? "yellow" : "red"
 }
@@ -28,7 +31,7 @@ export function coverageColor(pct) {
  * @param {number} gz
  * @param {number} max
  */
-export function sizeColor(gz, max) {
+export function getSizeColor(gz, max) {
   if (gz <= max) return "brightgreen"
   return gz <= max * 1.1 ? "yellow" : "red"
 }
@@ -36,7 +39,7 @@ export function sizeColor(gz, max) {
 /**
  * @param {readonly string[]} argv - `--coverage <file>` to read another coverage summary, `--no-size` for a package with no size budget.
  * @param {string} cwd - the package's root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @returns {number} the exit code.
  */
 export function run(argv, cwd, io) {
@@ -47,20 +50,22 @@ export function run(argv, cwd, io) {
     if (arg === "--coverage") coverageFile = String(items.next().value)
     else if (arg === "--no-size") withSize = false
     else {
-      io.err(`[badges] unknown argument: ${arg}\nUsage: badges [--coverage <file>] [--no-size]\n`)
+      io.writeError(
+        `[badges] unknown argument: ${arg}\nUsage: badges [--coverage <file>] [--no-size]\n`,
+      )
       return 2
     }
   }
   let code = 0
   const write = (name, badge) =>
-    writeFileSync(
+    writeFileAtomic(
       path.join(cwd, "docs", name),
       JSON.stringify({ schemaVersion: 1, ...badge }, null, 2),
     )
 
   const summary = path.join(cwd, coverageFile)
   if (!existsSync(summary)) {
-    io.err(`[badges] ${coverageFile} missing; run the tests with coverage first.\n`)
+    io.writeError(`[badges] ${coverageFile} missing; run the tests with coverage first.\n`)
     code = 1
   } else {
     const { total } = JSON.parse(readFileSync(summary).toString())
@@ -69,7 +74,7 @@ export function run(argv, cwd, io) {
     write("coverage-badge.json", {
       label: "coverage",
       message: `${pct.toFixed(1)}% (lowest of 4)`,
-      color: coverageColor(pct),
+      color: getCoverageColor(pct),
     })
     // The same number, with what it is and every value it summarises.
     write("coverage.json", {
@@ -91,13 +96,17 @@ export function run(argv, cwd, io) {
         ]),
       ),
     })
-    io.out(`[badges] wrote docs/coverage-badge.json and docs/coverage.json (${pct.toFixed(1)}%)\n`)
+    io.writeOut(
+      `[badges] wrote docs/coverage-badge.json and docs/coverage.json (${pct.toFixed(1)}%)\n`,
+    )
   }
 
   if (!withSize) return code
   const sizes = path.join(cwd, "coverage/size-summary.json")
   if (!existsSync(sizes)) {
-    io.err("[badges] size summary missing; run `size --json coverage/size-summary.json` first.\n")
+    io.writeError(
+      "[badges] size summary missing; run `size --json coverage/size-summary.json` first.\n",
+    )
     return 1
   }
   const { entries } = JSON.parse(readFileSync(sizes).toString())
@@ -105,8 +114,21 @@ export function run(argv, cwd, io) {
     "internal-package-contract"
   ]?.badges?.sizeEntry
   const entry = wanted === undefined ? entries[0] : entries.find((e) => e.label === wanted)
-  if (entry?.gzipBytes == null) {
-    io.err(`[badges] ${wanted ?? "the first"} entry is missing gzipBytes in size-summary.json.\n`)
+  if (entry === undefined) {
+    const labels = entries
+      .map((/** @type {{ label: unknown }} */ e) => JSON.stringify(e.label))
+      .join(", ")
+    io.writeError(
+      labels === ""
+        ? "[badges] size-summary.json lists no entries. List each entry point in ci/size-budgets.mjs, then run `size --json coverage/size-summary.json` again.\n"
+        : `[badges] size-summary.json has no entry labelled ${JSON.stringify(wanted)}. Set "internal-package-contract".badges.sizeEntry in package.json to one of: ${labels}.\n`,
+    )
+    return 1
+  }
+  if (typeof entry.gzipBytes !== "number") {
+    io.writeError(
+      `[badges] the ${JSON.stringify(entry.label)} entry in size-summary.json has no gzipBytes number. Build the package, then run \`size --json coverage/size-summary.json\` again.\n`,
+    )
     return 1
   }
   const kb = (entry.gzipBytes / 1024).toFixed(2)
@@ -115,7 +137,7 @@ export function run(argv, cwd, io) {
   write("size-badge.json", {
     label: "gzip size",
     message: budget === undefined ? `${kb} KB` : `${kb} KB of ${budget} KB`,
-    color: sizeColor(entry.gzipBytes, entry.maxGzipBytes),
+    color: getSizeColor(entry.gzipBytes, entry.maxGzipBytes),
   })
   write("size.json", {
     headline: {
@@ -126,6 +148,6 @@ export function run(argv, cwd, io) {
     },
     entry: { label: entry.label, gzipBytes: entry.gzipBytes, maxGzipBytes: entry.maxGzipBytes },
   })
-  io.out(`[badges] wrote docs/size-badge.json and docs/size.json (${kb} KB)\n`)
+  io.writeOut(`[badges] wrote docs/size-badge.json and docs/size.json (${kb} KB)\n`)
   return code
 }

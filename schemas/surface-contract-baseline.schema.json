@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "surface-contract-baseline.schema.json",
+  "title": ".repo-contract/surface-contract/baseline.json",
+  "description": "The CLI and workflow surface the last release shipped. `update-baseline` writes it; do not edit it by hand.",
+  "type": "object",
+  "properties": {
+    "packageName": {
+      "type": "string"
+    },
+    "packageVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+"
+    },
+    "surface": {
+      "type": "object"
+    }
+  },
+  "required": ["packageName", "packageVersion", "surface"]
+}

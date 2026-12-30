@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { benchmarkGuides } from "../checks/benchmark-guides.js"
-import { CANONICAL_DIR, GUIDES, compareGuides, syncGuides } from "../scripts/benchmark-guides.mjs"
+import { createBenchmarkGuidesCheck } from "../checks/benchmark-guides.js"
+import { GUIDES, compareGuides, getGuideText, syncGuides } from "../scripts/benchmark-guides.mjs"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
 let cwd: string
@@ -12,7 +12,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(cwd, { recursive: true, force: true }))
 
-const canonical = (guide: string) => readFileSync(path.join(CANONICAL_DIR, guide), "utf8")
+const getCanonical = (guide: string) => getGuideText(guide)
 const put = (guide: string, text: string) => {
   mkdirSync(path.join(cwd, "benchmarks"), { recursive: true })
   writeFileSync(path.join(cwd, "benchmarks", guide), text)
@@ -25,7 +25,7 @@ describe("compareGuides() / syncGuides()", () => {
   })
 
   it("names the guides that are missing and the ones that differ", () => {
-    put(GUIDES[0]!, canonical(GUIDES[0]!))
+    put(GUIDES[0]!, getCanonical(GUIDES[0]!))
     put("other.md", "x")
     expect(compareGuides(cwd)).toEqual({ applicable: true, missing: [GUIDES[1]], differing: [] })
     put(GUIDES[0]!, "stale")
@@ -40,22 +40,24 @@ describe("compareGuides() / syncGuides()", () => {
   })
 })
 
-describe("benchmarkGuides() policy", () => {
-  const policy = (value: object) =>
-    benchmarkGuides().policy(makeContext(makeJsonResult(value))) as {
+describe("createBenchmarkGuidesCheck() policy", () => {
+  const getPolicy = (value: object) =>
+    createBenchmarkGuidesCheck().policy(makeContext(makeJsonResult(value))) as {
       outcome: string
       rationale: string
     }
 
   it("passes when there is nothing to compare, or both copies are canonical", () => {
-    expect(policy({ ok: true, applicable: false, missing: [], differing: [] }).outcome).toBe("pass")
-    expect(policy({ ok: true, applicable: true, missing: [], differing: [] }).rationale).toContain(
-      "identical",
+    expect(getPolicy({ ok: true, applicable: false, missing: [], differing: [] }).outcome).toBe(
+      "pass",
     )
+    expect(
+      getPolicy({ ok: true, applicable: true, missing: [], differing: [] }).rationale,
+    ).toContain("identical")
   })
 
   it("fails, naming each guide and the command that fixes it", () => {
-    const result = policy({ ok: true, applicable: true, missing: ["A.md"], differing: ["B.md"] })
+    const result = getPolicy({ ok: true, applicable: true, missing: ["A.md"], differing: ["B.md"] })
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("- A.md is missing")
     expect(result.rationale).toContain("- B.md differs")
@@ -65,7 +67,7 @@ describe("benchmarkGuides() policy", () => {
   it("fails on abnormal termination and unparseable output", () => {
     expect(
       (
-        benchmarkGuides().policy(makeContext(makeResult({ status: "timed_out" }))) as {
+        createBenchmarkGuidesCheck().policy(makeContext(makeResult({ status: "timed_out" }))) as {
           outcome: string
         }
       ).outcome,

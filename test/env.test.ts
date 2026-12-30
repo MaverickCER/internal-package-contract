@@ -13,20 +13,20 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { envContractCheck } from "../checks/env-contract.js"
+import { createEnvContractCheck } from "../checks/env-contract.js"
 import {
   DOCS_PATH,
   ISSUE_LABEL,
   SCHEMA_PATH,
   STANDARD_PACKAGE,
   inspectEnv,
-  lintFriendly,
+  getLintFriendly,
   loadEnvCap,
-  outsideContract,
+  getOutsideContract,
   run,
   syncRotationIssue,
-  withoutMachine,
-  isCaseless,
+  getWithoutMachine,
+  getIsCaseless,
 } from "../scripts/env/run.mjs"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
@@ -41,47 +41,51 @@ const write = (rel: string, text: string): void => {
   writeFileSync(path.join(dir, rel), text)
 }
 const read = (rel: string): string => readFileSync(path.join(dir, rel), "utf8")
-const schema = (expiresAt?: string, owner = true): string =>
+const getSchema = (expiresAt?: string, owner = true): string =>
   [
-    'import { createEnv, documentEnv } from "internal-package-contract/env-cap"',
+    'import { createEnv, documentEnv } from "@maverickcer/internal-package-contract/env-cap"',
     'const s = { A_TOKEN: { default: "", validator: () => true } }',
     'export const e = createEnv(s, { name: "ci" })',
     `documentEnv(s, { category: "CI", variables: { A_TOKEN: { description: "A token.", ${owner ? 'owner: "me", ' : ""}refreshInstructions: "Replace it.", sensitivity: "secret"${expiresAt === undefined ? "" : `, expiresAt: "${expiresAt}"`} } } })`,
   ].join("\n")
-const io = () => {
+const getIo = () => {
   const out: string[] = []
   const err: string[] = []
-  return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+  return {
+    out,
+    err,
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+  }
 }
-const daysFromNow = (days: number): string =>
+const getDaysFromNow = (days: number): string =>
   new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
 
-const shipped = [
-  'import { createEnv, documentEnv } from "internal-package-contract/env-cap"',
+const SHIPPED = [
+  'import { createEnv, documentEnv } from "@maverickcer/internal-package-contract/env-cap"',
   'const s = { SHIPPED_TOKEN: { default: "", validator: () => true } }',
   'export const e = createEnv(s, { name: "shipped" })',
   'documentEnv(s, { category: "Shipped", variables: { SHIPPED_TOKEN: { description: "Said once, by the standard.", refreshInstructions: "Ask the standard.", sensitivity: "secret" } } })',
 ].join("\n")
-const install = (name = "internal-package-contract"): void => {
+const install = (name = STANDARD_PACKAGE): void => {
   write(
     `node_modules/${name}/package.json`,
     JSON.stringify({ name, envCap: { schema: "./ci/env.schema.ts" } }),
   )
-  write(`node_modules/${name}/ci/env.schema.ts`, shipped)
+  write(`node_modules/${name}/ci/env.schema.ts`, SHIPPED)
 }
 
 describe("the contract the standard ships", () => {
   it("is part of a package's own, so the package never writes it again", async () => {
     write("package.json", JSON.stringify({ name: "consumer" }))
     install()
-    write("ci/env.schema.ts", schema("2099-01-01"))
+    write("ci/env.schema.ts", getSchema("2099-01-01"))
     const report = await inspectEnv({ cwd: dir })
     expect(report.state).toBe("present")
     expect(report.contracts).toBe(2)
     expect(report.expected).toContain("SHIPPED_TOKEN")
     expect(report.expected).toContain("A_TOKEN")
     expect(report.expected).toContain(
-      "Source: `node_modules/internal-package-contract/ci/env.schema.ts`",
+      "Source: `node_modules/@maverickcer/internal-package-contract/ci/env.schema.ts`",
     )
     expect(report.expected).toContain("Source: `ci/env.schema.ts`")
   })
@@ -103,7 +107,7 @@ describe("the contract the standard ships", () => {
     try {
       const report = await inspectEnv({ cwd: link })
       expect(report.expected).toContain(
-        "Source: `node_modules/internal-package-contract/ci/env.schema.ts`",
+        "Source: `node_modules/@maverickcer/internal-package-contract/ci/env.schema.ts`",
       )
       expect(report.expected).not.toContain(path.basename(dir))
     } finally {
@@ -114,7 +118,7 @@ describe("the contract the standard ships", () => {
   it("is not read twice by the standard itself, whose own file it is", async () => {
     write("package.json", JSON.stringify({ name: STANDARD_PACKAGE }))
     install()
-    write("ci/env.schema.ts", shipped)
+    write("ci/env.schema.ts", SHIPPED)
     const report = await inspectEnv({ cwd: dir })
     expect(report.contracts).toBe(1)
     expect(report.findings).toEqual([])
@@ -146,12 +150,12 @@ describe("inspectEnv", () => {
   })
 
   it("reads only ci/env.schema.ts, not another env.schema.ts in the package", async () => {
-    write("src/env.schema.ts", schema("2020-01-01"))
+    write("src/env.schema.ts", getSchema("2020-01-01"))
     expect((await inspectEnv({ cwd: dir })).state).toBe("absent")
   })
 
   it("counts the contract, and calls the documentation missing until it is written", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
     const report = await inspectEnv({ cwd: dir })
     expect(report).toMatchObject({
       state: "present",
@@ -163,10 +167,10 @@ describe("inspectEnv", () => {
   })
 
   it("reports a credential that has expired or is about to, with the days left, and no other family of finding", async () => {
-    write(SCHEMA_PATH, schema("2020-01-01"))
+    write(SCHEMA_PATH, getSchema("2020-01-01"))
     const expired = await inspectEnv({ cwd: dir })
     expect(expired.findings.map((finding) => finding.code)).toEqual(["EXPIRED"])
-    write(SCHEMA_PATH, schema(daysFromNow(10)))
+    write(SCHEMA_PATH, getSchema(getDaysFromNow(10)))
     const soon = await inspectEnv({ cwd: dir })
     expect(soon.findings).toHaveLength(1)
     expect(soon.findings[0]).toMatchObject({ severity: "warning", code: "EXPIRING_SOON" })
@@ -179,7 +183,7 @@ describe("inspectEnv", () => {
   })
 
   it("is current once written, still current later with only the timestamp different, and stale when anything else differs", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
     const first = await inspectEnv({ cwd: dir })
     write(DOCS_PATH, first.expected ?? "")
     expect((await inspectEnv({ cwd: dir })).stale).toEqual([])
@@ -193,7 +197,7 @@ describe("inspectEnv", () => {
   })
 
   it("is current right after it is written, whatever the section on what changed says", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
     const first = await inspectEnv({ cwd: dir })
     expect(first.expected).toContain("## Changes since last report")
     // Written over a document from before the variable existed, the section lists it as added; once that is on
@@ -217,7 +221,7 @@ describe("inspectEnv", () => {
   })
 
   it("reads the contract of a package with thousands of other TypeScript files", async () => {
-    write("ci/env.schema.ts", schema("2099-01-01"))
+    write("ci/env.schema.ts", getSchema("2099-01-01"))
     write("top.ts", "export {}")
     for (let index = 0; index < 1100; index += 1) write(`src/f${String(index)}.ts`, "export {}")
     const report = await inspectEnv({ cwd: dir })
@@ -257,87 +261,96 @@ describe("env (the command)", () => {
       [["--check", "--rotation-issue"], "--rotation-issue"],
       [["--check", "extra"], "extra"],
     ] as const) {
-      const h = io()
-      expect(await run(argv, dir, h.io)).toBe(2)
+      const h = getIo()
+      expect(await run({ argv, cwd: dir, io: h.io })).toBe(2)
       expect(h.err.join("")).toBe(`[env] unknown argument: ${named}\n${usage}`)
     }
   })
 
   it("says there is nothing to document when there is no contract, and writes nothing", async () => {
-    const h = io()
-    expect(await run([], dir, h.io)).toBe(0)
+    const h = getIo()
+    expect(await run({ argv: [], cwd: dir, io: h.io })).toBe(0)
     expect(h.out.join("")).toBe(
       "[env] there is no ci/env.schema.ts, so there is nothing to document (none is required).\n",
     )
     expect(existsSync(path.join(dir, "docs"))).toBe(false)
     for (const mode of ["--check", "--rotation-issue"]) {
-      const quiet = io()
-      expect(await run([mode], dir, quiet.io, { gh: () => ({ status: 1, stdout: "" }) })).toBe(0)
+      const quiet = getIo()
+      expect(
+        await run({
+          argv: [mode],
+          cwd: dir,
+          io: quiet.io,
+          hooks: { gh: () => ({ status: 1, stdout: "" }) },
+        }),
+      ).toBe(0)
       expect(quiet.out.join("")).toContain("nothing to document")
     }
   })
 
   it("writes the document once, formatted, and then leaves it alone", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
-    const first = io()
-    expect(await run([], dir, first.io)).toBe(0)
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
+    const first = getIo()
+    expect(await run({ argv: [], cwd: dir, io: first.io })).toBe(0)
     expect(first.out.join("")).toBe(`[env] wrote ${DOCS_PATH}\n`)
     const written = read(DOCS_PATH)
     expect(written.startsWith("<!-- GENERATED FILE -- do not edit by hand.")).toBe(true)
-    const again = io()
-    expect(await run([], dir, again.io)).toBe(0)
+    const again = getIo()
+    expect(await run({ argv: [], cwd: dir, io: again.io })).toBe(0)
     expect(again.out.join("")).toBe(`[env] ${DOCS_PATH} is already current.\n`)
     expect(read(DOCS_PATH)).toBe(written)
   })
 
   it("writes only the document: no manifest, nothing for the usage report, nothing outside docs", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
-    await run([], dir, io().io)
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
+    await run({ argv: [], cwd: dir, io: getIo().io })
     expect(readdirSync(path.join(dir, "docs"))).toEqual(["ENVIRONMENT.md"])
     expect(readdirSync(dir).sort()).toEqual(["ci", "docs"])
   })
 
   it("writes into a docs folder that is already there", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
     mkdirSync(path.join(dir, "docs"))
     write("docs/other.md", "x")
-    const h = io()
-    expect(await run([], dir, h.io)).toBe(0)
+    const h = getIo()
+    expect(await run({ argv: [], cwd: dir, io: h.io })).toBe(0)
     expect(h.out.join("")).toBe(`[env] wrote ${DOCS_PATH}\n`)
   })
 
   it("lists each warning, and still exits 0, when a credential is expiring", async () => {
-    write(SCHEMA_PATH, schema("2020-01-01"))
-    const h = io()
-    expect(await run([], dir, h.io)).toBe(0)
+    write(SCHEMA_PATH, getSchema("2020-01-01"))
+    const h = getIo()
+    expect(await run({ argv: [], cwd: dir, io: h.io })).toBe(0)
     expect(h.out.join("")).toMatch(
       /^\[env\] warning: "A_TOKEN" .*expired.*\n\[env\] wrote docs\/ENVIRONMENT.md\n$/,
     )
   })
 
   it("--check exits 1, naming what is stale, and 0 when it is current", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
-    const stale = io()
-    expect(await run(["--check"], dir, stale.io)).toBe(1)
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
+    const stale = getIo()
+    expect(await run({ argv: ["--check"], cwd: dir, io: stale.io })).toBe(1)
     expect(stale.err.join("")).toBe(
       "[env] stale: docs/ENVIRONMENT.md. Run `npx internal-package-contract env` and commit the result.\n",
     )
     expect(existsSync(path.join(dir, "docs"))).toBe(false)
-    await run([], dir, io().io)
-    const current = io()
-    expect(await run(["--check"], dir, current.io)).toBe(0)
+    await run({ argv: [], cwd: dir, io: getIo().io })
+    const current = getIo()
+    expect(await run({ argv: ["--check"], cwd: dir, io: current.io })).toBe(0)
     expect(current.out.join("")).toBe("[env] the generated files are current.\n")
   })
 
   it("--rotation-issue reports through the GitHub CLI and never fails the run", async () => {
-    write(SCHEMA_PATH, schema("2020-01-01"))
+    write(SCHEMA_PATH, getSchema("2020-01-01"))
     const calls: string[][] = []
-    const h = io()
-    const gh = (args: string[]) => {
+    const h = getIo()
+    const getGh = (args: string[]) => {
       calls.push(args)
       return { status: 0, stdout: "" }
     }
-    expect(await run(["--rotation-issue"], dir, h.io, { gh })).toBe(0)
+    expect(
+      await run({ argv: ["--rotation-issue"], cwd: dir, io: h.io, hooks: { gh: getGh } }),
+    ).toBe(0)
     expect(h.out.join("")).toContain(
       "[env] opened an issue for 1 credential(s) due for rotation.\n",
     )
@@ -364,17 +377,17 @@ describe("syncRotationIssue", () => {
       { code: "OTHER", message: "not due" },
     ],
   }
-  const recorder = (answers: Record<string, { status: number; stdout: string }>) => {
+  const getRecorder = (answers: Record<string, { status: number; stdout: string }>) => {
     const calls: string[][] = []
-    const gh = (args: string[]) => {
+    const getGh = (args: string[]) => {
       calls.push(args)
       return answers[args[0] ?? ""] ?? { status: 0, stdout: "" }
     }
-    return { calls, gh }
+    return { calls, gh: getGh }
   }
 
   it("does not touch anything when GitHub cannot be asked", () => {
-    const r = recorder({ issue: { status: 1, stdout: "" } })
+    const r = getRecorder({ issue: { status: 1, stdout: "" } })
     expect(syncRotationIssue(due, r.gh)).toBe(
       "could not ask GitHub about the rotation issue, so none was changed.",
     )
@@ -382,7 +395,7 @@ describe("syncRotationIssue", () => {
   })
 
   it("opens an issue, creating its label first, listing only what is due", () => {
-    const r = recorder({})
+    const r = getRecorder({})
     expect(syncRotationIssue(due, r.gh)).toBe(
       "opened an issue for 1 credential(s) due for rotation.",
     )
@@ -410,26 +423,27 @@ describe("syncRotationIssue", () => {
   })
 
   it("says so when the issue could not be opened", () => {
-    const r = recorder({ issue: { status: 0, stdout: "" } })
-    const gh = (args: string[]) => (args[1] === "create" ? { status: 1, stdout: "" } : r.gh(args))
-    expect(syncRotationIssue(due, gh)).toBe("could not open the rotation issue.")
+    const r = getRecorder({ issue: { status: 0, stdout: "" } })
+    const getGh = (args: string[]) =>
+      args[1] === "create" ? { status: 1, stdout: "" } : r.gh(args)
+    expect(syncRotationIssue(due, getGh)).toBe("could not open the rotation issue.")
   })
 
   it("updates the issue that is open instead of opening another", () => {
     const answers = { issue: { status: 0, stdout: "12\n" } }
-    const r = recorder(answers)
+    const r = getRecorder(answers)
     expect(syncRotationIssue(due, r.gh)).toBe(
       "updated issue #12: 1 credential(s) due for rotation.",
     )
     expect(r.calls[1]?.slice(0, 4)).toEqual(["issue", "edit", "12", "--body"])
-    const failing = (args: string[]) =>
+    const getFailing = (args: string[]) =>
       args[1] === "edit" ? { status: 1, stdout: "" } : { status: 0, stdout: "12" }
-    expect(syncRotationIssue(due, failing)).toBe("could not update issue #12.")
+    expect(syncRotationIssue(due, getFailing)).toBe("could not update issue #12.")
   })
 
   it("closes the issue when nothing is due any more, and says nothing is due when none is open", () => {
     const none = { findings: [{ code: "OTHER", message: "x" }] }
-    const open = recorder({ issue: { status: 0, stdout: "7\n" } })
+    const open = getRecorder({ issue: { status: 0, stdout: "7\n" } })
     expect(syncRotationIssue(none, open.gh)).toBe(
       "no credential is due for rotation, so issue #7 was closed.",
     )
@@ -440,7 +454,7 @@ describe("syncRotationIssue", () => {
       "--comment",
       "Nothing is due for rotation any more.",
     ])
-    const closed = recorder({})
+    const closed = getRecorder({})
     expect(syncRotationIssue(none, closed.gh)).toBe(
       "no credential is due for rotation, and no issue is open.",
     )
@@ -448,7 +462,7 @@ describe("syncRotationIssue", () => {
   })
 
   it("counts a credential that is about to expire as due, as well as one that has", () => {
-    const r = recorder({})
+    const r = getRecorder({})
     expect(
       syncRotationIssue({ findings: [{ code: "EXPIRING_SOON", message: "soon" }] }, r.gh),
     ).toBe("opened an issue for 1 credential(s) due for rotation.")
@@ -456,9 +470,10 @@ describe("syncRotationIssue", () => {
 })
 
 describe("the EnvContract check", () => {
-  const judge = (value: unknown) => envContractCheck().policy(makeContext(makeJsonResult(value)))
+  const judge = (value: unknown) =>
+    createEnvContractCheck().policy(makeContext(makeJsonResult(value)))
   it("runs the bundled script and asks for JSON", () => {
-    const check = envContractCheck()
+    const check = createEnvContractCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-env-contract\.mjs$/)
@@ -520,16 +535,17 @@ describe("the EnvContract check", () => {
     expect(await judge({ ok: false, message: "could not parse" })).toEqual({
       outcome: "warn",
       rationale:
-        "EnvContract: the environment contract could not be read, so it was not checked: could not parse",
+        "EnvContract: the environment contract could not be read, so it was not checked: could not parse Fix the schema file, then run `internal-package-contract env`.",
     })
   })
   it("warns, naming the tool, on output that is not the envelope or a run that did not finish", async () => {
-    const bad = await envContractCheck().policy(makeContext(makeResult({ stdout: "oops" })))
+    const bad = await createEnvContractCheck().policy(makeContext(makeResult({ stdout: "oops" })))
     expect(bad).toEqual({
       outcome: "warn",
-      rationale: "EnvContract: output could not be parsed as JSON.\noops",
+      rationale:
+        "EnvContract: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
     })
-    const stopped = await envContractCheck().policy(
+    const stopped = await createEnvContractCheck().policy(
       makeContext(makeResult({ status: "timed_out" })),
     )
     expect(stopped.outcome).toBe("warn")
@@ -541,12 +557,18 @@ describe("the EnvContract check", () => {
 
 describe("check-env-contract (script)", () => {
   const script = path.resolve(import.meta.dirname, "../scripts/check-env-contract.mjs")
-  const envelope = () =>
+  const getEnvelope = () =>
     JSON.parse(spawnSync(process.execPath, [script], { cwd: dir, encoding: "utf8" }).stdout)
   it("reports absent, present, and a contract it could not read, never carrying the whole document", () => {
-    expect(envelope()).toEqual({ ok: true, state: "absent", contracts: 0, findings: [], stale: [] })
-    write(SCHEMA_PATH, schema("2999-01-01"))
-    const present = envelope()
+    expect(getEnvelope()).toEqual({
+      ok: true,
+      state: "absent",
+      contracts: 0,
+      findings: [],
+      stale: [],
+    })
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
+    const present = getEnvelope()
     expect(present).toEqual({
       ok: true,
       state: "present",
@@ -559,7 +581,7 @@ describe("check-env-contract (script)", () => {
       SCHEMA_PATH,
       "export const e = createEnv({ A: { default: 1, validator: () => true } }, { name: 'a' })\nexport const f = createEnv({ A: { default: 1, validator: () => true } }, { name: 'a' })",
     )
-    const broken = envelope()
+    const broken = getEnvelope()
     expect(typeof broken.ok).toBe("boolean")
   })
 })
@@ -570,20 +592,13 @@ describe("env --rotation-issue, with the real GitHub CLI (a stand-in on the path
     const log = path.join(bin, "calls.json")
     const fake = path.join(bin, "gh")
     const body = `require("fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n")\nprocess.exit(1)\n`
-    if (process.platform === "win32") {
-      // Windows runs a program by its extension, so the stand-in is a batch file that runs a script.
-      writeFileSync(`${fake}.js`, body)
-      writeFileSync(`${fake}.cmd`, `@"${process.execPath}" "${fake}.js" %*\r\n`)
-    } else {
-      writeFileSync(fake, `#!${process.execPath}\n${body}`)
-      chmodSync(fake, 0o755)
-    }
+    writeStandIn(fake, body)
     const before = process.env["PATH"]
     process.env["PATH"] = `${bin}${path.delimiter}${before ?? ""}`
     try {
-      write(SCHEMA_PATH, schema("2020-01-01"))
-      const h = io()
-      expect(await run(["--rotation-issue"], dir, h.io)).toBe(0)
+      write(SCHEMA_PATH, getSchema("2020-01-01"))
+      const h = getIo()
+      expect(await run({ argv: ["--rotation-issue"], cwd: dir, io: h.io })).toBe(0)
       expect(h.out.join("")).toContain(
         "[env] could not ask GitHub about the rotation issue, so none was changed.\n",
       )
@@ -606,93 +621,108 @@ describe("env --rotation-issue, with the real GitHub CLI (a stand-in on the path
   })
 })
 
-describe("isCaseless", () => {
+/**
+ * Writes a stand-in program at `fake` that runs `body` with Node.js. Windows runs a program by its extension, so there
+ * the stand-in is a batch file that runs a script; elsewhere it is an executable script with a shebang. Setup only:
+ * every assertion runs on every platform.
+ */
+function writeStandIn(fake: string, body: string): void {
+  if (process.platform === "win32") {
+    writeFileSync(`${fake}.js`, body)
+    writeFileSync(`${fake}.cmd`, `@"${process.execPath}" "${fake}.js" %*\r\n`)
+  } else {
+    writeFileSync(fake, `#!${process.execPath}\n${body}`)
+    chmodSync(fake, 0o755)
+  }
+}
+
+describe("getIsCaseless", () => {
   it("is true on Windows and nowhere else", () => {
-    expect(isCaseless("win32")).toBe(true)
+    expect(getIsCaseless("win32")).toBe(true)
     for (const platform of ["linux", "darwin", "freebsd", "", "Win32"])
-      expect(isCaseless(platform)).toBe(false)
+      expect(getIsCaseless(platform)).toBe(false)
   })
 })
 
-describe("withoutMachine", () => {
-  const document = (source: string) => `Intro\n\nSource: \`${source}\`\n\nElsewhere: ${source}\n`
+describe("getWithoutMachine", () => {
+  const getDocument = (source: string) => `Intro\n\nSource: \`${source}\`\n\nElsewhere: ${source}\n`
 
   it("takes the package folder out of every path, once for each way it may be written", () => {
     const text = "A /real/pkg/x.ts, B /resolved/pkg/y.ts, C /real/pkg/z.ts"
-    expect(withoutMachine(text, ["/real/pkg", "/resolved/pkg"], "/", false)).toBe(
+    expect(getWithoutMachine(text, ["/real/pkg", "/resolved/pkg"], "/", false)).toBe(
       "A x.ts, B y.ts, C z.ts",
     )
-    expect(withoutMachine("keep /real/packages/x", ["/real/pkg"], "/", false)).toBe(
+    expect(getWithoutMachine("keep /real/packages/x", ["/real/pkg"], "/", false)).toBe(
       "keep /real/packages/x",
     )
   })
 
   it("writes the source of a shipped contract with / on every platform", () => {
-    const windows = document("C:\\Users\\me\\pkg\\node_modules\\ipc\\ci\\env.schema.ts")
-    expect(withoutMachine(windows, ["C:\\Users\\me\\pkg"], "\\", true)).toBe(
+    const windows = getDocument("C:\\Users\\me\\pkg\\node_modules\\ipc\\ci\\env.schema.ts")
+    expect(getWithoutMachine(windows, ["C:\\Users\\me\\pkg"], "\\", true)).toBe(
       "Intro\n\nSource: `node_modules/ipc/ci/env.schema.ts`\n\nElsewhere: node_modules\\ipc\\ci\\env.schema.ts\n",
     )
-    expect(withoutMachine(document("a/b.ts"), [], "/", false)).toBe(document("a/b.ts"))
+    expect(getWithoutMachine(getDocument("a/b.ts"), [], "/", false)).toBe(getDocument("a/b.ts"))
   })
 
   it("matches a Windows path in either case, and only there", () => {
-    expect(withoutMachine("c:\\users\\me\\pkg\\a.ts", ["C:\\Users\\Me\\pkg"], "\\", true)).toBe(
+    expect(getWithoutMachine("c:\\users\\me\\pkg\\a.ts", ["C:\\Users\\Me\\pkg"], "\\", true)).toBe(
       "a.ts",
     )
-    expect(withoutMachine("c:/users/me/pkg/a.ts", ["C:/Users/Me/pkg"], "/", false)).toBe(
+    expect(getWithoutMachine("c:/users/me/pkg/a.ts", ["C:/Users/Me/pkg"], "/", false)).toBe(
       "c:/users/me/pkg/a.ts",
     )
   })
 
   it("treats the characters of a path as themselves, not as a pattern", () => {
-    expect(withoutMachine("/a+b(1)/x.ts and /aab1/x.ts", ["/a+b(1)"], "/", false)).toBe(
+    expect(getWithoutMachine("/a+b(1)/x.ts and /aab1/x.ts", ["/a+b(1)"], "/", false)).toBe(
       "x.ts and /aab1/x.ts",
     )
-    expect(withoutMachine("/r[1]/x and /r1/x", ["/r[1]"], "/", false)).toBe("x and /r1/x")
-    expect(withoutMachine("a.b/x and aXb/x", ["a.b"], "/", false)).toBe("x and aXb/x")
+    expect(getWithoutMachine("/r[1]/x and /r1/x", ["/r[1]"], "/", false)).toBe("x and /r1/x")
+    expect(getWithoutMachine("a.b/x and aXb/x", ["a.b"], "/", false)).toBe("x and aXb/x")
   })
 })
 
-describe("lintFriendly", () => {
+describe("getLintFriendly", () => {
   it("puts a quoted blank line between two quoted paragraphs, and only there", () => {
-    expect(lintFriendly("> one\n\n> two\n\nprose\n\n> three")).toBe(
+    expect(getLintFriendly("> one\n\n> two\n\nprose\n\n> three")).toBe(
       "> one\n>\n> two\n\nprose\n\n> three",
     )
-    expect(lintFriendly("> a\n>\n> b")).toBe("> a\n>\n> b")
-    expect(lintFriendly(">a\n\n>b")).toBe(">a\n>\n>b")
-    expect(lintFriendly("a > b\n\n> c")).toBe("a > b\n\n> c")
+    expect(getLintFriendly("> a\n>\n> b")).toBe("> a\n>\n> b")
+    expect(getLintFriendly(">a\n\n>b")).toBe(">a\n>\n>b")
+    expect(getLintFriendly("a > b\n\n> c")).toBe("a > b\n\n> c")
   })
 
   it("turns a bare URL into a link, in parentheses or not, and leaves a link, a code span and a word's own URL alone", () => {
-    expect(lintFriendly("see (https://example.com/a) and https://example.org/b.")).toBe(
+    expect(getLintFriendly("see (https://example.com/a) and https://example.org/b.")).toBe(
       "see (<https://example.com/a>) and <https://example.org/b.>",
     )
-    expect(lintFriendly("[text](https://example.com/a)")).toBe("[text](https://example.com/a)")
-    expect(lintFriendly("<https://example.com/a>")).toBe("<https://example.com/a>")
-    expect(lintFriendly("run `curl https://example.com/a` now")).toBe(
+    expect(getLintFriendly("[text](https://example.com/a)")).toBe("[text](https://example.com/a)")
+    expect(getLintFriendly("<https://example.com/a>")).toBe("<https://example.com/a>")
+    expect(getLintFriendly("run `curl https://example.com/a` now")).toBe(
       "run `curl https://example.com/a` now",
     )
-    expect(lintFriendly("an http://example.com/a link")).toBe("an <http://example.com/a> link")
-    expect(lintFriendly("xhttps://example.com/a")).toBe("xhttps://example.com/a")
-    expect(lintFriendly("two https://a.test/x https://b.test/y")).toBe(
+    expect(getLintFriendly("an http://example.com/a link")).toBe("an <http://example.com/a> link")
+    expect(getLintFriendly("xhttps://example.com/a")).toBe("xhttps://example.com/a")
+    expect(getLintFriendly("two https://a.test/x https://b.test/y")).toBe(
       "two <https://a.test/x> <https://b.test/y>",
     )
   })
 
   it("writes a document the standard's Markdown check accepts", async () => {
-    write(SCHEMA_PATH, schema("2999-01-01"))
-    await run([], dir, io().io)
+    write(SCHEMA_PATH, getSchema("2999-01-01"))
+    await run({ argv: [], cwd: dir, io: getIo().io })
     const text = read(DOCS_PATH)
     expect(text).not.toMatch(/^>.*\n\n>/m)
     expect(text).not.toMatch(/[^<\]]\(?https?:\/\//)
   })
 })
 
-describe("outsideContract", () => {
+describe("getOutsideContract", () => {
   it("leaves out every top-level entry but ci, directories as globs and files by name", () => {
     mkdirSync(path.join(dir, "ci"))
     mkdirSync(path.join(dir, "src"))
     write("README.md", "")
-    expect(outsideContract(dir).sort()).toEqual(["README.md", "src/**"])
+    expect(getOutsideContract(dir).sort()).toEqual(["README.md", "src/**"])
   })
 })

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `LandingPage`: the committed landing page is what `docs/site.json` generates, and that content
  * meets the bar.
@@ -6,7 +8,8 @@
  * `script.js`. `scripts/check-landing-page.mjs` runs `site --check` in-process;
  * `scripts/site/validate.mjs` judges the content.
  *
- * Fails when the content fails validation. Fails when a generated file differs from what the
+ * Fails when the content fails validation, among it a `description` or `hero.heading` whose first sentence is over
+ * 25 words. Fails when a generated file differs from what the
  * content produces now. Never warns. Passes with no `docs/site.json`.
  *
  * Exceptions: none. Run `internal-package-contract site` and commit the result.
@@ -16,9 +19,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-landing-page.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-landing-page.mjs")
 
 interface LandingReport {
   readonly ok: boolean
@@ -27,9 +30,9 @@ interface LandingReport {
 }
 
 /** @returns the `LandingPage` check. */
-export function landingPageCheck(): CheckDefinitionConfig {
+export function createLandingPageCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<LandingReport>(
@@ -54,7 +57,7 @@ export function landingPageCheck(): CheckDefinitionConfig {
         default:
           return {
             outcome: "fail",
-            rationale: `LandingPage: ${envelope.value.message ?? "the landing page could not be checked."}`,
+            rationale: `LandingPage: ${envelope.value.message ?? "the landing page could not be checked. Run `internal-package-contract site --check` to see why."}`,
           }
       }
     },

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Hand-authored type declarations for render-page.mjs: see
 // ./classify-complexity.d.mts's own doc comment for why these exist.
 
@@ -49,6 +51,7 @@ export interface PageModel {
 export function buildPageModel(options: BuildPageModelOptions): Promise<PageModel>
 
 export function escapeHtml(value: unknown): string
+export function getIsLinkable(url: unknown): url is string
 export function formatMs(ms: number): string
 export function describeGroup(group: PageModelGroup, runs: readonly PageRun[]): string
 export function renderChartSvg(
@@ -73,6 +76,8 @@ export interface ParsedArgs {
   readme?: string
   repo?: string
   help?: boolean
+  /** The first flag given without the value it needs. */
+  missing?: string
 }
 export function parseArgs(argv: readonly string[]): ParsedArgs
 export function run(

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { branchProtection, createBranchProtection } from "../checks/branch-protection.js"
-import { makeContext, makeJsonResult, makeResult, unexcepted } from "./support.js"
+import { BRANCH_PROTECTION_CHECK, createBranchProtection } from "../checks/branch-protection.js"
+import { makeContext, makeJsonResult, makeResult, getUnexcepted } from "./support.js"
 
 describe("branch-protection", () => {
   it("fails when gh terminated abnormally, naming gh (not a blank tool name) in the rationale", async () => {
-    const result = await branchProtection.policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await BRANCH_PROTECTION_CHECK.policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale: "gh did not run to completion (status: timed_out).",
@@ -12,7 +14,7 @@ describe("branch-protection", () => {
   })
 
   it("fails, appending printed output, when the check script's own output could not be parsed as JSON", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeResult({
           output: { format: "json", success: false, error: "bad" },
@@ -22,12 +24,13 @@ describe("branch-protection", () => {
     )
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Branch protection: gh output could not be parsed as JSON.\nraw gh output",
+      rationale:
+        "Branch protection: gh output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\nraw gh output",
     })
   })
 
   it("warns (not fails) when gh CLI is not installed", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: false,
@@ -37,7 +40,7 @@ describe("branch-protection", () => {
     )
     expect(result).toEqual({
       outcome: "warn",
-      rationale: unexcepted(
+      rationale: getUnexcepted(
         "environment:BranchProtection:gh-unavailable",
         "Branch protection: gh CLI not found; install it to check GitHub branch protection.",
       ),
@@ -45,7 +48,7 @@ describe("branch-protection", () => {
   })
 
   it("warns (not fails) when gh CLI is not authenticated", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: false,
@@ -58,7 +61,7 @@ describe("branch-protection", () => {
   })
 
   it("warns (not fails) when the origin remote is not a recognizable GitHub URL", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: false,
@@ -70,7 +73,7 @@ describe("branch-protection", () => {
   })
 
   it("fails, naming every missing rule, when the default branch has no protection at all", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -94,7 +97,7 @@ describe("branch-protection", () => {
   })
 
   it("fails, naming only the specific missing rule, when protection is partial", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -119,7 +122,7 @@ describe("branch-protection", () => {
   })
 
   it("passes when deletion, force-push, and pull-request rules are all present", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -158,7 +161,7 @@ describe("branch-protection", () => {
   }
 
   it("fails when the ruleset has no required-status-checks rule (a red CI run could be merged)", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({ ...protectedStatus, hasRequiredStatusChecks: false, requiredChecks: [] }),
       ),
@@ -168,7 +171,7 @@ describe("branch-protection", () => {
   })
 
   it("fails when required status checks exist but do not include the contract job", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(makeJsonResult({ ...protectedStatus, requiredChecks: ["lint"] })),
     )
     expect(result.outcome).toBe("fail")
@@ -176,7 +179,7 @@ describe("branch-protection", () => {
   })
 
   it("fails when the required checks are not strict (a stale branch could merge with checks that ran on something else)", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(makeJsonResult({ ...protectedStatus, strictStatusChecks: false })),
     )
     expect(result.outcome).toBe("fail")
@@ -187,7 +190,7 @@ describe("branch-protection", () => {
   })
 
   it("names both the missing contract check and the missing strictness when both are absent", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({ ...protectedStatus, requiredChecks: ["lint"], strictStatusChecks: false }),
       ),
@@ -198,7 +201,7 @@ describe("branch-protection", () => {
   })
 
   it("fails when review threads need not be resolved", async () => {
-    const result = await branchProtection.policy(
+    const result = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(makeJsonResult({ ...protectedStatus, requiresThreadResolution: false })),
     )
     expect(result.outcome).toBe("fail")
@@ -207,13 +210,13 @@ describe("branch-protection", () => {
 
   it("requires the aggregate `required` check only where the package's CI defines that job", async () => {
     const withAggregate = { ...protectedStatus, aggregateWorkflow: ".github/workflows/ci.yml" }
-    const missing = await branchProtection.policy(makeContext(makeJsonResult(withAggregate)))
+    const missing = await BRANCH_PROTECTION_CHECK.policy(makeContext(makeJsonResult(withAggregate)))
     expect(missing).toEqual({
       outcome: "fail",
       rationale:
         'Branch protection: MaverickCER/data-cap\'s default branch (main) is missing the "required" check among its required status checks (.github/workflows/ci.yml defines that job). Run `internal-package-contract init` to configure it.',
     })
-    const both = await branchProtection.policy(
+    const both = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(makeJsonResult({ ...withAggregate, requiredChecks: ["contract", "required"] })),
     )
     expect(both).toEqual({
@@ -223,11 +226,11 @@ describe("branch-protection", () => {
     })
     // Without such a job, `contract` alone passes, whether the field is null or absent (an older script).
     for (const status of [{ ...protectedStatus, aggregateWorkflow: null }, protectedStatus])
-      expect((await branchProtection.policy(makeContext(makeJsonResult(status)))).outcome).toBe(
-        "pass",
-      )
+      expect(
+        (await BRANCH_PROTECTION_CHECK.policy(makeContext(makeJsonResult(status)))).outcome,
+      ).toBe("pass")
     // With no required-status-checks rule at all, that rule is what is named missing.
-    const noRule = await branchProtection.policy(
+    const noRule = await BRANCH_PROTECTION_CHECK.policy(
       makeContext(
         makeJsonResult({ ...withAggregate, hasRequiredStatusChecks: false, requiredChecks: [] }),
       ),
@@ -243,5 +246,18 @@ describe("branch-protection", () => {
     expect(ok.outcome).toBe("pass")
     const bad = await custom.policy(makeContext(makeJsonResult(protectedStatus)))
     expect(bad.outcome).toBe("fail")
+  })
+
+  it("fails, and says what to do, when there is no CODEOWNERS file", async () => {
+    const result = await BRANCH_PROTECTION_CHECK.policy(
+      makeContext(makeJsonResult({ ...protectedStatus, hasCodeOwners: false })),
+    )
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toContain("is missing a CODEOWNERS file")
+    expect(result.rationale).toContain("internal-package-contract init")
+    const present = await BRANCH_PROTECTION_CHECK.policy(
+      makeContext(makeJsonResult({ ...protectedStatus, hasCodeOwners: true })),
+    )
+    expect(present.outcome).toBe("pass")
   })
 })

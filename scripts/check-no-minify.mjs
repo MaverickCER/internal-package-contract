@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `NoMinify` check (see checks/no-minify.ts). Prints one JSON envelope with every
 // request for minification and every shipped file that looks minified; the policy decides the verdict.
 //
@@ -9,7 +11,7 @@
 // flags a file of at least MEAN_MIN_BYTES whose non-empty lines average more than
 // MAX_MEAN_LINE_LENGTH. Sourcemaps and declaration files are not code and are not read. A build
 // directory that does not exist yields no output findings, and the envelope says so with
-// `dirExists`.
+// `DIR_EXISTS`.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
@@ -22,8 +24,8 @@ const TSUP_CONFIGS = ["ts", "mts", "cts", "js", "mjs", "cjs"].map((ext) => `tsup
 const MINIFY_OPTION = /\bminify(?:Whitespace|Identifiers|Syntax)?\s*(?::|=(?!=))\s*(?!false\b)\S/
 const MINIFY_FLAG = /(?:^|\s)--minify(?:-whitespace|-identifiers|-syntax)?(?:\s|=|$)(?!=?false)/
 
-const dir = process.argv[2] ?? "dist"
-const root = process.cwd()
+const DIR = process.argv[2] ?? "dist"
+const ROOT = process.cwd()
 
 function walk(directory) {
   return readdirSync(directory, { withFileTypes: true })
@@ -35,10 +37,10 @@ function walk(directory) {
     })
 }
 
-function configFindings() {
+function getConfigFindings() {
   const findings = []
   for (const name of TSUP_CONFIGS) {
-    const file = path.join(root, name)
+    const file = path.join(ROOT, name)
     if (!existsSync(file)) continue
     readFileSync(file, "utf8")
       .split("\n")
@@ -48,7 +50,7 @@ function configFindings() {
           findings.push({ file: name, line: index + 1, text: text.trim() })
       })
   }
-  const pkgFile = path.join(root, "package.json")
+  const pkgFile = path.join(ROOT, "package.json")
   if (existsSync(pkgFile)) {
     const scripts = JSON.parse(readFileSync(pkgFile, "utf8")).scripts ?? {}
     for (const [script, command] of Object.entries(scripts)) {
@@ -60,7 +62,7 @@ function configFindings() {
   return findings
 }
 
-function outputFindings(directory) {
+function getOutputFindings(directory) {
   const findings = []
   for (const file of walk(directory)) {
     if (!CODE_EXTENSIONS.has(path.extname(file))) continue
@@ -87,13 +89,13 @@ function outputFindings(directory) {
   return findings
 }
 
-const target = path.resolve(root, dir)
-const dirExists = existsSync(target) && statSync(target).isDirectory()
+const TARGET = path.resolve(ROOT, DIR)
+const DIR_EXISTS = existsSync(TARGET) && statSync(TARGET).isDirectory()
 process.stdout.write(
   JSON.stringify({
     ok: true,
-    dirExists,
-    config: configFindings(),
-    output: dirExists ? outputFindings(target) : [],
+    dirExists: DIR_EXISTS,
+    config: getConfigFindings(),
+    output: DIR_EXISTS ? getOutputFindings(TARGET) : [],
   }),
 )

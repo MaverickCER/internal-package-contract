@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What it takes for an exception record to count as accepted outside the registry validators of
 // checks/exception-record.ts. Every structured field is written, and `expires` is not in the past.
 // Shared by the `ManagedFiles` check and the benchmark complexity gate, which runs in a workflow
@@ -20,7 +22,7 @@ export const REQUIRED_FIELDS = [
  * @param {Date} now
  * @returns {string[]}
  */
-export function missingFields(record, now) {
+export function getMissingFields(record, now) {
   const missing = REQUIRED_FIELDS.filter((key) => {
     const value = record[key]
     return typeof value !== "string" || value.trim() === ""

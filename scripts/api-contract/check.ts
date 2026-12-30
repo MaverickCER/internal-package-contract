@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The script behind the `ApiContract` check; checks/api-contract.ts runs it with `tsx` and `--release-tag=public`.
 //
 // It reads the consumer's `typedoc.json` entry points (one target each, see targets.ts), the built declarations
@@ -19,7 +21,6 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 
 import type { ApiItem, Excerpt } from "@microsoft/api-extractor-model"
 import {
@@ -31,18 +32,17 @@ import {
 } from "@microsoft/api-extractor-model"
 
 import {
-  baselineDir,
+  getBaselinesAtHead,
   readBaseline,
-  readFileAtHead,
   readPackageJson,
   readSchemaVersion,
-  sha256,
+  getSha256,
   writeBaselineFiles,
 } from "./baseline-store.js"
 import type { AssignabilityQuery, ResolveAssignability } from "./compatibility-classifier.js"
 import { classifyContractChanges } from "./compatibility-classifier.js"
-import { declaredLevelFromChangesets } from "./changesets.js"
-import { maxLevel, rankAtLeast, requiredLevelFor } from "./levels.js"
+import { getDeclaredLevelFromChangesets } from "./changesets.js"
+import { getMaxLevel, rankAtLeast, getRequiredLevelFor } from "./levels.js"
 import type {
   ApiContractEvidence,
   ApiContractSnapshot,
@@ -58,18 +58,20 @@ import {
 } from "./extractor-adapter.js"
 import type { ReleaseTagLevel } from "./model-normalizer.js"
 import { normalizeApiPackage } from "./model-normalizer.js"
+import { getRemovalsWithoutDeprecation } from "./deprecation.js"
 import { detectSchemaVersionDrift } from "./schema-version-consistency.js"
 import { computeMinimumRequiredVersion, parseVersion } from "./semver.js"
 import { summarizeChanges, summarizeInitialBaseline } from "./summarize-changes.js"
 import type { ApiContractTarget } from "./targets.js"
 import { readTargets } from "./targets.js"
-import { baselinesEditedWithoutRelease } from "../baseline-guard.mjs"
+import { getBaselinesEditedWithoutRelease } from "../baseline-guard.mjs"
 import {
   buildItemIndex,
   buildReferenceIndex,
   checkAssignability,
-  freeTypeParameterNamesFor,
+  getFreeTypeParameterNamesFor,
 } from "./type-assignability.js"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 const RELEASE_TAG_FLAG = "--release-tag="
 
@@ -165,8 +167,8 @@ export function resolveAssignabilityQuery(
       oldExcerpt,
       newExcerpt,
       freeTypeParameterNames: new Set([
-        ...freeTypeParameterNamesFor(oldItem),
-        ...freeTypeParameterNamesFor(newItem),
+        ...getFreeTypeParameterNamesFor(oldItem),
+        ...getFreeTypeParameterNamesFor(newItem),
       ]),
     },
     query.direction,
@@ -192,7 +194,7 @@ async function runSingleTargetCheck(
 
   if (!extractResult.succeeded) {
     throw new Error(
-      `API Extractor reported ${String(extractResult.errorCount)} error(s) for target "${target.name}"; see stderr above for details.`,
+      `API Extractor reported ${String(extractResult.errorCount)} error(s) for target "${target.name}"; see stderr above for details. Fix the reported errors, then run the check again.`,
     )
   }
 
@@ -207,7 +209,7 @@ async function runSingleTargetCheck(
     packageName: packageJson.name,
     apiExtractorVersion,
     apiJsonSchemaVersion: readSchemaVersion(currentApiJsonText),
-    apiJsonHash: sha256(currentApiJsonText),
+    apiJsonHash: getSha256(currentApiJsonText),
     apiReportPath: path.relative(root, extractResult.apiReportFilePath),
   }
 
@@ -283,7 +285,7 @@ async function runSingleTargetCheck(
   const impact: ContractImpact = schemaVersionChanges.length > 0 ? "breaking" : classifierImpact
   const baselineVersion = parseVersion(baseline.meta.packageVersion)
 
-  // Below 1.0.0 the required level is deflated: see `requiredLevelFor`.
+  // Below 1.0.0 the required level is deflated: see `getRequiredLevelFor`.
   const preOne = parseVersion(packageJson.version)?.major === 0
 
   // A compatible change widens the public surface when it adds an export, member, overload or enum
@@ -292,7 +294,7 @@ async function runSingleTargetCheck(
   const widensSurface = diff.some(
     (change) => change.kind.endsWith("-added") || change.kind === "release-tag-changed",
   )
-  const requiredLevel = requiredLevelFor(impact, widensSurface, preOne)
+  const requiredLevel = getRequiredLevelFor(impact, widensSurface, preOne)
 
   const minimumRequiredVersion =
     requiredLevel === undefined
@@ -300,6 +302,7 @@ async function runSingleTargetCheck(
       : computeMinimumRequiredVersion(baselineVersion, requiredLevel)
 
   const summary = summarizeChanges(diff, impact, false)
+  const undeprecated = getRemovalsWithoutDeprecation(diff, baselineNormalized)
 
   return {
     target: target.name,
@@ -318,6 +321,7 @@ async function runSingleTargetCheck(
     minimumRequiredVersion,
     baselineVersion: baseline.meta.packageVersion,
     summary,
+    ...(undeprecated.length > 0 ? { removedWithoutDeprecation: undeprecated } : {}),
   }
 }
 
@@ -354,7 +358,10 @@ export async function runApiContractCheck(
   const knownTargets = targetResults.filter((result) => result.impact !== "unknown")
   let requiredLevel = knownTargets
     .map((result) => result.requiredLevel)
-    .reduce<RequiredReleaseLevel | undefined>((worst, level) => maxLevel(worst, level), undefined)
+    .reduce<RequiredReleaseLevel | undefined>(
+      (worst, level) => getMaxLevel(worst, level),
+      undefined,
+    )
   if (
     knownTargets.length < targetResults.length &&
     requiredLevel !== (preOneRoot ? "minor" : "major")
@@ -375,7 +382,7 @@ export async function runApiContractCheck(
           requiredLevel,
         )
 
-  const { changesetCount, declaredLevel } = await declaredLevelFromChangesets(
+  const { changesetCount, declaredLevel } = await getDeclaredLevelFromChangesets(
     root,
     packageJson.name,
   )
@@ -391,21 +398,15 @@ export async function runApiContractCheck(
 
   // A baseline moves with a release. One this branch rewrote while keeping the base branch's version would
   // hide the branch's own API change; scripts/baseline-guard.mjs says which, against the merge base.
-  const guarded = await Promise.all(
-    targets.map(async (target) => {
-      const file = path.posix.join(baselineDir(target.name), "baseline.api.json")
-      return {
-        path: file,
-        versionFile: path.posix.join(baselineDir(target.name), "baseline.meta.json"),
-        current: await readFileAtHead(root, file),
-      }
-    }),
-  )
-  const editedBaselines = baselinesEditedWithoutRelease({
+  const editedBaselines = getBaselinesEditedWithoutRelease({
     cwd: root,
     version: packageJson.version,
-    baselines: guarded,
+    baselines: await getBaselinesAtHead(root, targets),
   }).edited
+
+  const removedWithoutDeprecation = targetResults.flatMap((result) =>
+    (result.removedWithoutDeprecation ?? []).map((name) => `[${result.target}] ${name}`),
+  )
 
   return {
     currentVersion: packageJson.version,
@@ -415,6 +416,7 @@ export async function runApiContractCheck(
     summary,
     staleBaselines,
     editedBaselines,
+    ...(removedWithoutDeprecation.length > 0 ? { removedWithoutDeprecation } : {}),
     changesets: {
       changesetCount,
       declaredLevel,
@@ -429,7 +431,7 @@ export async function runApiContractCheck(
  * @param cwd - The consumer's project root.
  * @param write - Where the JSON evidence goes (stdout, when run as a script).
  */
-export async function main(
+export async function runMain(
   argv: readonly string[],
   cwd: string,
   write: (text: string) => void,
@@ -438,7 +440,7 @@ export async function main(
 }
 
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main(process.argv, process.cwd(), (text) => process.stdout.write(text))
+if (getIsEntryPoint(import.meta.url)) {
+  await runMain(process.argv, process.cwd(), (text) => process.stdout.write(text))
 }
 // Stryker restore BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression

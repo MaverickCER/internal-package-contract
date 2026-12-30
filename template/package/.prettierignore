@@ -2,7 +2,7 @@ node_modules
 dist
 coverage
 reports
-.stryker-tmp
+.stryker-tmp*
 
 # Generated verbatim by typedoc; reformatting would make the drift checks flap.
 docs/api-report

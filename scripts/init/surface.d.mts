@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function guessSource(key: string, exists: (relative: string) => boolean): string
 export function draftSurface(
   pkg: { version?: string; exports?: Record<string, unknown> },

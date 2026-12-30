@@ -6,20 +6,23 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   bumpFor,
   generateChangesets,
-  isPreOne,
+  getIsPreOne,
 } from "../scripts/generate-changeset-from-commits.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
-describe("isPreOne()", () => {
+describe("getIsPreOne()", () => {
   it("reads the major version, whatever it is written as", () => {
-    expect(isPreOne("0.9.9")).toBe(true)
-    expect(isPreOne("0")).toBe(true)
-    expect(isPreOne("1.0.0")).toBe(false)
-    expect(isPreOne("01.0.0")).toBe(false)
-    expect(isPreOne("10.0.0")).toBe(false)
-    expect(isPreOne("2")).toBe(false)
-    expect(isPreOne(0.5 as never)).toBe(true)
-    expect(isPreOne(undefined as never)).toBe(false)
-    expect(isPreOne("x.y.z")).toBe(false)
+    expect(getIsPreOne("0.9.9")).toBe(true)
+    expect(getIsPreOne("0")).toBe(true)
+    expect(getIsPreOne("1.0.0")).toBe(false)
+    expect(getIsPreOne("01.0.0")).toBe(false)
+    expect(getIsPreOne("10.0.0")).toBe(false)
+    expect(getIsPreOne("2")).toBe(false)
+    // @ts-expect-error: a JavaScript caller can pass a value the type forbids, and this is the guard that handles it
+    expect(getIsPreOne(0.5)).toBe(true)
+    // @ts-expect-error: a JavaScript caller can pass a value the type forbids, and this is the guard that handles it
+    expect(getIsPreOne(undefined)).toBe(false)
+    expect(getIsPreOne("x.y.z")).toBe(false)
   })
 })
 
@@ -48,6 +51,9 @@ describe("bumpFor() edge cases", () => {
     expect(bumpFor("chore: x", "Changeset: minor")).toBe("minor")
     expect(bumpFor("chore: x", "Changeset:minor")).toBe("minor")
     expect(bumpFor("chore: x", "Changeset: minor  ")).toBe("minor")
+    // The trailer is read in any case; the bump comes back lowercase, the only form a changeset takes.
+    expect(bumpFor("chore: x", "Changeset: Minor")).toBe("minor")
+    expect(bumpFor("chore: x", "Changeset: MAJOR")).toBe("major")
     expect(bumpFor("chore: x", "Changeset: minorish")).toBeNull()
     expect(bumpFor("chore: x", "see Changeset: minor")).toBeNull()
     expect(bumpFor("chore: x", "first\nChangeset: major\nlast")).toBe("major")
@@ -70,7 +76,7 @@ describe("bumpFor() edge cases", () => {
 describe("generateChangesets() output", () => {
   let repo: string
   const lines: string[] = []
-  const git = (...args: string[]) =>
+  const getGit = (...args: string[]) =>
     execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   const commit = (
     message: string,
@@ -81,9 +87,9 @@ describe("generateChangesets() output", () => {
       mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
       writeFileSync(path.join(repo, rel), text)
     }
-    git("add", "-A")
-    git("commit", "-q", "--author", author, "-m", message)
-    return git("rev-parse", "HEAD").trim()
+    getGit("add", "-A")
+    getGit("commit", "-q", "--author", author, "-m", message)
+    return getGit("rev-parse", "HEAD").trim()
   }
   const run = () => {
     lines.length = 0
@@ -97,14 +103,15 @@ describe("generateChangesets() output", () => {
     return result
   }
   const read = (rel: string) => readFileSync(path.join(repo, rel), "utf8")
-  const pkg = (version: string) => JSON.stringify({ name: "pkg", version })
+  const getPkg = (version: string) => JSON.stringify({ name: "pkg", version })
 
   beforeEach(() => {
     repo = mkdtempSync(path.join(tmpdir(), "ipc-gen-exact-"))
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
-    commit("chore: scaffold", { "package.json": pkg("1.2.0"), ".changeset/config.json": "{}" })
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("config", "user.email", "t@example.com")
+    getGit("config", "user.name", "t")
+    commit("chore: scaffold", { "package.json": getPkg("1.2.0"), ".changeset/config.json": "{}" })
   })
   afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -131,7 +138,7 @@ describe("generateChangesets() output", () => {
   })
 
   it("says so below 1.0.0, and deflates", () => {
-    commit("chore: pre-one", { "package.json": pkg("0.3.0") })
+    commit("chore: pre-one", { "package.json": getPkg("0.3.0") })
     const feat = commit("feat: add", { "src/a.ts": "1" })
     run()
     expect(read(`.changeset/auto-${feat.slice(0, 12)}.md`)).toContain('"pkg": patch')
@@ -150,16 +157,17 @@ describe("generateChangesets() output", () => {
   it("works in a repository that has no .changeset folder at all", () => {
     const bare = mkdtempSync(path.join(tmpdir(), "ipc-gen-nodir-"))
     try {
-      const g = (...args: string[]) => execFileSync("git", args, { cwd: bare, stdio: "ignore" })
-      g("init", "-q", "-b", "main")
-      g("config", "user.email", "t@example.com")
-      g("config", "user.name", "t")
-      writeFileSync(path.join(bare, "package.json"), pkg("1.0.0"))
-      g("add", "-A")
-      g("commit", "-q", "-m", "chore: first")
+      const getG = (...args: string[]) => execFileSync("git", args, { cwd: bare, stdio: "ignore" })
+      getG("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+      getG("config", "core.hooksPath", getEmptyHooksPath())
+      getG("config", "user.email", "t@example.com")
+      getG("config", "user.name", "t")
+      writeFileSync(path.join(bare, "package.json"), getPkg("1.0.0"))
+      getG("add", "-A")
+      getG("commit", "-q", "-m", "chore: first")
       writeFileSync(path.join(bare, "a.txt"), "x")
-      g("add", "-A")
-      g("commit", "-q", "-m", "chore: second")
+      getG("add", "-A")
+      getG("commit", "-q", "-m", "chore: second")
       expect(generateChangesets(bare, () => undefined)).toEqual({ generated: 0, files: [] })
       expect(existsSync(path.join(bare, ".changeset"))).toBe(false)
     } finally {
@@ -177,7 +185,7 @@ describe("generateChangesets() output", () => {
     expect(lines.at(-1)).toBe("Recorded overall bump severity: major")
   })
 
-  const severityOf = (files: Record<string, string>) => {
+  const getSeverityOf = (files: Record<string, string>) => {
     commit("chore: add changesets", files)
     run()
     return existsSync(path.join(repo, ".changeset/.release-bump.json"))
@@ -187,7 +195,7 @@ describe("generateChangesets() output", () => {
 
   it("keeps the highest, not the first or the last", () => {
     expect(
-      severityOf({
+      getSeverityOf({
         ".changeset/a.md": '---\n"p": minor\n---\n',
         ".changeset/b.md": '---\n"p": patch\n---\n',
       }),
@@ -195,7 +203,7 @@ describe("generateChangesets() output", () => {
   })
   it("keeps the highest when it comes last", () => {
     expect(
-      severityOf({
+      getSeverityOf({
         ".changeset/a.md": '---\n"p": patch\n---\n',
         ".changeset/b.md": '---\n"p": minor\n---\n',
       }),
@@ -203,7 +211,7 @@ describe("generateChangesets() output", () => {
   })
   it("keeps a major over a later minor and patch", () => {
     expect(
-      severityOf({
+      getSeverityOf({
         ".changeset/a.md": '---\n"p": major\n---\n',
         ".changeset/b.md": '---\n"p": minor\n---\n',
         ".changeset/c.md": '---\n"p": patch\n---\n',
@@ -211,25 +219,25 @@ describe("generateChangesets() output", () => {
     ).toBe("major")
   })
   it("takes a lone patch", () => {
-    expect(severityOf({ ".changeset/a.md": '---\n"p": patch\n---\n' })).toBe("patch")
+    expect(getSeverityOf({ ".changeset/a.md": '---\n"p": patch\n---\n' })).toBe("patch")
   })
 
   it("reads bump lines tolerantly, and only inside the frontmatter at the top", () => {
-    expect(severityOf({ ".changeset/a.md": '---\n"p":minor\n---\n' })).toBe("minor")
-    expect(severityOf({ ".changeset/b.md": '---\n"p":   major   \n---\n' })).toBe("major")
+    expect(getSeverityOf({ ".changeset/a.md": '---\n"p":minor\n---\n' })).toBe("minor")
+    expect(getSeverityOf({ ".changeset/b.md": '---\n"p":   major   \n---\n' })).toBe("major")
   })
   it("ignores a bump word that is only the start of a longer one", () => {
-    expect(severityOf({ ".changeset/a.md": '---\n"p": majority\n---\n' })).toBeNull()
-    expect(severityOf({ ".changeset/b.md": '---\n"p": minor x\n---\n' })).toBeNull()
+    expect(getSeverityOf({ ".changeset/a.md": '---\n"p": majority\n---\n' })).toBeNull()
+    expect(getSeverityOf({ ".changeset/b.md": '---\n"p": minor x\n---\n' })).toBeNull()
   })
   it("ignores a file whose frontmatter does not open the file", () => {
-    expect(severityOf({ ".changeset/a.md": 'intro\n---\n"p": major\n---\n' })).toBeNull()
-    expect(severityOf({ ".changeset/b.md": '"p": major\n' })).toBeNull()
-    expect(severityOf({ ".changeset/c.md": '---\n"p": major\n' })).toBeNull()
+    expect(getSeverityOf({ ".changeset/a.md": 'intro\n---\n"p": major\n---\n' })).toBeNull()
+    expect(getSeverityOf({ ".changeset/b.md": '"p": major\n' })).toBeNull()
+    expect(getSeverityOf({ ".changeset/c.md": '---\n"p": major\n' })).toBeNull()
   })
   it("ignores the README, and files that are not markdown, in any case", () => {
     expect(
-      severityOf({
+      getSeverityOf({
         ".changeset/README.md": '---\n"p": major\n---\n',
         ".changeset/readme.md": '---\n"p": major\n---\n',
         ".changeset/notes.txt": '---\n"p": major\n---\n',
@@ -269,16 +277,16 @@ describe("generateChangesets() output", () => {
   })
 
   it("skips a commit with nothing in it", () => {
-    git("commit", "-q", "--allow-empty", "-m", "fix: empty")
+    getGit("commit", "-q", "--allow-empty", "-m", "fix: empty")
     expect(run().generated).toBe(0)
   })
 
   it("recognises the release commit with or without a pull request number, only exactly", () => {
     commit("feat: before", { "src/a.ts": "1" })
-    commit("chore: version packages (#12)", { "package.json": pkg("1.3.0") })
+    commit("chore: version packages (#12)", { "package.json": getPkg("1.3.0") })
     const after = commit("fix: after", { "src/b.ts": "1" })
     expect(runClean().files).toEqual([`.changeset/auto-${after.slice(0, 12)}.md`])
-    commit("chore: version packages", { "package.json": pkg("1.4.0") })
+    commit("chore: version packages", { "package.json": getPkg("1.4.0") })
     expect(runClean()).toEqual({ generated: 0, files: [] })
     commit("fix: more", { "src/c.ts": "1" })
     commit("chore: version packagesX", { "src/d.ts": "1" })
@@ -295,16 +303,17 @@ describe("generateChangesets() output", () => {
   it("scans the whole history when nothing anchors it", () => {
     const bare = mkdtempSync(path.join(tmpdir(), "ipc-gen-whole-"))
     try {
-      const g = (...args: string[]) => execFileSync("git", args, { cwd: bare, stdio: "ignore" })
-      g("init", "-q", "-b", "main")
-      g("config", "user.email", "t@example.com")
-      g("config", "user.name", "t")
-      writeFileSync(path.join(bare, "package.json"), pkg("1.0.0"))
-      g("add", "-A")
-      g("commit", "-q", "-m", "feat: first")
+      const getG = (...args: string[]) => execFileSync("git", args, { cwd: bare, stdio: "ignore" })
+      getG("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+      getG("config", "core.hooksPath", getEmptyHooksPath())
+      getG("config", "user.email", "t@example.com")
+      getG("config", "user.name", "t")
+      writeFileSync(path.join(bare, "package.json"), getPkg("1.0.0"))
+      getG("add", "-A")
+      getG("commit", "-q", "-m", "feat: first")
       writeFileSync(path.join(bare, "a.txt"), "x")
-      g("add", "-A")
-      g("commit", "-q", "-m", "fix: second")
+      getG("add", "-A")
+      getG("commit", "-q", "-m", "fix: second")
       const collected: string[] = []
       const result = generateChangesets(bare, (line) => collected.push(line))
       // `git diff-tree` lists nothing for a root commit, so the first commit is never a release.
@@ -316,11 +325,11 @@ describe("generateChangesets() output", () => {
   })
 
   it("never turns a merge commit into a release of its own", () => {
-    git("checkout", "-q", "-b", "side")
+    getGit("checkout", "-q", "-b", "side")
     const sideCommit = commit("fix: on a branch", { "src/a.ts": "1" })
-    git("checkout", "-q", "main")
+    getGit("checkout", "-q", "main")
     commit("chore: on main", { "src/b.ts": "1" })
-    git("merge", "-q", "--no-ff", "-m", "Merge branch side", "side")
+    getGit("merge", "-q", "--no-ff", "-m", "Merge branch side", "side")
     const result = run()
     expect(result.files).toEqual([`.changeset/auto-${sideCommit.slice(0, 12)}.md`])
   })

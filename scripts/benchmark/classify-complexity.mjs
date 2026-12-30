@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // How a benchmark group's growth class (big-O) is fitted from its measurements, and when two fits count as a
 // shift. Used by the kit's analysis, the gates, the complexity-gain check, and the summary and page renderers.
 //
 // A tier's size is the sum of its `inputs` numeric values, never a tier name or position. A tier without a
-// positive size or a positive `medianMs` is left out, with the reason recorded (`discardedTiers`). Fewer than
+// positive size or a positive `medianMs` is left out, with the reason recorded (`getDiscardedTiers`). Fewer than
 // two usable tiers gives `reason: "insufficient-data"`; all at one size gives `"no-size-variation"`.
 //
 // The exponent `p` of `medianMs ~ size^p` is the least-squares slope of ln(medianMs) against ln(size). It is
@@ -16,7 +18,7 @@
 // A group with no previous fit reports no shift, which is not a claim that nothing changed.
 //
 // Known limit: constant against logarithmic, and linear against linearithmic, are the closest anchors. They
-// are the least reliable to tell apart on a bounded ladder. The kit's `agreement` calls neighbouring classes
+// are the least reliable to tell apart on a bounded ladder. The kit's `judgeAgreement` calls neighbouring classes
 // "close" for that reason, and only two or more classes apart fails the complexity gate.
 
 /** In size order, cheapest ("constant") to worst ("cubic-or-worse"). */
@@ -53,7 +55,7 @@ const CLASS_ANCHORS = Object.freeze([
  * comparable scalar this way. Returns `undefined` for a missing/non-object
  * `inputs`, or one with no finite-numeric values at all.
  */
-export function inputTotal(inputs) {
+export function getInputTotal(inputs) {
   if (!inputs) return undefined
   // `Number.isFinite` is false for anything that is not a finite number, strings included.
   const values = Object.values(inputs).filter((value) => Number.isFinite(value))
@@ -64,7 +66,7 @@ export function inputTotal(inputs) {
 /**
  * Builds a size-ordered series from a group's `{ tierName: { medianMs,
  * inputs? } }` measurements (the shape shared by a normalized results.json:
- * see lib/results.mjs's `resultsToMeasurements`; and a history entry's
+ * see lib/results.mjs's `getResultsToMeasurements`; and a history entry's
  * own `measurements[group]`). Excludes any tier without a positive `inputs` total or a positive
  * finite `medianMs`. The module comment's "insufficient-data" and "no-size-variation" limitations
  * say what happens once too few points remain.
@@ -72,7 +74,7 @@ export function inputTotal(inputs) {
 export function buildSizeSeries(tiers) {
   const points = []
   for (const [tier, measurement] of Object.entries(tiers ?? {})) {
-    const size = inputTotal(measurement?.inputs)
+    const size = getInputTotal(measurement?.inputs)
     const medianMs = measurement?.medianMs
     if (!(size > 0)) continue
     if (!Number.isFinite(medianMs) || !(medianMs > 0)) continue
@@ -88,10 +90,10 @@ export function buildSizeSeries(tiers) {
  * @param {Record<string, { medianMs?: number, inputs?: Record<string, unknown> }> | undefined} tiers - the same measurements.
  * @returns {{ tier: string, why: string }[]} one entry per unusable tier, in the order given.
  */
-export function discardedTiers(tiers) {
+export function getDiscardedTiers(tiers) {
   const discarded = []
   for (const [tier, measurement] of Object.entries(tiers ?? {})) {
-    if (!(inputTotal(measurement?.inputs) > 0)) {
+    if (!(getInputTotal(measurement?.inputs) > 0)) {
       discarded.push({ tier, why: "it recorded no size" })
     } else if (!(Number.isFinite(measurement.medianMs) && measurement.medianMs > 0)) {
       discarded.push({ tier, why: "its time was zero, below the timer's resolution" })
@@ -147,7 +149,7 @@ const FLAT_RATIO = 1.5
  * @param {readonly { size: number, medianMs: number }[]} series - ascending by size, positive values.
  * @returns {{ exponent: number, rSquared: number, flat: boolean, points: number } | null} `null` when no slope exists.
  */
-export function fitGrowth(series) {
+export function getFitGrowth(series) {
   const window = series.slice(-FIT_WINDOW)
   const exponent = estimateGrowthExponent(window)
   if (exponent === null) return null
@@ -171,10 +173,11 @@ export function fitGrowth(series) {
  * cheaper one. The label is then never scarier than the data supports. The strict `<` below, not
  * `<=`, keeps the lower anchor as the incumbent on a tie.
  */
-export function snapExponentToClass(exponent) {
-  const distance = (anchor) => Math.abs(exponent - anchor.exponent)
-  return CLASS_ANCHORS.reduce((best, anchor) => (distance(anchor) < distance(best) ? anchor : best))
-    .complexityClass
+export function getSnapExponentToClass(exponent) {
+  const getDistance = (anchor) => Math.abs(exponent - anchor.exponent)
+  return CLASS_ANCHORS.reduce((best, anchor) =>
+    getDistance(anchor) < getDistance(best) ? anchor : best,
+  ).complexityClass
 }
 
 /**
@@ -190,11 +193,11 @@ export function classifyGroup(tiers) {
       exponent: null,
       points: series.length,
       reason: "insufficient-data",
-      discarded: discardedTiers(tiers),
+      discarded: getDiscardedTiers(tiers),
     }
   }
 
-  const fit = fitGrowth(series)
+  const fit = getFitGrowth(series)
   if (fit === null) {
     return {
       complexityClass: null,
@@ -219,7 +222,7 @@ export function classifyGroup(tiers) {
   }
 
   return {
-    complexityClass: snapExponentToClass(fit.exponent),
+    complexityClass: getSnapExponentToClass(fit.exponent),
     exponent: fit.exponent,
     points: series.length,
     rSquared: fit.rSquared,
@@ -237,7 +240,7 @@ export function classifyGroup(tiers) {
 export const SHIFT_MARGIN = 0.25
 
 /** Whether two fitted exponents are at least {@link SHIFT_MARGIN} apart (the boundary itself counts). */
-export function movedByMargin(previousExponent, currentExponent) {
+export function getMovedByMargin(previousExponent, currentExponent) {
   return Math.abs(previousExponent - currentExponent) >= SHIFT_MARGIN
 }
 
@@ -255,7 +258,7 @@ export function detectComplexityShift(previousTiers, currentTiers) {
       previous.complexityClass !== null &&
       current.complexityClass !== null &&
       previous.complexityClass !== current.complexityClass &&
-      movedByMargin(previous.exponent, current.exponent),
+      getMovedByMargin(previous.exponent, current.exponent),
     previousClass: previous.complexityClass,
     currentClass: current.complexityClass,
     previousExponent: previous.exponent,

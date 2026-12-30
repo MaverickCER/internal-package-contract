@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a narrowed run (`--scope affected`) changes about mutation testing: only the sources the change affects
 // are mutated, and nothing is mutated when there are none.
 //

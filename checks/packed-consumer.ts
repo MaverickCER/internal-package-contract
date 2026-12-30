@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `PackedConsumer`: the tarball npm would publish installs into an empty project, and every entry
  * point imports.
@@ -23,10 +25,10 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { degraded } from "./environment-exceptions.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { judgeDegradation } from "./environment-exceptions.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-packed-consumer.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-packed-consumer.mjs")
 
 interface PackedReport {
   readonly ok: boolean
@@ -42,9 +44,11 @@ interface PackedReport {
  * @param input.cwd - The repository root; defaults to the working directory.
  * @returns the `PackedConsumer` check.
  */
-export function packedConsumerCheck(input: { readonly cwd?: string } = {}): CheckDefinitionConfig {
+export function createPackedConsumerCheck(
+  input: { readonly cwd?: string } = {},
+): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<PackedReport>(
@@ -75,7 +79,7 @@ export function packedConsumerCheck(input: { readonly cwd?: string } = {}): Chec
             ].join("\n"),
           }
         case "install-failed":
-          return degraded({
+          return judgeDegradation({
             check: "PackedConsumer",
             code: "install",
             rationale: `the packed tarball could not be installed into a clean project, so its entry points were not imported:\n${message}`,
@@ -85,7 +89,7 @@ export function packedConsumerCheck(input: { readonly cwd?: string } = {}): Chec
           return {
             outcome: "fail",
             rationale: [
-              `PackedConsumer: the package that would be published does not work for a consumer (${String(problems.length)} problem(s)):`,
+              `PackedConsumer: the package that would be published does not work for a consumer (${String(problems.length)} problem(s)). Fix each one:`,
               ...problems.map((line) => `- ${line}`),
             ].join("\n"),
           }

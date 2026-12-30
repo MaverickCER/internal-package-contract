@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export interface SkillFile {
   when?: string
   purpose?: string
@@ -8,6 +10,7 @@ export interface SkillFile {
   mistakes?: { wrong: string; right: string }[]
   verify?: string[]
   references?: { when: string; path: string }[]
+  next?: { skill: string; when: string }[]
   budget?: number
 }
 export interface ApiMember {
@@ -28,8 +31,18 @@ export interface SkillFacts {
   description: string
   repository: string
   entries: SkillEntry[]
+  problems: string[]
   skill: SkillFile | undefined
 }
 export const SKILL_FILE: string
-export function baselineFolder(subpath: string, aliases: Record<string, string> | undefined): string
+export function getBaselineFolder(
+  subpath: string,
+  aliases: Record<string, string> | undefined,
+): string
 export function readFacts(cwd: string): SkillFacts | undefined
+export function getSignatureOf(member: { excerptTokens: { text: string }[] }): string
+export function getExportedNames(text: string): Map<string, string>
+export function getPublicNames(
+  cwd: string,
+  model: { folder: string; which: "baseline" | "current"; members: { name: unknown }[] },
+): { names: Map<string, string>; problems: string[] }

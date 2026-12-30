@@ -1,0 +1,7 @@
+[
+  {
+    "name": "@types/node",
+    "major": 26,
+    "reason": "The types follow the oldest supported Node.js release."
+  }
+]

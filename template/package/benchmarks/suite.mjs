@@ -5,9 +5,9 @@
 //         `npm run benchmark -- --quick`    (smoke test, never commit its output)
 //         `npm run benchmark:check`         (validates the documentation only; fast, runs in CI)
 
-import { defineSuite } from "internal-package-contract/benchmark"
+import { defineSuite } from "@maverickcer/internal-package-contract/benchmark"
 // Import the package the way a consumer does (its built entry point), never a source path.
-import { packageName } from "../dist/index.js"
+import { getPackageName } from "../dist/index.js"
 
 export default defineSuite({
   package: { name: "{{name}}", bundleFiles: ["dist/index.js"] },
@@ -35,14 +35,14 @@ export default defineSuite({
     },
     withPackage: {
       description: "The same loop of n calls, each routed through the package's entry function.",
-      // `call` is the function under test; `input(n)` builds its argument list. The engine invokes
-      // `call(...input(n))`. (Use `setup`/`run` instead when you need to build state first.)
+      // `call` is the function under test; `createInput(n)` builds its argument list. The engine invokes
+      // `call(...createInput(n))`. (Use `setup`/`run` instead when you need to build state first.)
       call: (n) => {
         let total = 0
-        for (let i = 0; i < n; i += 1) total += packageName().length
+        for (let i = 0; i < n; i += 1) total += getPackageName().length
         return total
       },
-      input: (n) => [n],
+      createInput: (n) => [n],
     },
     variables: [
       {
@@ -63,7 +63,7 @@ export default defineSuite({
   functions: [
     {
       id: "package-name",
-      name: "packageName",
+      name: "getPackageName",
       why: "It is the package's entry point and runs on every operation, so its per-call cost is multiplied by every request the package sees.",
       poorPerformanceMeans:
         "Every request through the package pays the slowdown, and it multiplies with traffic: a regression here is a regression everywhere.",
@@ -91,15 +91,15 @@ export default defineSuite({
       // none, so there is nothing to account for; for a function that does, list every parameter and key:
       //   covers: { yourFunction: { schema: "swept", "options.cache": "fixed: reset before every run" } }
       // and list a public function you do not benchmark at all under a suite-level `notBenchmarked`.
-      covers: { packageName: {} },
+      covers: { getPackageName: {} },
       // How the end-to-end run uses this function, so section 3 can attribute the overhead to it.
       inEndToEnd: { callsPerOperation: (n) => n, description: "Called once per unit of n." },
       call: (n) => {
         let total = 0
-        for (let i = 0; i < n; i += 1) total += packageName().length
+        for (let i = 0; i < n; i += 1) total += getPackageName().length
         return total
       },
-      input: (n) => [n],
+      createInput: (n) => [n],
     },
   ],
 })

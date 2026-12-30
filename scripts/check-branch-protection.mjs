@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `BranchProtection` check (see checks/branch-protection.ts). Reads the GitHub
 // rulesets of the repository `origin` points at and prints one JSON envelope describing what they enforce on
 // the default branch. The policy decides the verdict; this reports and never judges.
@@ -20,12 +22,16 @@
 // `BranchProtection:gh-unavailable` degradation: a warning locally, a failure under `--strict` in CI
 // unless `.repo-contract/exceptions/environment.json` accepts it. A ruleset whose detail cannot be read
 // is skipped, so the envelope then reads as unprotected rather than as a degradation.
+//
+// Each `gh api` call goes through scripts/network-guard.mjs: a limiter for api.github.com, the wait on `Retry-After`
+// and `x-ratelimit-*`, and a time limit whose error says what to do next. The answers are not cached: a ruleset
+// someone has just fixed is read again on the next run.
 
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { sync as spawnSync } from "cross-spawn"
 import { parse } from "yaml"
-import { resolveOwnerRepo, rulesetCoversBranch } from "./github-repo.mjs"
+import { getHasCodeOwners, resolveOwnerRepo, getRulesetCoversBranch } from "./github-repo.mjs"
+import { NetworkGuardError, createGuard, runCommand } from "./network-guard.mjs"
 
 /**
  * @param {string} cwd - the package root.
@@ -53,8 +59,14 @@ function aggregateWorkflow(cwd) {
   return null
 }
 
-function gh(args) {
-  return spawnSync("gh", args, { encoding: "utf8" })
+const GUARD = createGuard()
+
+/** One `gh` call under the guard. `status` is the exit code: null when `gh` could not start. */
+async function getGh(args) {
+  const result = await GUARD.request("api.github.com", (signal) =>
+    runCommand("gh", args, { signal, http: true }),
+  )
+  return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr }
 }
 
 function report(value) {
@@ -62,14 +74,14 @@ function report(value) {
   process.exitCode = 0
 }
 
-function main() {
-  if (gh(["--version"]).status !== 0) {
+async function runMain() {
+  if ((await runCommand("gh", ["--version"])).exitCode !== 0) {
     return report({
       ok: false,
       error: "gh CLI not found; install it to check GitHub branch protection.",
     })
   }
-  if (gh(["auth", "status"]).status !== 0) {
+  if ((await getGh(["auth", "status"])).status !== 0) {
     return report({
       ok: false,
       error: "gh CLI is not authenticated; run `gh auth login` to check GitHub branch protection.",
@@ -85,7 +97,7 @@ function main() {
   }
   const { owner, repo } = ownerRepo
 
-  const repoInfo = gh(["api", `repos/${owner}/${repo}`, "--jq", ".default_branch"])
+  const repoInfo = await getGh(["api", `repos/${owner}/${repo}`, "--jq", ".default_branch"])
   if (repoInfo.status !== 0) {
     return report({
       ok: false,
@@ -94,7 +106,7 @@ function main() {
   }
   const defaultBranch = repoInfo.stdout.trim()
 
-  const rulesetList = gh(["api", `repos/${owner}/${repo}/rulesets`])
+  const rulesetList = await getGh(["api", `repos/${owner}/${repo}/rulesets`, "--include"])
   if (rulesetList.status !== 0) {
     return report({
       ok: false,
@@ -112,10 +124,14 @@ function main() {
   let requiresThreadResolution = false
   let strictStatusChecks = false
   for (const id of activeBranchRulesetIds) {
-    const detail = gh(["api", `repos/${owner}/${repo}/rulesets/${String(id)}`])
+    const detail = await getGh([
+      "api",
+      `repos/${owner}/${repo}/rulesets/${String(id)}`,
+      "--include",
+    ])
     if (detail.status !== 0) continue
     const ruleset = JSON.parse(detail.stdout || "{}")
-    if (!rulesetCoversBranch(ruleset, defaultBranch)) continue
+    if (!getRulesetCoversBranch(ruleset, defaultBranch)) continue
     for (const rule of ruleset.rules ?? []) {
       ruleTypes.add(rule.type)
       if (
@@ -145,14 +161,19 @@ function main() {
     strictStatusChecks,
     requiresThreadResolution,
     aggregateWorkflow: aggregateWorkflow(process.cwd()),
+    hasCodeOwners: getHasCodeOwners(process.cwd()),
   })
 }
 
 try {
-  main()
+  await runMain()
 } catch (error) {
-  process.stdout.write(
-    JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }),
-  )
-  process.exitCode = 1
+  // A call the guard gave up on (a time limit, a rate limit) is reported like any other unavailable `gh`.
+  if (error instanceof NetworkGuardError) report({ ok: false, error: error.message })
+  else {
+    process.stdout.write(
+      JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+    )
+    process.exitCode = 1
+  }
 }

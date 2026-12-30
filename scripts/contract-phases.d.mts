@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const DEFERRED_CHECK: "SecuritySocket"
 export function planPhases(
   available: readonly string[],

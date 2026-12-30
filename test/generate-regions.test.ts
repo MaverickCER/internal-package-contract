@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { findRegions, replaceRegions } from "../scripts/generate/regions.mjs"
 
-const doc = (body: string) =>
+const getDoc = (body: string) =>
   `# T\n\nprose\n\n<!-- ipc:begin entry-points -->\n${body}<!-- ipc:end entry-points -->\n\nafter\n`
 
 describe("findRegions", () => {
   it("finds a region's name and the span between its markers", () => {
-    const text = doc("old\n")
+    const text = getDoc("old\n")
     const { regions, problems } = findRegions(text)
     expect(problems).toEqual([])
     expect(regions).toHaveLength(1)
@@ -96,14 +96,14 @@ describe("findRegions", () => {
 
 describe("replaceRegions", () => {
   it("replaces only what is between the markers, leaving a blank line each side of the body", () => {
-    const text = doc("old\nlines\n")
+    const text = getDoc("old\nlines\n")
     const { regions } = findRegions(text)
     expect(replaceRegions(text, regions, (name) => `new for ${name}`)).toBe(
       "# T\n\nprose\n\n<!-- ipc:begin entry-points -->\n\nnew for entry-points\n\n<!-- ipc:end entry-points -->\n\nafter\n",
     )
   })
   it("is stable: replacing again with the same body changes nothing", () => {
-    const once = replaceRegions(doc("old\n"), findRegions(doc("old\n")).regions, () => "body")
+    const once = replaceRegions(getDoc("old\n"), findRegions(getDoc("old\n")).regions, () => "body")
     const again = replaceRegions(once, findRegions(once).regions, () => "body")
     expect(again).toBe(once)
   })

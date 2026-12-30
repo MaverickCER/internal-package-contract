@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Judging a mutation report made elsewhere, such as the merged slices of a sharded run
 // (./shard.mjs, ./merge.mjs). `IPC_MUTATION_REPORT=<file>` names it. The run copies it where
 // Stryker would have written its own report. The `Mutation` check then judges it by the same rules,
@@ -11,7 +13,7 @@
 
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
-import { mutantFreeFiles } from "./mutant-free.mjs"
+import { getMutantFreeFiles } from "./mutant-free.mjs"
 import { reportShapeError } from "./report-shape.mjs"
 
 /** Where the `Mutation` check reads its evidence, relative to the package. */
@@ -31,7 +33,7 @@ export function reportToAdopt(env, cwd) {
  * @param {string} text - a file's text.
  * @returns {string} the text with its line endings made `\n`, so a checkout's line-ending setting does not matter.
  */
-const normalised = (text) => text.replace(/\r\n/g, "\n")
+const getNormalised = (text) => text.replace(/\r\n/g, "\n")
 
 /**
  * @param {string} cwd - the package.
@@ -45,7 +47,7 @@ export async function adoptReport(
   cwd,
   source,
   files,
-  mutantFree = (absent) => mutantFreeFiles(cwd, absent),
+  mutantFree = (absent) => getMutantFreeFiles(cwd, absent),
 ) {
   const target = path.join(cwd, EVIDENCE)
   rmSync(target, { force: true })
@@ -88,8 +90,8 @@ export async function adoptReport(
   const changed = reported.filter((file) => {
     try {
       return (
-        normalised(readFileSync(path.join(cwd, file), "utf8")) !==
-        normalised(report.files[file].source)
+        getNormalised(readFileSync(path.join(cwd, file), "utf8")) !==
+        getNormalised(report.files[file].source)
       )
     } catch {
       return true

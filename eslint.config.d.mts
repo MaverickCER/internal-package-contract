@@ -1,4 +1,4 @@
 import type { Linter } from "eslint"
 
-declare const baseline: Linter.Config[]
-export default baseline
+declare const CONFIG: Linter.Config[]
+export default CONFIG

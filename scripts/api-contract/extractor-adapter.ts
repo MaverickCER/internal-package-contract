@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { Extractor, ExtractorConfig } from "@microsoft/api-extractor"
 import type { ExtractorMessage, IConfigFile } from "@microsoft/api-extractor"
 import { ApiModel } from "@microsoft/api-extractor-model"
+import { TSDocConfigFile } from "@microsoft/tsdoc-config"
 import type { ApiPackage } from "@microsoft/api-extractor-model"
 import { rmSync } from "node:fs"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 
 import type { ApiContractTarget } from "./targets.js"
 
@@ -19,6 +23,19 @@ import type { ApiContractTarget } from "./targets.js"
  * `api-extractor.json`. Every setting it needs follows from the consumer's entry point and root
  * tsconfig.json.
  */
+/**
+ * The TSDoc file API Extractor reads: its own definitions, and the block tags the bundled typedoc.json adds, with
+ * no tag limited. Passed to `ExtractorConfig.prepare`, so a tsdoc.json in the project, which TypeDoc reads in its own
+ * way, never changes which tags API Extractor supports.
+ */
+export const TSDOC_CONFIG_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "config",
+  "api-extractor-tsdoc.json",
+)
+
 interface RunExtractorOptions {
   /** Absolute path to the consumer's project root. */
   readonly projectFolder: string
@@ -91,6 +108,7 @@ export function runApiExtractor(options: RunExtractorOptions): RunExtractorResul
     configObjectFullPath: undefined,
     packageJsonFullPath: path.join(options.projectFolder, "package.json"),
     projectFolderLookupToken: options.projectFolder,
+    tsdocConfigFile: TSDocConfigFile.loadFile(TSDOC_CONFIG_PATH),
   })
 
   const result = Extractor.invoke(extractorConfig, {

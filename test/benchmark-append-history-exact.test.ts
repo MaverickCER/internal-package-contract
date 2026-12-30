@@ -9,21 +9,21 @@ import {
   run,
 } from "../scripts/benchmark/append-history.mjs"
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
-const scratch = () => {
+const getScratch = () => {
   const root = mkdtempSync(path.join(tmpdir(), "ipc-append-exact-"))
-  roots.push(root)
+  ROOTS.push(root)
   return root
 }
 
-const resultsWith = (tiers: Record<string, unknown>, metadata: unknown = undefined) => ({
+const getResultsWith = (tiers: Record<string, unknown>, metadata: unknown = undefined) => ({
   ...(metadata === undefined ? {} : { metadata }),
   results: { group: { tiers } },
 })
-const completed = (medianMs: number, inputs?: Record<string, number>) => ({
+const getCompleted = (medianMs: number, inputs?: Record<string, number>) => ({
   status: "completed",
   durationMs: { medianMs },
   ...(inputs ? { inputs } : {}),
@@ -65,8 +65,8 @@ describe("parseAppendArgs()", () => {
 describe("buildEntry()", () => {
   it("records the metadata, the versions verbatim and a compact measurement per tier", () => {
     const entry = buildEntry(
-      resultsWith(
-        { small: completed(5, { items: 10 }), big: completed(50, { items: 100, other: 5 }) },
+      getResultsWith(
+        { small: getCompleted(5, { items: 10 }), big: getCompleted(50, { items: 100, other: 5 }) },
         FULL_METADATA,
       ),
       {},
@@ -88,11 +88,17 @@ describe("buildEntry()", () => {
   })
 
   it("rounds throughput to two decimals", () => {
-    const entry = buildEntry(resultsWith({ t: completed(3, { items: 10 }) }, FULL_METADATA), {})
+    const entry = buildEntry(
+      getResultsWith({ t: getCompleted(3, { items: 10 }) }, FULL_METADATA),
+      {},
+    )
     expect(entry["measurements"]).toEqual({
       group: { t: { medianMs: 3, inputs: { items: 10 }, unitsPerSecond: 3333.33 } },
     })
-    const rounded = buildEntry(resultsWith({ t: completed(7, { items: 1 }) }, FULL_METADATA), {})
+    const rounded = buildEntry(
+      getResultsWith({ t: getCompleted(7, { items: 1 }) }, FULL_METADATA),
+      {},
+    )
     expect(rounded["measurements"]).toEqual({
       group: { t: { medianMs: 7, inputs: { items: 1 }, unitsPerSecond: 142.86 } },
     })
@@ -100,11 +106,11 @@ describe("buildEntry()", () => {
 
   it("leaves out inputs and throughput that cannot be derived", () => {
     const entry = buildEntry(
-      resultsWith({
-        noInputs: completed(5),
-        zero: completed(0, { items: 10 }),
-        textual: completed(5, { items: "x" as unknown as number }),
-        empty: completed(5, {}),
+      getResultsWith({
+        noInputs: getCompleted(5),
+        zero: getCompleted(0, { items: 10 }),
+        textual: getCompleted(5, { items: "x" as unknown as number }),
+        empty: getCompleted(5, {}),
       }),
       {},
     )
@@ -119,7 +125,7 @@ describe("buildEntry()", () => {
   })
 
   it("lets --commit override the commit the results carry, and records a pull request", () => {
-    const results = resultsWith({ t: completed(5) }, FULL_METADATA)
+    const results = getResultsWith({ t: getCompleted(5) }, FULL_METADATA)
     expect(buildEntry(results, { commit: "merge-sha", pullRequest: 9 })).toMatchObject({
       gitCommit: "merge-sha",
       pullRequest: 9,
@@ -134,7 +140,7 @@ describe("buildEntry()", () => {
   })
 
   it("tolerates results with no metadata, or only part of it", () => {
-    const bare = buildEntry(resultsWith({ t: completed(5) }), {})
+    const bare = buildEntry(getResultsWith({ t: getCompleted(5) }), {})
     expect(bare).toEqual({
       timestamp: undefined,
       gitCommit: undefined,
@@ -146,10 +152,16 @@ describe("buildEntry()", () => {
     for (const key of ["timing", "git", "environment", "versions"]) {
       const metadata = { ...FULL_METADATA } as Record<string, unknown>
       delete metadata[key]
-      expect(() => buildEntry(resultsWith({ t: completed(5) }, metadata), {}), key).not.toThrow()
+      expect(
+        () => buildEntry(getResultsWith({ t: getCompleted(5) }, metadata), {}),
+        key,
+      ).not.toThrow()
     }
     expect(
-      buildEntry(resultsWith({ t: completed(5) }, { timing: {}, git: {}, environment: {} }), {}),
+      buildEntry(
+        getResultsWith({ t: getCompleted(5) }, { timing: {}, git: {}, environment: {} }),
+        {},
+      ),
     ).toMatchObject({
       timestamp: undefined,
       gitCommit: undefined,
@@ -205,11 +217,11 @@ describe("run()", () => {
   })
 
   const setup = (history?: string) => {
-    const dir = scratch()
+    const dir = getScratch()
     const resultsPath = path.join(dir, "results.json")
     writeFileSync(
       resultsPath,
-      JSON.stringify(resultsWith({ t: completed(5, { items: 10 }) }, FULL_METADATA)),
+      JSON.stringify(getResultsWith({ t: getCompleted(5, { items: 10 }) }, FULL_METADATA)),
     )
     const historyPath = path.join(dir, "nested", "deeper", "history.json")
     if (history !== undefined) {

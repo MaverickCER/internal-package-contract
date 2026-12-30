@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The package as a clean checkout has it: only what git tracks, with this installation's
 // dependencies, type-checked. Every other check reads the working tree. A file that is ignored, or
 // was never added, is there for all of them, yet missing for CI and for every consumer. This is the
@@ -30,8 +32,8 @@ export const OUTPUT_TAIL = 3000
  * @param {string} cwd - the package.
  * @returns {string[] | undefined} what git tracks, or undefined when this is not a repository.
  */
-function trackedFiles(cwd) {
-  const listed = gitSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: 1 << 28 })
+function getTrackedFiles(cwd) {
+  const listed = gitSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: Infinity })
   return listed.status === 0 ? listed.stdout.split("\0").filter((name) => name !== "") : undefined
 }
 
@@ -45,7 +47,7 @@ function trackedFiles(cwd) {
  *   their own, or why that was not tried.
  */
 export function checkCleanCheckout(cwd, seams = {}) {
-  const files = (seams.tracked ?? trackedFiles)(cwd)
+  const files = (seams.tracked ?? getTrackedFiles)(cwd)
   if (files === undefined)
     return { state: "skipped", output: "", reason: "this is not a git repository" }
   /** @type {{ scripts?: Record<string, string> }} */
@@ -70,7 +72,7 @@ export function checkCleanCheckout(cwd, seams = {}) {
       // Stryker disable next-line StringLiteral: equivalent -- the kind of link only matters on Windows, which reads a folder link without administrator rights only as a junction.
       symlinkSync(path.join(cwd, "node_modules"), path.join(work, "node_modules"), "junction")
     }
-    const ran = (seams.typecheck ?? typecheck)(work, script)
+    const ran = (seams.typecheck ?? getTypecheck)(work, script)
     return ran.status === 0
       ? { state: "passed", output: "" }
       : { state: "failed", output: ran.output.slice(-OUTPUT_TAIL) }
@@ -85,7 +87,7 @@ export function checkCleanCheckout(cwd, seams = {}) {
  * @param {string} script - the package script that type-checks it.
  * @returns {{ status: number | null, output: string }} the package's own type check, run there.
  */
-function typecheck(work, script) {
+function getTypecheck(work, script) {
   // Stryker disable next-line StringLiteral: equivalent -- npm prints its banner only to a terminal, never to this pipe.
   const ran = spawnSync("npm", ["run", script, "--silent"], {
     cwd: work,

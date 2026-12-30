@@ -5,31 +5,33 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { collectEnvironment, collectGit } from "../scripts/benchmark/kit/environment.mjs"
 import { orderOfMagnitudeUsd } from "../scripts/benchmark/kit/report.mjs"
-import { generatedBy } from "../scripts/benchmark/kit/run.mjs"
+import { getGeneratedBy } from "../scripts/benchmark/kit/run.mjs"
 import { parseAppendArgs } from "../scripts/benchmark/append-history.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
-describe("generatedBy()", () => {
+describe("getGeneratedBy()", () => {
   it("says which workflow and run produced a number in CI, so it can be traced", () => {
-    expect(generatedBy({ CI: "true", GITHUB_WORKFLOW: "CI", GITHUB_RUN_ID: "123" })).toBe(
+    expect(getGeneratedBy({ CI: "true", GITHUB_WORKFLOW: "CI", GITHUB_RUN_ID: "123" })).toBe(
       "ci: CI (run 123)",
     )
-    expect(generatedBy({ CI: "true" })).toBe("ci")
-    expect(generatedBy({ CI: "true", GITHUB_WORKFLOW: "CI" })).toBe("ci")
-    expect(generatedBy({})).toBe("npm run benchmark")
+    expect(getGeneratedBy({ CI: "true" })).toBe("ci")
+    expect(getGeneratedBy({ CI: "true", GITHUB_WORKFLOW: "CI" })).toBe("ci")
+    expect(getGeneratedBy({})).toBe("npm run benchmark")
   })
 })
 
 describe("collectGit()", () => {
   let dir: string
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" })
+  const getGit = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" })
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "ipc-bench-git-"))
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("config", "user.email", "t@example.com")
+    getGit("config", "user.name", "t")
     writeFileSync(path.join(dir, "src.ts"), "export {}\n")
-    git("add", "-A")
-    git("commit", "-q", "-m", "init")
+    getGit("add", "-A")
+    getGit("commit", "-q", "-m", "init")
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 

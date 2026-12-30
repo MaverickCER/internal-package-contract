@@ -23,3 +23,31 @@ footer a,
     outline: 2px solid Highlight;
   }
 }
+
+/* The skip links and the version banner the landmarks plugin adds (typedoc-a11y-landmarks). */
+.tsd-skip-links a {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  z-index: 1000;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-background);
+  color: var(--color-text);
+  border: 2px solid var(--color-text);
+}
+
+.tsd-skip-links a:focus {
+  top: 0.5rem;
+}
+
+.tsd-version-banner {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-background-secondary);
+  color: var(--color-text);
+  border-left: 4px solid var(--color-text);
+}
+
+main.col-content:focus {
+  outline: none;
+}

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The standard: every check a package must keep passing, as one map of check id to definition, in
  * schedule order. `contract.ts` wraps it for a consumer. `repo-contract.config.ts` composes IPC's
@@ -12,62 +14,85 @@
  * @returns A fresh check map, each policy wrapped so a failure leads with the error its tool died
  *   with.
  */
-import { format, license, lint, publint, typecheck } from "repo-contract/presets"
-import { accessibility } from "./accessibility.js"
-import { apiContract } from "./api-contract.js"
-import { architecture } from "./architecture.js"
-import { benchmarkComplexityCheck } from "./benchmark-complexity.js"
-import { benchmarkCoverageCheck } from "./benchmark-coverage.js"
-import { benchmarkGuides } from "./benchmark-guides.js"
-import { arethetypeswrong } from "./arethetypeswrong.js"
-import { branchProtection } from "./branch-protection.js"
-import { bundledDependenciesCheck } from "./bundled-dependencies.js"
-import { coderabbitai } from "./coderabbitai.js"
-import { commits } from "./commits.js"
-import { coverage } from "./coverage.js"
-import { crap } from "./crap.js"
-import { deadCode } from "./dead-code.js"
-import { distNoUrlsCheck } from "./dist-no-urls.js"
-import { duplication } from "./duplication.js"
-import { docsFragments } from "./docs-fragments.js"
-import { proseCheck } from "./prose.js"
-import { docsLinks } from "./docs-links.js"
-import { docsMarkdown } from "./docs-markdown.js"
-import { engineMatrixCheck } from "./engine-matrix.js"
-import { packedConsumerCheck } from "./packed-consumer.js"
-import { gitHooksCheck } from "./git-hooks.js"
-import { adoptionModeCheck } from "./adoption-mode.js"
-import { withErrorHeadline } from "./shared.js"
-import { envContractCheck } from "./env-contract.js"
-import { generatedRegionsCheck } from "./generated-regions.js"
-import { promptBlocksCheck } from "./prompt-blocks.js"
-import { landingPageCheck } from "./landing-page.js"
-import { readmeStructureCheck } from "./readme-structure.js"
-import { scorecardWorkflowCheck } from "./scorecard-workflow.js"
-import { cleanCheckoutCheck } from "./clean-checkout.js"
-import { gitHygiene } from "./git-hygiene.js"
-import { githubActions } from "./github-actions.js"
-import { managedFilesCheck } from "./managed-files.js"
-import { mutation } from "./mutation.js"
-import { noMinify } from "./no-minify.js"
-import { pinConsistency } from "./pin-consistency.js"
-import { npmScriptCheck } from "./npm-script.js"
-import { securityDeps } from "./security-deps.js"
-import { securityDevDeps } from "./security-dev-deps.js"
-import { securitySecrets } from "./security-secrets.js"
-import { suppressions } from "./suppressions.js"
-import { surfaceContract } from "./surface-contract.js"
-import { codeScanning } from "./code-scanning.js"
-import { securitySocket } from "./security-socket.js"
-import { tests } from "./tests.js"
+import { format, lint, typecheck } from "repo-contract/presets"
+import { ACCESSIBILITY_CHECK } from "./accessibility.js"
+import { API_CONTRACT_CHECK } from "./api-contract.js"
+import { createArchitectureCheck } from "./architecture.js"
+import { createBehaviorChangesCheck } from "./behavior-changes.js"
+import { createBenchmarkComplexityCheck } from "./benchmark-complexity.js"
+import { createBenchmarkCoverageCheck } from "./benchmark-coverage.js"
+import { createBenchmarkGuidesCheck } from "./benchmark-guides.js"
+import { ARETHETYPESWRONG_CHECK } from "./arethetypeswrong.js"
+import { PACKAGING_CHECK } from "./packaging.js"
+import { BRANCH_PROTECTION_CHECK } from "./branch-protection.js"
+import { createBundledDependenciesCheck } from "./bundled-dependencies.js"
+import { createCodeRabbitCheck } from "./coderabbitai.js"
+import { createCommitsCheck } from "./commits.js"
+import { COVERAGE_CHECK } from "./coverage.js"
+import { CRAP_CHECK } from "./crap.js"
+import { createDeadCodeCheck } from "./dead-code.js"
+import { createDistNoUrlsCheck } from "./dist-no-urls.js"
+import { createBuiltChunksCheck } from "./built-chunks.js"
+import { DUPLICATION_CHECK } from "./duplication.js"
+import { DOCS_FRAGMENTS_CHECK } from "./docs-fragments.js"
+import { createProseCheck } from "./prose.js"
+import { createDocsLinksCheck } from "./docs-links.js"
+import { createDocumentedImportsCheck } from "./documented-imports.js"
+import { createSiblingRangesCheck } from "./sibling-ranges.js"
+import { createDocsMarkdownCheck } from "./docs-markdown.js"
+import { createEngineMatrixCheck } from "./engine-matrix.js"
+import { createPackedConsumerCheck } from "./packed-consumer.js"
+import { createGitHooksCheck } from "./git-hooks.js"
+import { createAdoptionModeCheck } from "./adoption-mode.js"
+import { wrapWithErrorHeadline } from "./shared.js"
+import { createEnvContractCheck } from "./env-contract.js"
+import { createDocCommentsCheck } from "./doc-comments.js"
+import { createTypedocConfigCheck } from "./typedoc-config.js"
+import { createGeneratedRegionsCheck } from "./generated-regions.js"
+import { createPromptBlocksCheck } from "./prompt-blocks.js"
+import { createLandingPageCheck } from "./landing-page.js"
+import { createReadmeStructureCheck } from "./readme-structure.js"
+import { createScorecardWorkflowCheck } from "./scorecard-workflow.js"
+import { createCleanCheckoutCheck } from "./clean-checkout.js"
+import { GIT_HYGIENE_CHECK } from "./git-hygiene.js"
+import { createGithubActionsCheck } from "./github-actions.js"
+import { createManagedFilesCheck } from "./managed-files.js"
+import { createMutationCheck } from "./mutation.js"
+import { createNoMinifyCheck } from "./no-minify.js"
+import { createPinConsistencyCheck } from "./pin-consistency.js"
+import { createLockfileAgreementCheck } from "./lockfile-agreement.js"
+import { createNpmScriptCheck } from "./npm-script.js"
+import { createSecurityDepsCheck } from "./security-deps.js"
+import { createSecurityDevDepsCheck } from "./security-dev-deps.js"
+import { createSecuritySecretsCheck } from "./security-secrets.js"
+import { createSourceRulesCheck } from "./source-rules.js"
+import { createSuppressionsCheck } from "./suppressions.js"
+import { createSurfaceContractCheck } from "./surface-contract.js"
+import { createCodeScanningCheck } from "./code-scanning.js"
+import { createSecuritySocketCheck } from "./security-socket.js"
+import type { Env } from "./shared.js"
+import { wrapWithTimeLimit } from "./environment-exceptions.js"
+import { createLicensesCheck } from "./licenses.js"
+import { createTestsCheck } from "./tests.js"
 
-export function standardChecks() {
-  return withErrorHeadline({
+/**
+ * One minute. The checks that wait on another service (a registry, GitHub, Socket, a linked site) are stopped at a
+ * limit of a few to thirty of these, well past a normal run, so a hung connection cannot hold a run open.
+ */
+const MINUTE = 60_000
+
+/**
+ * @param env - the environment the checks that read variables judge by (`IPC_MUTATION_SHARD`, `IPC_MUTATION_REPORT`,
+ *   `CI`); the caller passes it, since shipped code never reads `process.env`.
+ * @returns every standard check, by id.
+ */
+export function createStandardChecks(env: Env) {
+  return wrapWithErrorHeadline({
     // (Writers)
-    ApiDocs: npmScriptCheck({ script: "docs:api", label: "API docs" }),
+    ApiDocs: createNpmScriptCheck({ script: "docs:api", label: "API docs" }),
     // The committed `docs/api-report/*` Markdown must match what `docs:api:report` produces now.
     // `mustNotChange` reruns the consumer's own script and fails if it touches the watched path.
-    ApiDocsReport: npmScriptCheck({
+    ApiDocsReport: createNpmScriptCheck({
       script: "docs:api:report",
       label: "API docs report",
       mustNotChange: ["docs/api-report"],
@@ -76,100 +101,124 @@ export function standardChecks() {
     // diffs them against README prose unique to that package. That is too bespoke to centralize the
     // way Schema and Docs are. So this gates whatever the consumer's script does, the fallback the
     // maintainer chose over moving that logic here.
-    ReadmeExample: npmScriptCheck({
+    ReadmeExample: createNpmScriptCheck({
       script: "verify:readme-example",
       label: "README example freshness",
-      whenMissing: "skip",
     }),
     Lint: lint(),
     Format: { ...format, run: ["prettier", "--check", "."] },
-    Schema: npmScriptCheck({ script: "schema", label: "Schema", mustNotChange: ["schemas"] }),
+    Schema: createNpmScriptCheck({ script: "schema", label: "Schema", mustNotChange: ["schemas"] }),
 
     // (Build barrier)
     Build: {
-      ...npmScriptCheck({ script: "build", label: "Build", whenMissing: "fail" }),
+      ...createNpmScriptCheck({ script: "build", label: "Build", whenMissing: "fail" }),
       isolated: true,
     },
 
     // (Readers)
     // Needs `dist/.dts/`, unlike the TypeDoc-based checks above, which read source directly.
-    // Declaration order (writers, then the Build barrier) guarantees a fresh build, so no
+    // Declaration order (writers, then the Build barrier) produces a fresh build, so no
     // `dependsOn` is needed. See checks/api-contract.ts for what the diff decides.
-    ApiContract: apiContract,
+    ApiContract: API_CONTRACT_CHECK,
     // The same semver gate for the rest of the public surface: CLI help, exported schemas, the Action.
-    SurfaceContract: surfaceContract(),
+    SurfaceContract: createSurfaceContractCheck(),
+    // What neither of the two can see: another result behind the same type.
+    BehaviorChanges: createBehaviorChangesCheck(),
+    // The rules for `src/` again, whatever the package's own ESLint config leaves out.
+    SourceRules: createSourceRulesCheck(),
     Typecheck: typecheck,
     // The same type check on only what git tracks: a file hidden by .gitignore passes everything else.
-    CleanCheckout: cleanCheckoutCheck(),
+    CleanCheckout: createCleanCheckoutCheck(),
     // `isolated`: Vitest with V8 coverage instrumentation is the heaviest check. A consumer's
     // subprocess-spawning integration tests flake under CPU contention from a concurrent jscpd,
     // knip or depcruise. Examples: a real `npm pack`, a spawned CLI, a full
     // `ts-json-schema-generator` program. Running it alone trades ~40s of wall time for a
     // trustworthy signal.
-    Tests: { ...tests(), isolated: true },
-    Architecture: architecture(),
-    GithubActions: githubActions,
-    GitHygiene: gitHygiene,
-    GitHooks: gitHooksCheck(),
-    LandingPage: landingPageCheck(),
-    AdoptionMode: adoptionModeCheck(),
-    GeneratedRegions: generatedRegionsCheck(),
-    PromptBlocks: promptBlocksCheck(),
-    EnvContract: envContractCheck(),
-    ReadmeStructure: readmeStructureCheck(),
-    ScorecardWorkflow: scorecardWorkflowCheck(),
-    EngineMatrix: engineMatrixCheck(),
-    ManagedFiles: managedFilesCheck(),
-    PinConsistency: pinConsistency(),
-    BranchProtection: branchProtection,
-    Coverage: { ...coverage, dependsOn: ["Tests"] as const },
-    Crap: { ...crap, dependsOn: ["Coverage"] as const },
-    Size: npmScriptCheck({ script: "size", label: "Size" }),
-    // Both gate what ships: the build output the Build barrier above produced. NoMinify has no
-    // exceptions. Every URL DistNoUrls finds needs a record in the consumer's registry
+    Tests: { ...createTestsCheck(), isolated: true },
+    Architecture: createArchitectureCheck(),
+    GithubActions: wrapWithTimeLimit("GithubActions", createGithubActionsCheck(env), 10 * MINUTE),
+    GitHygiene: GIT_HYGIENE_CHECK,
+    GitHooks: createGitHooksCheck(),
+    LandingPage: createLandingPageCheck(),
+    AdoptionMode: createAdoptionModeCheck(),
+    GeneratedRegions: createGeneratedRegionsCheck(),
+    // `dependsOn`: it reads the `current.*` API files ApiContract rewrites, so a fixed comment is seen at once.
+    DocComments: { ...createDocCommentsCheck(), dependsOn: ["ApiContract"] as const },
+    // Static, so a dropped plugin or tag fails before `ApiDocs` builds the site and `Accessibility` scans it.
+    TypeDocConfig: createTypedocConfigCheck(),
+    PromptBlocks: createPromptBlocksCheck(),
+    EnvContract: createEnvContractCheck(),
+    ReadmeStructure: createReadmeStructureCheck(),
+    ScorecardWorkflow: createScorecardWorkflowCheck(),
+    EngineMatrix: createEngineMatrixCheck(),
+    ManagedFiles: createManagedFilesCheck(),
+    PinConsistency: createPinConsistencyCheck(),
+    LockfileAgreement: createLockfileAgreementCheck(),
+    // Asks the registry once per sibling a day (outside a release run); a registry that does not answer is "not
+    // verified", never a fail, except in a release run.
+    SiblingRanges: wrapWithTimeLimit("SiblingRanges", createSiblingRangesCheck(env), 5 * MINUTE),
+    BranchProtection: wrapWithTimeLimit("BranchProtection", BRANCH_PROTECTION_CHECK, 5 * MINUTE),
+    Coverage: { ...COVERAGE_CHECK, dependsOn: ["Tests"] as const },
+    Crap: { ...CRAP_CHECK, dependsOn: ["Coverage"] as const },
+    Size: createNpmScriptCheck({ script: "size", label: "Size" }),
+    // All three gate what ships: the build output the Build barrier above produced. NoMinify and
+    // BuiltChunks have no exceptions. Every URL DistNoUrls finds needs a record in the consumer's registry
     // `.repo-contract/exceptions/dist-urls.json` (see checks/dist-no-urls.ts).
-    NoMinify: noMinify(),
-    DistNoUrls: distNoUrlsCheck(),
-    Duplication: duplication,
-    Packaging: publint,
+    NoMinify: createNoMinifyCheck(),
+    DistNoUrls: createDistNoUrlsCheck(),
+    BuiltChunks: createBuiltChunksCheck(),
+    Duplication: DUPLICATION_CHECK,
+    Packaging: { ...PACKAGING_CHECK, dependsOn: ["Tests"] as const },
     // Reads only package.json, so it waits for nothing. It gates the manifest npm would publish.
-    BundledDependencies: bundledDependenciesCheck(),
+    BundledDependencies: createBundledDependenciesCheck(),
     // `dependsOn: ["Tests"] as const`: this packs a tarball, and a consumer's install-and-run
     // integration tests can pack too. Running them in turn keeps them from racing under load.
-    TypeResolution: { ...arethetypeswrong, dependsOn: ["Tests"] as const },
-    PackedConsumer: { ...packedConsumerCheck(), dependsOn: ["Tests"] as const },
-    Licenses: license,
-    DocsMarkdown: docsMarkdown(),
-    BenchmarkGuides: benchmarkGuides(),
-    BenchmarkComplexity: benchmarkComplexityCheck(),
+    TypeResolution: { ...ARETHETYPESWRONG_CHECK, dependsOn: ["Tests"] as const },
+    PackedConsumer: {
+      ...wrapWithTimeLimit("PackedConsumer", createPackedConsumerCheck(), 15 * MINUTE),
+      dependsOn: ["Tests"] as const,
+    },
+    Licenses: createLicensesCheck(),
+    DocsMarkdown: createDocsMarkdownCheck(),
+    BenchmarkGuides: createBenchmarkGuidesCheck(),
+    BenchmarkComplexity: createBenchmarkComplexityCheck(),
     // `dependsOn`: it reads the `current.*` API files ApiContract rewrites, so it waits for them. Ordering only:
     // it still runs when ApiContract fails, and builds nothing itself.
-    BenchmarkCoverage: { ...benchmarkCoverageCheck(), dependsOn: ["ApiContract"] as const },
-    DocsLinks: docsLinks,
-    DocsFragments: docsFragments,
-    Prose: proseCheck(),
+    BenchmarkCoverage: { ...createBenchmarkCoverageCheck(), dependsOn: ["ApiContract"] as const },
+    DocsLinks: wrapWithTimeLimit("DocsLinks", createDocsLinksCheck(env), 30 * MINUTE),
+    DocsFragments: DOCS_FRAGMENTS_CHECK,
+    DocumentedImports: createDocumentedImportsCheck(),
+    Prose: createProseCheck(),
     // No dependsOn: declaration order runs writers (ApiDocs among them), then the Build barrier,
     // then readers. So docs/api/ is fresh before this reader runs. repo-contract registers
     // `accessibility,` the same plain way.
-    Accessibility: accessibility,
-    SecurityDeps: securityDeps(),
-    SecurityDevDeps: securityDevDeps(),
-    SecuritySecrets: securitySecrets(),
-    SecuritySocket: securitySocket(),
+    Accessibility: ACCESSIBILITY_CHECK,
+    SecurityDeps: wrapWithTimeLimit("SecurityDeps", createSecurityDepsCheck(), 10 * MINUTE),
+    SecurityDevDeps: wrapWithTimeLimit(
+      "SecurityDevDeps",
+      createSecurityDevDepsCheck(),
+      10 * MINUTE,
+    ),
+    SecuritySecrets: createSecuritySecretsCheck(),
+    SecuritySocket: wrapWithTimeLimit(
+      "SecuritySocket",
+      createSecuritySocketCheck(env),
+      30 * MINUTE,
+    ),
     // Rejects the open GitHub code-scanning alerts of this ref (`gh` locally, GH_TOKEN in CI), waiving
     // only the ones in development-only code via the committed registry.
-    CodeScanning: codeScanning(),
+    CodeScanning: wrapWithTimeLimit("CodeScanning", createCodeScanningCheck(), 15 * MINUTE),
     // Every suppression comment is read back as evidence, and must give its reason (or have a record).
-    Suppressions: suppressions(),
-    DeadCode: deadCode(),
-    Commits: commits(),
+    Suppressions: createSuppressionsCheck(),
+    DeadCode: createDeadCodeCheck(),
+    Commits: createCommitsCheck(),
     // Declared late among the readers; only `Mutation`'s barrier follows. A real review is a
     // minutes-long network round trip, the slowest reader by far. So every fast, deterministic
     // verdict surfaces before it. It is not `isolated`, unlike `Tests` and `Mutation`: it waits on
     // the network instead of saturating cores. repo-contract registers `coderabbitai,` the same
     // way. When it cannot run (CI, no CLI installed, a detached checkout) it warns on every run, by
     // design: see checks/coderabbitai.ts.
-    CodeRabbit: coderabbitai(),
-    Mutation: { ...mutation(), isolated: true },
+    CodeRabbit: createCodeRabbitCheck(),
+    Mutation: { ...createMutationCheck(env), isolated: true },
   })
 }

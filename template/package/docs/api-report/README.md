@@ -4,10 +4,10 @@
 
 ## Functions
 
-### packageName()
+### getPackageName()
 
 ```ts
-function packageName(): string;
+function getPackageName(): string;
 ```
 
 Placeholder export so a freshly scaffolded package builds and tests green.

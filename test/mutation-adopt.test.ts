@@ -13,12 +13,12 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const source = (content: string): string => {
+const getSource = (content: string): string => {
   const file = path.join(root, "merged.json")
   writeFileSync(file, content)
   return file
 }
-const evidence = (): string => path.join(root, "reports", "mutation", "mutation.json")
+const getEvidence = (): string => path.join(root, "reports", "mutation", "mutation.json")
 
 /** A source with a mutant in it: Stryker's instrumenter finds one, so a report that lacks it is incomplete. */
 const MUTABLE = "export const sum = (a: number, b: number): number => a + b\n"
@@ -46,13 +46,13 @@ describe("reportToAdopt", () => {
 })
 
 /** Puts a source file in the package and returns the report entry a Stryker run over it would have written. */
-const sourced = (file: string, text: string, status = "Killed") => {
+const getSourced = (file: string, text: string, status = "Killed") => {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
   writeFileSync(path.join(root, file), text)
   return { [file]: { language: "typescript", source: text, mutants: [{ id: "1", status }] } }
 }
 /** Puts a source file in the package that a run writes no report entry for. */
-const unreported = (file: string, text: string) => {
+const getUnreported = (file: string, text: string) => {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
   writeFileSync(path.join(root, file), text)
 }
@@ -61,32 +61,32 @@ const reportOf = (...entries: Record<string, unknown>[]): string =>
 
 describe("adoptReport", () => {
   it("puts a mutation report where the Mutation check reads it", async () => {
-    const text = reportOf(sourced("src/a.ts", "const a = 1\n"))
-    expect(await adoptReport(root, source(text), ["src/a.ts"])).toEqual({ ok: true })
-    expect(readFileSync(evidence(), "utf8")).toBe(text)
+    const text = reportOf(getSourced("src/a.ts", "const a = 1\n"))
+    expect(await adoptReport(root, getSource(text), ["src/a.ts"])).toEqual({ ok: true })
+    expect(readFileSync(getEvidence(), "utf8")).toBe(text)
   })
 
   it("replaces a report that was already there", async () => {
-    mkdirSync(path.dirname(evidence()), { recursive: true })
-    writeFileSync(evidence(), "{}")
-    const text = reportOf(sourced("src/b.ts", "b"))
-    expect(await adoptReport(root, source(text), ["src/b.ts"])).toEqual({ ok: true })
-    expect(readFileSync(evidence(), "utf8")).toBe(text)
+    mkdirSync(path.dirname(getEvidence()), { recursive: true })
+    writeFileSync(getEvidence(), "{}")
+    const text = reportOf(getSourced("src/b.ts", "b"))
+    expect(await adoptReport(root, getSource(text), ["src/b.ts"])).toEqual({ ok: true })
+    expect(readFileSync(getEvidence(), "utf8")).toBe(text)
   })
 
   it("removes the evidence a previous run left, whatever it then refuses, so a failure is never judged as a success", async () => {
-    unreported("src/a.ts", MUTABLE)
+    getUnreported("src/a.ts", MUTABLE)
     const refusals: [string, string[]][] = [
       [path.join(root, "nope.json"), ["src/a.ts"]],
-      [source("{ not json"), ["src/a.ts"]],
-      [source('{"files":{}}'), ["src/a.ts"]],
-      [source(reportOf(sourced("src/other.ts", "x"))), ["src/a.ts"]],
+      [getSource("{ not json"), ["src/a.ts"]],
+      [getSource('{"files":{}}'), ["src/a.ts"]],
+      [getSource(reportOf(getSourced("src/other.ts", "x"))), ["src/a.ts"]],
     ]
     for (const [report, files] of refusals) {
-      mkdirSync(path.dirname(evidence()), { recursive: true })
-      writeFileSync(evidence(), "stale")
+      mkdirSync(path.dirname(getEvidence()), { recursive: true })
+      writeFileSync(getEvidence(), "stale")
       expect(await adoptReport(root, report, files)).toMatchObject({ ok: false })
-      expect(() => readFileSync(evidence())).toThrow()
+      expect(() => readFileSync(getEvidence())).toThrow()
     }
   })
 
@@ -97,7 +97,7 @@ describe("adoptReport", () => {
   })
 
   it("refuses a file that is not JSON", async () => {
-    const file = source("{ not json")
+    const file = getSource("{ not json")
     const result = await adoptReport(root, file, ["src/a.ts"])
     expect((result as { error: string }).error).toContain(file)
     expect((result as { error: string }).error).toMatch(
@@ -107,7 +107,7 @@ describe("adoptReport", () => {
 
   it("refuses JSON that is not a mutation report, saying what is missing", async () => {
     for (const content of ["[]", "null", "3", '{"files":[]}', '{"files":null}', "{}"]) {
-      const file = source(content)
+      const file = getSource(content)
       expect(await adoptReport(root, file, ["src/a.ts"])).toEqual({
         ok: false,
         error: `${file} is not a mutation report: it has no \`files\` object.`,
@@ -116,7 +116,7 @@ describe("adoptReport", () => {
   })
 
   it("refuses a report with no file in it, since that judges nothing", async () => {
-    const file = source('{"files":{}}')
+    const file = getSource('{"files":{}}')
     expect(await adoptReport(root, file, ["src/a.ts"])).toEqual({
       ok: false,
       error: `${file} is not a mutation report: it has no file in it.`,
@@ -124,14 +124,14 @@ describe("adoptReport", () => {
   })
 
   it("refuses a file entry without mutants and a mutant without a Stryker status", async () => {
-    const noMutants = source(
+    const noMutants = getSource(
       JSON.stringify({ files: { "src/a.ts": { mutants: null, source: "a" } } }),
     )
     expect(await adoptReport(root, noMutants, ["src/a.ts"])).toMatchObject({
       ok: false,
       error: expect.stringContaining("src/a.ts has no `mutants` array"),
     })
-    const noStatus = source(
+    const noStatus = getSource(
       JSON.stringify({ files: { "src/a.ts": { mutants: [{}], source: "a" } } }),
     )
     expect(await adoptReport(root, noStatus, ["src/a.ts"])).toMatchObject({
@@ -152,15 +152,15 @@ describe("adoptReport", () => {
       "Pending",
     ]
     const entries = statuses.map((status, index) =>
-      sourced(`src/f${String(index)}.ts`, "x", status),
+      getSourced(`src/f${String(index)}.ts`, "x", status),
     )
     const files = statuses.map((_, index) => `src/f${String(index)}.ts`)
-    expect(await adoptReport(root, source(reportOf(...entries)), files)).toEqual({ ok: true })
+    expect(await adoptReport(root, getSource(reportOf(...entries)), files)).toEqual({ ok: true })
   })
 
   it("refuses a report that lacks a file this run mutates, which would otherwise go unjudged", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
-    unreported("src/b.ts", MUTABLE)
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
+    getUnreported("src/b.ts", MUTABLE)
     expect(await adoptReport(root, file, ["src/a.ts", "src/b.ts"])).toEqual({
       ok: false,
       error: `${file} was not made from this checkout's plan: it lacks src/b.ts.`,
@@ -168,21 +168,21 @@ describe("adoptReport", () => {
   })
 
   it("accepts a report that lacks a file Stryker places no mutant in, since a run writes no entry for it", async () => {
-    const text = reportOf(sourced("src/a.ts", "a"))
-    unreported("src/types.ts", MUTANT_FREE)
-    unreported("src/index.ts", 'export { a } from "./a.js"\n')
+    const text = reportOf(getSourced("src/a.ts", "a"))
+    getUnreported("src/types.ts", MUTANT_FREE)
+    getUnreported("src/index.ts", 'export { a } from "./a.js"\n')
     expect(
-      await adoptReport(root, source(text), ["src/a.ts", "src/index.ts", "src/types.ts"]),
+      await adoptReport(root, getSource(text), ["src/a.ts", "src/index.ts", "src/types.ts"]),
     ).toEqual({
       ok: true,
     })
-    expect(readFileSync(evidence(), "utf8")).toBe(text)
+    expect(readFileSync(getEvidence(), "utf8")).toBe(text)
   })
 
   it("asks only about the files the report lacks, and refuses exactly those with mutants", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
-    unreported("src/types.ts", MUTANT_FREE)
-    unreported("src/b.ts", MUTABLE)
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
+    getUnreported("src/types.ts", MUTANT_FREE)
+    getUnreported("src/b.ts", MUTABLE)
     const mutantFree = vi.fn(async (absent: readonly string[]) =>
       absent.filter((name) => name === "src/types.ts"),
     )
@@ -199,13 +199,18 @@ describe("adoptReport", () => {
   it("does not ask when the report lacks nothing", async () => {
     const mutantFree = vi.fn(async () => [])
     expect(
-      await adoptReport(root, source(reportOf(sourced("src/a.ts", "a"))), ["src/a.ts"], mutantFree),
+      await adoptReport(
+        root,
+        getSource(reportOf(getSourced("src/a.ts", "a"))),
+        ["src/a.ts"],
+        mutantFree,
+      ),
     ).toEqual({ ok: true })
     expect(mutantFree).not.toHaveBeenCalled()
   })
 
   it("refuses, naming the files and the reason, when it cannot be told whether a lacking file has mutants", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
     const result = await adoptReport(root, file, ["src/a.ts", "src/b.ts", "src/c.ts"], async () => {
       throw new Error("no parser for c")
     })
@@ -213,11 +218,11 @@ describe("adoptReport", () => {
       ok: false,
       error: `${file} lacks src/b.ts, src/c.ts, and whether Stryker would mutate them could not be told: no parser for c`,
     })
-    expect(() => readFileSync(evidence())).toThrow()
+    expect(() => readFileSync(getEvidence())).toThrow()
   })
 
   it("refuses a lacking file that is not on disk, since nothing can be said about it", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
     const result = (await adoptReport(root, file, ["src/a.ts", "src/gone.ts"])) as {
       ok: boolean
       error: string
@@ -228,7 +233,7 @@ describe("adoptReport", () => {
   })
 
   it("refuses a report with a file this run does not mutate", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a"), sourced("src/old.ts", "o")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a"), getSourced("src/old.ts", "o")))
     expect(await adoptReport(root, file, ["src/a.ts"])).toEqual({
       ok: false,
       error: `${file} was not made from this checkout's plan: it has src/old.ts, which this run does not mutate.`,
@@ -236,9 +241,9 @@ describe("adoptReport", () => {
   })
 
   it("lists every file it lacks and every file it has too many of, sorted, however they were given", async () => {
-    const file = source(reportOf(sourced("src/z.ts", "z"), sourced("src/y.ts", "y")))
-    unreported("src/c.ts", MUTABLE)
-    unreported("src/d.ts", MUTABLE)
+    const file = getSource(reportOf(getSourced("src/z.ts", "z"), getSourced("src/y.ts", "y")))
+    getUnreported("src/c.ts", MUTABLE)
+    getUnreported("src/d.ts", MUTABLE)
     const result = (await adoptReport(root, file, ["src/d.ts", "src/c.ts"])) as { error: string }
     expect(result.error).toContain(
       "it lacks src/c.ts, src/d.ts; it has src/y.ts, src/z.ts, which this run does not mutate",
@@ -246,7 +251,7 @@ describe("adoptReport", () => {
   })
 
   it("lists every file whose text differs, sorted", async () => {
-    const file = source(reportOf(sourced("src/b.ts", "b"), sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/b.ts", "b"), getSourced("src/a.ts", "a")))
     writeFileSync(path.join(root, "src", "a.ts"), "A")
     writeFileSync(path.join(root, "src", "b.ts"), "B")
     const result = (await adoptReport(root, file, ["src/b.ts", "src/a.ts"])) as { error: string }
@@ -254,8 +259,8 @@ describe("adoptReport", () => {
   })
 
   it("says both when it lacks a file and has another", async () => {
-    const file = source(reportOf(sourced("src/old.ts", "o")))
-    unreported("src/a.ts", MUTABLE)
+    const file = getSource(reportOf(getSourced("src/old.ts", "o")))
+    getUnreported("src/a.ts", MUTABLE)
     const result = (await adoptReport(root, file, ["src/a.ts"])) as { error: string }
     expect(result.error).toContain(
       "it lacks src/a.ts; it has src/old.ts, which this run does not mutate",
@@ -263,7 +268,7 @@ describe("adoptReport", () => {
   })
 
   it("refuses a report whose source text is not what is on disk, because it was made from another revision", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "const a = 1")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "const a = 1")))
     writeFileSync(path.join(root, "src", "a.ts"), "const a = 2")
     expect(await adoptReport(root, file, ["src/a.ts"])).toEqual({
       ok: false,
@@ -272,19 +277,19 @@ describe("adoptReport", () => {
   })
 
   it("refuses a report whose file has no source text", async () => {
-    sourced("src/a.ts", "a")
-    const file = source(JSON.stringify({ files: { "src/a.ts": { mutants: [] } } }))
+    getSourced("src/a.ts", "a")
+    const file = getSource(JSON.stringify({ files: { "src/a.ts": { mutants: [] } } }))
     expect(await adoptReport(root, file, ["src/a.ts"])).toMatchObject({ ok: false })
   })
 
   it("refuses a report of a file that is no longer on disk", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
     rmSync(path.join(root, "src", "a.ts"))
     expect(await adoptReport(root, file, ["src/a.ts"])).toMatchObject({ ok: false })
   })
 
   it("does not mind a checkout's line endings", async () => {
-    const file = source(reportOf(sourced("src/a.ts", "one\ntwo\n")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "one\ntwo\n")))
     writeFileSync(path.join(root, "src", "a.ts"), "one\r\ntwo\r\n")
     expect(await adoptReport(root, file, ["src/a.ts"])).toEqual({ ok: true })
   })
@@ -300,51 +305,51 @@ describe("run-mutation.mjs with IPC_MUTATION_REPORT", () => {
     })
 
   it("judges the report without running Stryker", () => {
-    const text = reportOf(sourced("src/a.ts", "const a = 1\n"))
-    const file = source(text)
+    const text = reportOf(getSourced("src/a.ts", "const a = 1\n"))
+    const file = getSource(text)
     const result = runIn(file)
     expect(result.status).toBe(0)
     expect(result.stderr).toContain(`judging the report in ${file}`)
-    expect(readFileSync(evidence(), "utf8")).toBe(text)
+    expect(readFileSync(getEvidence(), "utf8")).toBe(text)
   })
 
   it("judges a report that lacks the plan's mutant-free files, as a run over them writes none", () => {
-    const text = reportOf(sourced("src/a.ts", "const a = 1\n"))
-    unreported("src/types.ts", MUTANT_FREE)
-    const result = runIn(source(text))
+    const text = reportOf(getSourced("src/a.ts", "const a = 1\n"))
+    getUnreported("src/types.ts", MUTANT_FREE)
+    const result = runIn(getSource(text))
     expect(result.stderr).not.toContain("lacks")
     expect(result.status).toBe(0)
-    expect(readFileSync(evidence(), "utf8")).toBe(text)
+    expect(readFileSync(getEvidence(), "utf8")).toBe(text)
   })
 
   it("fails on a report that lacks a file of the plan with mutants in it", () => {
-    const text = reportOf(sourced("src/a.ts", "const a = 1\n"))
-    unreported("src/b.ts", MUTABLE)
-    const result = runIn(source(text))
+    const text = reportOf(getSourced("src/a.ts", "const a = 1\n"))
+    getUnreported("src/b.ts", MUTABLE)
+    const result = runIn(getSource(text))
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("it lacks src/b.ts")
-    expect(() => readFileSync(evidence())).toThrow()
+    expect(() => readFileSync(getEvidence())).toThrow()
   })
 
   it("prefers the report to a shard selector it also inherits, which a single file could not be cut into", () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
     const result = runIn(file, { IPC_MUTATION_SHARD: "1/2" })
     expect(result.stderr).not.toContain("IPC_MUTATION_SHARD")
     expect(result.status).toBe(0)
   })
 
   it("fails, saying why, and leaves no evidence, when the report cannot be adopted", () => {
-    mkdirSync(path.dirname(evidence()), { recursive: true })
-    writeFileSync(evidence(), "stale")
+    mkdirSync(path.dirname(getEvidence()), { recursive: true })
+    writeFileSync(getEvidence(), "stale")
     const result = runIn(path.join(root, "missing.json"))
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("missing.json")
-    expect(() => readFileSync(evidence())).toThrow()
+    expect(() => readFileSync(getEvidence())).toThrow()
   })
 
   it("fails on a report of other files than this checkout mutates", () => {
-    sourced("src/a.ts", "a")
-    const file = source(reportOf(sourced("src/old.ts", "o")))
+    getSourced("src/a.ts", "a")
+    const file = getSource(reportOf(getSourced("src/old.ts", "o")))
     rmSync(path.join(root, "src", "old.ts"))
     const result = runIn(file)
     expect(result.status).toBe(1)
@@ -352,7 +357,7 @@ describe("run-mutation.mjs with IPC_MUTATION_REPORT", () => {
   })
 
   it("fails, and leaves no evidence, when the change affects no source to judge a report against", () => {
-    const file = source(reportOf(sourced("src/a.ts", "a")))
+    const file = getSource(reportOf(getSourced("src/a.ts", "a")))
     mkdirSync(path.join(root, "reports", "contract"), { recursive: true })
     writeFileSync(
       path.join(root, "reports", "contract", "scope.json"),
@@ -366,11 +371,11 @@ describe("run-mutation.mjs with IPC_MUTATION_REPORT", () => {
         mutate: [],
       }),
     )
-    mkdirSync(path.dirname(evidence()), { recursive: true })
-    writeFileSync(evidence(), "stale")
+    mkdirSync(path.dirname(getEvidence()), { recursive: true })
+    writeFileSync(getEvidence(), "stale")
     const result = runIn(file)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("no source file is affected")
-    expect(() => readFileSync(evidence())).toThrow()
+    expect(() => readFileSync(getEvidence())).toThrow()
   })
 })

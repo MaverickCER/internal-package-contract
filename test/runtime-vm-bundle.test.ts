@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest"
 import { HOST_GLOBALS, runBundleInVm } from "../runtime/vm-bundle.js"
 
 /** An IIFE the way esbuild emits one with `--format=iife --global-name=lib`. */
-const iife = (body: string) => `var lib = (() => {\n${body}\n})();\n`
+const getIife = (body: string) => `var lib = (() => {\n${body}\n})();\n`
 
 describe("runBundleInVm()", () => {
   it("runs the bundle with the host globals a browser offers and returns what it exported", () => {
     const exported = runBundleInVm(
-      iife(`return {
+      getIife(`return {
         add: (a, b) => a + b,
         encoded: new TextEncoder().encode("abc").length,
         href: new URL("/x?y=1", "https://example.test").href,
@@ -35,20 +35,20 @@ describe("runBundleInVm()", () => {
   it("lets a bundle that reaches for Node fail where it does, under the bundle's own name", () => {
     let failure: unknown
     try {
-      runBundleInVm(iife("return { env: process.env.HOME }"), "lib")
+      runBundleInVm(getIife("return { env: process.env.HOME }"), "lib")
     } catch (error) {
       failure = error
     }
     expect(String((failure as Error).message)).toMatch(/process is not defined/)
     expect(String((failure as Error).stack)).toContain("lib.bundle.js:2")
-    expect(() => runBundleInVm(iife('return { b: Buffer.from("x") }'), "lib")).toThrow(
+    expect(() => runBundleInVm(getIife('return { b: Buffer.from("x") }'), "lib")).toThrow(
       /Buffer is not defined/,
     )
   })
 
   it("adds the globals the caller supplies, after the host ones", () => {
     const calls: string[] = []
-    const exported = runBundleInVm(iife("return { r: fetch('u'), c: console }"), "lib", {
+    const exported = runBundleInVm(getIife("return { r: fetch('u'), c: console }"), "lib", {
       globals: { fetch: (url: string) => (calls.push(url), "stubbed"), console: "mine" },
     })
     expect(exported).toEqual({ r: "stubbed", c: "mine" })

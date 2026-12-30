@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `GeneratedRegions`: every generated region in the package's documents matches what its sources
  * produce.
@@ -17,9 +19,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-generated-regions.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-generated-regions.mjs")
 
 interface RegionsReport {
   readonly ok: boolean
@@ -28,9 +30,9 @@ interface RegionsReport {
 }
 
 /** @returns the `GeneratedRegions` check. */
-export function generatedRegionsCheck(): CheckDefinitionConfig {
+export function createGeneratedRegionsCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<RegionsReport>(
@@ -54,7 +56,7 @@ export function generatedRegionsCheck(): CheckDefinitionConfig {
         default:
           return {
             outcome: "fail",
-            rationale: `GeneratedRegions: ${envelope.value.message ?? "the generated regions could not be checked."}`,
+            rationale: `GeneratedRegions: ${envelope.value.message ?? "the generated regions could not be checked. Run `internal-package-contract generate --check` to see why."}`,
           }
       }
     },

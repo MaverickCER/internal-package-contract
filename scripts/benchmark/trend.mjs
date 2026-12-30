@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What the pull-request summary says about each function: its big-O now, and how it moved since the last run.
 // A move is the same, worse or better, or a reason why that cannot be said. Pure: it reads the
 // `analysis.complexity` of two results.json files, one entry per measured group. It fails nothing;
@@ -26,7 +28,7 @@ export function describeGroup(group, variable) {
  * @param {boolean} hadPrevious - whether there was a previous run to compare with at all.
  * @returns {string} `same`, `worse (O(n) → O(n²))`, `improved (...)`, or `N/A` and the reason.
  */
-export function trendOf(now, before, hadPrevious) {
+export function getTrendOf(now, before, hadPrevious) {
   if (now?.class === null || now?.class === undefined) {
     return "N/A (this run could not determine it)"
   }
@@ -45,12 +47,12 @@ export function trendOf(now, before, hadPrevious) {
  * @param {object | null | undefined} previous - the last run's, or `{}` / nothing on a first run.
  * @returns {{ name: string, variable: string, bigO: string, trend: string }[]} one row per measured group, in the order measured.
  */
-export function trendRows(current, previous) {
+export function getTrendRows(current, previous) {
   const before = previous?.analysis?.complexity
   return Object.entries(current?.analysis?.complexity ?? {}).map(([group, value]) => ({
     ...describeGroup(group, value?.variable),
     bigO: value?.notation ?? "undetermined",
-    trend: trendOf(value, before?.[group], before !== undefined),
+    trend: getTrendOf(value, before?.[group], before !== undefined),
   }))
 }
 

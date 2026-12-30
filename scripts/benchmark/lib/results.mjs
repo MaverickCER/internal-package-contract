@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // One way to read a results.json, shared by every script that judges or renders one.
 //
-// `resultsToMeasurements` turns a results.json into `{ [group]: { [tier]: { medianMs, inputs?, ... } } }`.
+// `getResultsToMeasurements` turns a results.json into `{ [group]: { [tier]: { medianMs, inputs?, ... } } }`.
 // That is the shape a history entry's `measurements` already has, so a run and an entry compare the same way.
 // Only `status: "completed"` tiers with a median are kept; a failed tier contributes nothing. The median is
 // read from `totalMs` first, then `durationMs`. `inputs` is carried through only when the entry has one, so
@@ -17,22 +19,22 @@ import { readFileSync } from "node:fs"
  * two-field fallback is ported unchanged from the render-benchmark-summary.mjs of env-cap and
  * data-cap, which each reached it on their own.
  */
-export function primaryMedianMs(entry) {
+export function getPrimaryMedianMs(entry) {
   if (entry?.totalMs?.medianMs !== undefined) return entry.totalMs.medianMs
   return entry?.durationMs?.medianMs
 }
 
 /**
- * The spread of the same measurement `primaryMedianMs` summarizes: standard deviation, 95th
+ * The spread of the same measurement `getPrimaryMedianMs` summarizes: standard deviation, 95th
  * percentile and iteration count, each only when it is a finite number. A median alone hides how
  * noisy a run was. With these, a reader can later judge whether a change is larger than the run's
  * noise. A derived entry (the overhead) has none and yields `{}`.
  * @param {any} entry - one tier of a raw results.json.
  * @returns {{ stdDevMs?: number, p95Ms?: number, iterations?: number }}
  */
-export function dispersionOf(entry) {
+export function getDispersionOf(entry) {
   const source = entry?.totalMs?.medianMs !== undefined ? entry.totalMs : entry?.durationMs
-  const kept = {}
+  const kept = Object.create(null)
   for (const key of ["stdDevMs", "p95Ms", "iterations"]) {
     if (Number.isFinite(source?.[key])) kept[key] = source[key]
   }
@@ -76,24 +78,26 @@ export function collectEntries(results) {
  * when the raw entry has one; schema v2 exists for it (see append-history.mjs). It is omitted
  * otherwise. A caller can then tell "no inputs recorded" apart from "inputs was an empty object."
  */
-export function resultsToMeasurements(results) {
-  const measurements = {}
+export function getResultsToMeasurements(results) {
+  // Keyed by names from the file, so neither level has a prototype a name such as `__proto__` could reach.
+  /** @type {Record<string, Record<string, unknown>>} */
+  const measurements = Object.create(null)
   for (const { name, tier, entry } of collectEntries(results)) {
     if (entry.status !== "completed") continue
-    const medianMs = primaryMedianMs(entry)
+    const medianMs = getPrimaryMedianMs(entry)
     if (medianMs === undefined) continue
-    measurements[name] = measurements[name] ?? {}
+    measurements[name] ??= Object.create(null)
     measurements[name][tier] = {
       medianMs,
       ...(entry.inputs && typeof entry.inputs === "object" ? { inputs: entry.inputs } : {}),
-      ...dispersionOf(entry),
+      ...getDispersionOf(entry),
     }
   }
   return measurements
 }
 
 /** The most recent entry in a history file (`entries` is append-ordered), or `undefined` for an empty/missing history. */
-export function latestHistoryEntry(history) {
+export function getLatestHistoryEntry(history) {
   const entries = history?.entries
   return Array.isArray(entries) ? entries[entries.length - 1] : undefined
 }

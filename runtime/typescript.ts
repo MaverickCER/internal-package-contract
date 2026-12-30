@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * Loads the TypeScript compiler a package's build-time scanner parses with, and says which one it chose.
  * Written once for every package that scans TypeScript. The choice is by capability, never by version. The rules
@@ -8,10 +10,29 @@
 import { createRequire } from "node:module"
 import type TS from "typescript"
 
-/** The compiler namespace the build-time scanner is written against. */
+/**
+ * The compiler namespace the build-time scanner is written against.
+ *
+ * @remarks
+ * It is the type of the `typescript` module, so any property the classic compiler API has is available. At
+ * run time the value may be the consumer's `typescript` or the bundled `@typescript/typescript6`; see
+ * {@link pickCompiler}.
+ *
+ * @example
+ * ```ts
+ * import type { TypeScript } from "./_ipc/typescript.js"
+ *
+ * export function parse(compiler: TypeScript, text: string) {
+ *   return compiler.createSourceFile("a.ts", text, compiler.ScriptTarget.Latest)
+ * }
+ * ```
+ *
+ * @see {@link TYPESCRIPT_COMPILER}
+ * @see {@link pickCompiler}
+ */
 export type TypeScript = typeof TS
 
-function hasClassicApi(candidate: unknown): candidate is TypeScript {
+function getHasClassicApi(candidate: unknown): candidate is TypeScript {
   return (
     typeof (candidate as { createSourceFile?: unknown } | null | undefined)?.createSourceFile ===
     "function"
@@ -23,7 +44,7 @@ function hasClassicApi(candidate: unknown): candidate is TypeScript {
  * installed module loads one of its own dependencies is a broken install, not an absent module, and
  * names a different module, so the message has to name `id`.
  */
-function isModuleNotFound(error: unknown, id: string): boolean {
+function getIsModuleNotFound(error: unknown, id: string): boolean {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown }
   if (code !== "MODULE_NOT_FOUND" && code !== "ERR_MODULE_NOT_FOUND") return false
   return (
@@ -41,7 +62,7 @@ function tryLoad(load: (id: string) => unknown, id: string): unknown {
   try {
     return load(id)
   } catch (error) {
-    if (isModuleNotFound(error, id)) return undefined
+    if (getIsModuleNotFound(error, id)) return undefined
     throw error
   }
 }
@@ -56,16 +77,52 @@ function tryLoad(load: (id: string) => unknown, id: string): unknown {
  * When neither has the API (the bundled dependency was stripped from an install), it returns the
  * consumer's module anyway so `assertCompilerApi` (called at every scanner entry point) fails
  * with its readable message instead of a bare "is not a function".
+ *
+ * @remarks
+ * Only a "module not found" error that names the module itself counts as absence (`MODULE_NOT_FOUND` or
+ * `ERR_MODULE_NOT_FOUND` with a message that starts `Cannot find module '<id>'` or
+ * `Cannot find package '<id>'`). A missing dependency inside an installed module, a syntax error or any
+ * other failure is rethrown. The function loads at most two modules and reads nothing else. When neither
+ * module is installed it returns an empty object cast to the compiler type.
  * @param load - How a module id is resolved (a parameter so a test can hand in stand-ins).
+ * @returns The compiler to parse with: the consumer's or the bundled one, whichever has the classic API.
  * @throws Whatever `load` throws for a reason other than the module not being installed.
+ * @example
+ * ```ts
+ * import { createRequire } from "node:module"
+ * import { pickCompiler } from "./_ipc/typescript.js"
+ *
+ * const ts = pickCompiler(createRequire(import.meta.url))
+ * console.log(typeof ts.createSourceFile) // "function"
+ * ```
+ * @see {@link TYPESCRIPT_COMPILER}
+ * @see `assertCompilerApi` in `compiler-api.ts`
  */
 export function pickCompiler(load: (id: string) => unknown): TypeScript {
   const consumer = tryLoad(load, "typescript")
-  if (hasClassicApi(consumer)) return consumer
+  if (getHasClassicApi(consumer)) return consumer
   const bundled = tryLoad(load, "@typescript/typescript6")
-  if (hasClassicApi(bundled)) return bundled
+  if (getHasClassicApi(bundled)) return bundled
   return (consumer ?? {}) as TypeScript
 }
 
-/** The compiler every scanner module parses with. Resolved once, synchronously, at import. */
-export const ts: TypeScript = pickCompiler(createRequire(import.meta.url))
+/**
+ * The compiler every scanner module parses with. Resolved once, synchronously, at import.
+ *
+ * @remarks
+ * The value is {@link pickCompiler} applied to `createRequire(import.meta.url)`, so resolution starts from
+ * this file's own location. Importing the module therefore loads the compiler, and rethrows whatever
+ * {@link pickCompiler} rethrows. When no usable compiler is installed the value lacks `createSourceFile`;
+ * call `assertCompilerApi` before parsing.
+ *
+ * @example
+ * ```ts
+ * import { TYPESCRIPT_COMPILER } from "./_ipc/typescript.js"
+ *
+ * const file = TYPESCRIPT_COMPILER.createSourceFile("a.ts", "export const a = 1", TYPESCRIPT_COMPILER.ScriptTarget.Latest)
+ * console.log(file.statements.length) // 1
+ * ```
+ *
+ * @see {@link pickCompiler}
+ */
+export const TYPESCRIPT_COMPILER: TypeScript = pickCompiler(createRequire(import.meta.url))

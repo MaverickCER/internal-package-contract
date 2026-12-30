@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The script behind the `SurfaceContract` check, and the baseline update `update-baseline` calls.
  *
@@ -16,15 +18,14 @@
  * The update never moves the baseline backwards and writes nothing when it already matches.
  */
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 
 import { format, resolveConfig } from "prettier"
 
-import { declaredLevelFromChangesets } from "../api-contract/changesets.js"
+import { getDeclaredLevelFromChangesets } from "../api-contract/changesets.js"
 import type { RequiredReleaseLevel } from "../api-contract/evidence-types.js"
-import { rankAtLeast, requiredLevelFor } from "../api-contract/levels.js"
+import { rankAtLeast, getRequiredLevelFor } from "../api-contract/levels.js"
 import {
   compareVersions,
   computeMinimumRequiredVersion,
@@ -34,7 +35,9 @@ import type { Surface, SurfaceChange } from "./classify.js"
 import { classifySurface } from "./classify.js"
 import type { RunBin } from "./collect.js"
 import { collectSurface } from "./collect.js"
-import { baselinesEditedWithoutRelease } from "../baseline-guard.mjs"
+import { getBaselinesEditedWithoutRelease } from "../baseline-guard.mjs"
+import { writeFileAtomicAsync } from "../write-file-atomic.mjs"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 /** Forward slashes on every OS: it appears in messages and in the committed docs. */
 export const BASELINE_PATH = ".repo-contract/surface-contract/baseline.json"
@@ -80,10 +83,10 @@ const sortKeys = (value: unknown): unknown =>
       : value
 
 /** @returns `value` as JSON with every object's keys sorted, so the same surface is always the same text. */
-export const stableStringify = (value: unknown): string =>
+export const getStableStringify = (value: unknown): string =>
   `${JSON.stringify(sortKeys(value), null, 2)}\n`
 
-const isEmpty = (surface: Surface): boolean =>
+const getIsEmpty = (surface: Surface): boolean =>
   Object.keys(surface.cli).length === 0 &&
   Object.keys(surface.schemas).length === 0 &&
   surface.action === null &&
@@ -111,7 +114,10 @@ async function writeSurfaceBaseline(root: string, baseline: SurfaceBaseline): Pr
   // Formatted with the repository's own Prettier config, so the `Format` check never has to be told to
   // skip a file this tool generates.
   const options = (await resolveConfig(file)) ?? {}
-  await writeFile(file, await format(stableStringify(baseline), { ...options, parser: "json" }))
+  await writeFileAtomicAsync(
+    file,
+    await format(getStableStringify(baseline), { ...options, parser: "json" }),
+  )
 }
 
 async function readIdentity(root: string): Promise<{ name: string; version: string }> {
@@ -136,8 +142,8 @@ export async function runSurfaceCheck(
     collectSurface(root, options),
     readSurfaceBaseline(root),
   ])
-  const declared = await declaredLevelFromChangesets(root, name)
-  const evidence = (
+  const declared = await getDeclaredLevelFromChangesets(root, name)
+  const getEvidence = (
     status: SurfaceEvidence["status"],
     extra: Partial<SurfaceEvidence> = {},
   ): SurfaceEvidence => ({
@@ -154,22 +160,22 @@ export async function runSurfaceCheck(
   })
 
   if (baseline === undefined) {
-    if (isEmpty(surface)) return evidence("no-surface")
+    if (getIsEmpty(surface)) return getEvidence("no-surface")
     if (options.ci === true)
-      return evidence("missing-baseline", { changesets: { ...declared, satisfied: false } })
+      return getEvidence("missing-baseline", { changesets: { ...declared, satisfied: false } })
     await writeSurfaceBaseline(root, { packageName: name, packageVersion: version, surface })
-    return evidence("initial-baseline")
+    return getEvidence("initial-baseline")
   }
 
   const changes = classifySurface(baseline.surface, surface)
   const current = parseVersion(version)
   const preOne = current !== undefined && current.major === 0
   const breaking = changes.some((c) => c.impact === "breaking")
-  // `requiredLevelFor` only answers `undefined` for an unclassifiable impact, which this never passes.
+  // `getRequiredLevelFor` only answers `undefined` for an unclassifiable impact, which this never passes.
   const requiredLevel =
     changes.length === 0
       ? "none"
-      : (requiredLevelFor(
+      : (getRequiredLevelFor(
           breaking ? "breaking" : "compatible",
           changes.some((c) => c.widens),
           preOne,
@@ -185,7 +191,7 @@ export async function runSurfaceCheck(
   // behind, any version past the minimum would excuse every later break.
   const baselineStale = current === undefined || compareVersions(current, baselineVersion) !== 0
   const baselineEdited =
-    baselinesEditedWithoutRelease({
+    getBaselinesEditedWithoutRelease({
       cwd: root,
       version,
       baselines: [
@@ -196,7 +202,7 @@ export async function runSurfaceCheck(
         },
       ],
     }).edited.length > 0
-  return evidence("compared", {
+  return getEvidence("compared", {
     changes,
     requiredLevel,
     minimumRequiredVersion: computeMinimumRequiredVersion(baselineVersion, requiredLevel),
@@ -231,7 +237,7 @@ export async function runSurfaceUpdate(
     collectSurface(root, options),
     readSurfaceBaseline(root),
   ])
-  if (baseline === undefined && isEmpty(surface)) return undefined
+  if (baseline === undefined && getIsEmpty(surface)) return undefined
   const current = parseVersion(version)
   if (current === undefined) {
     return {
@@ -256,7 +262,7 @@ export async function runSurfaceUpdate(
       }
     }
     sameVersion = delta === 0
-    if (sameVersion && stableStringify(baseline.surface) === stableStringify(surface)) {
+    if (sameVersion && getStableStringify(baseline.surface) === getStableStringify(surface)) {
       return {
         status: "current",
         message: `Surface baseline is already at version ${version} with matching contents; nothing to do.`,
@@ -278,7 +284,7 @@ export async function runSurfaceUpdate(
  * @param env - The environment; `CI=true` forbids creating the first baseline.
  * @param write - Where the JSON goes.
  */
-export async function main(
+export async function runMain(
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
   write: (text: string) => void,
@@ -287,7 +293,7 @@ export async function main(
 }
 
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main(process.cwd(), process.env, (text) => process.stdout.write(text))
+if (getIsEntryPoint(import.meta.url)) {
+  await runMain(process.cwd(), process.env, (text) => process.stdout.write(text))
 }
 // Stryker restore BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression

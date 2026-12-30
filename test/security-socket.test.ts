@@ -16,14 +16,14 @@ import {
   evaluateAlert,
   evaluateFinalVerdict,
   interpretSocketRun,
-  isAuthError,
+  getIsAuthError,
   classifyProblem,
-  isPlainObject,
-  isValidOptionalEnumField,
+  getIsPlainObject,
+  getIsValidOptionalEnumField,
   normalizeAlert,
   parseExample,
-  safeString,
-  securitySocket,
+  formatSafeString,
+  createSecuritySocketCheck,
   SOCKET_EXCEPTION_SCHEMA,
 } from "../checks/security-socket.js"
 import { SOCKET_EXCEPTION_TYPES } from "../checks/exception-record.js"
@@ -57,20 +57,20 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-function registryPath(): string {
+function getRegistryPath(): string {
   return path.join(process.cwd(), ".repo-contract/exceptions/socket.json")
 }
 
 function writeRegistry(exceptions: readonly unknown[]): void {
-  mkdirSync(path.dirname(registryPath()), { recursive: true })
-  writeFileSync(registryPath(), JSON.stringify({ exceptions }), "utf8")
+  mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
+  writeFileSync(getRegistryPath(), JSON.stringify({ exceptions }), "utf8")
 }
 
 function readRegistry(): { exceptions: readonly Record<string, unknown>[] } {
-  return JSON.parse(readFileSync(registryPath(), "utf8"))
+  return JSON.parse(readFileSync(getRegistryPath(), "utf8"))
 }
 
-function scriptOutput(
+function getScriptOutput(
   body: unknown,
   overrides: Parameters<typeof makeResult>[0] = {},
 ): ReturnType<typeof makeResult> {
@@ -89,7 +89,7 @@ function scoreAlert(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
-function okScore(alerts: readonly unknown[], extra: Record<string, unknown> = {}): unknown {
+function getOkScore(alerts: readonly unknown[], extra: Record<string, unknown> = {}): unknown {
   return { ok: true, data: { alerts, requestedVersion: "1.0.0", scoredVersion: "1.0.0", ...extra } }
 }
 
@@ -113,24 +113,28 @@ function completeRecord(overrides: Record<string, unknown> = {}): Record<string,
   return { ...base, ...overrides }
 }
 
-describe("securitySocket()", () => {
+describe("createSecuritySocketCheck()", () => {
   const alert = scoreAlert()
 
   it("runs the bundled score script with node", () => {
-    const run = securitySocket().run as readonly string[]
+    const run = createSecuritySocketCheck({}).run as readonly string[]
     expect(run[0]).toBe("node")
     expect(run[1]).toMatch(/scripts[\\/]socket-package-score\.mjs$/)
     expect(run).toHaveLength(2)
   })
 
   it("fails when the score script terminated abnormally", async () => {
-    const result = await securitySocket().policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("did not run to completion")
   })
 
   it("passes with zero alerts and leaves an empty registry alone", async () => {
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([]))),
+    )
     expect(result).toEqual({
       outcome: "pass",
       rationale: "0 Socket alert(s) evaluated: all permitted by a complete exception record.",
@@ -138,22 +142,24 @@ describe("securitySocket()", () => {
   })
 
   it("passes vacuously, saying why, for a skipped or unpublished package", async () => {
-    const skipped = await securitySocket().policy(
-      makeContext(scriptOutput({ ok: true, data: { skipped: "package is private" } })),
+    const skipped = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput({ ok: true, data: { skipped: "package is private" } })),
     )
     expect(skipped).toEqual({
       outcome: "pass",
       rationale: "Socket scan skipped: package is private.",
     })
-    const unpublished = await securitySocket().policy(
-      makeContext(scriptOutput({ ok: true, data: { unpublished: true } })),
+    const unpublished = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput({ ok: true, data: { unpublished: true } })),
     )
     expect(unpublished.outcome).toBe("pass")
     expect(unpublished.rationale).toContain("not published")
   })
 
   it("fails and scaffolds a blank stub for a new waivable alert with no existing record", async () => {
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([alert]))),
+    )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(
       "exception incomplete (missing: justification, alternatives, remediation, method, exceptionType, ruleBroken, attempted, constraint, whyPreferable, residualRisk, revisitWhen)",
@@ -172,7 +178,9 @@ describe("securitySocket()", () => {
 
   it("passes a middle-severity waivable alert with a complete exception record", async () => {
     writeRegistry([completeRecord()])
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([alert]))),
+    )
     expect(result).toEqual({
       outcome: "pass",
       rationale: "1 Socket alert(s) evaluated: all permitted by a complete exception record.",
@@ -186,9 +194,9 @@ describe("securitySocket()", () => {
         packageVersion: "self",
       }),
     ])
-    const result = await securitySocket().policy(
+    const result = await createSecuritySocketCheck({}).policy(
       makeContext(
-        scriptOutput(okScore([alert, { ...alert, scope: "self" }], { package: "left-pad" })),
+        getScriptOutput(getOkScore([alert, { ...alert, scope: "self" }], { package: "left-pad" })),
       ),
     )
     expect(result.rationale).toContain("1 Socket alert(s) evaluated")
@@ -204,10 +212,10 @@ describe("securitySocket()", () => {
         remediation: "",
       }),
     ])
-    const result = await securitySocket().policy(
+    const result = await createSecuritySocketCheck({}).policy(
       makeContext(
-        scriptOutput(
-          okScore([
+        getScriptOutput(
+          getOkScore([
             scoreAlert({ name: "nonpermissiveLicense", severity: "low", category: "license" }),
           ]),
         ),
@@ -219,7 +227,9 @@ describe("securitySocket()", () => {
 
   it("fails an incomplete exception record, listing missing fields", async () => {
     writeRegistry([completeRecord({ justification: "" })])
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([alert]))),
+    )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("exception incomplete (missing: justification)")
   })
@@ -227,8 +237,8 @@ describe("securitySocket()", () => {
   it("forbids a critical or high severity alert even with a complete exception record", async () => {
     for (const severity of ["critical", "high"]) {
       writeRegistry([completeRecord({ severity })])
-      const result = await securitySocket().policy(
-        makeContext(scriptOutput(okScore([scoreAlert({ severity })]))),
+      const result = await createSecuritySocketCheck({}).policy(
+        makeContext(getScriptOutput(getOkScore([scoreAlert({ severity })]))),
       )
       expect(result.outcome).toBe("fail")
       expect(result.rationale).toContain("forbidden by policy (above medium severity)")
@@ -241,16 +251,22 @@ describe("securitySocket()", () => {
       const id = deriveId({ package: "left-pad", version: "1.0.0", type: "shellAccess" })
       writeRegistry([completeRecord({ id, type: "shellAccess", severity })])
       expect(
-        (await securitySocket().policy(makeContext(scriptOutput(okScore([risky]))))).outcome,
+        (
+          await createSecuritySocketCheck({}).policy(
+            makeContext(getScriptOutput(getOkScore([risky]))),
+          )
+        ).outcome,
       ).toBe("pass")
 
       writeRegistry([completeRecord({ id, type: "shellAccess", severity, remediation: "" })])
-      const result = await securitySocket().policy(makeContext(scriptOutput(okScore([risky]))))
+      const result = await createSecuritySocketCheck({}).policy(
+        makeContext(getScriptOutput(getOkScore([risky]))),
+      )
       expect(result.outcome).toBe("fail")
       expect(result.rationale).toContain(
         "- socket:left-pad@1.0.0:shellAccess [" +
           severity +
-          "]: exception incomplete (missing: remediation)",
+          "] (CWE-1357): exception incomplete (missing: remediation)",
       )
     }
   })
@@ -262,14 +278,18 @@ describe("securitySocket()", () => {
           ? "mechanical-reverification"
           : "independent-human-review"
       writeRegistry([completeRecord({ exceptionType, method })])
-      const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+      const result = await createSecuritySocketCheck({}).policy(
+        makeContext(getScriptOutput(getOkScore([alert]))),
+      )
       expect(result.outcome, exceptionType).toBe("pass")
     }
   })
 
   it("rejects an exception type Socket waivers may not use as a malformed registry", async () => {
     writeRegistry([completeRecord({ exceptionType: "dev-only-not-shipped" })])
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([alert]))),
+    )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(
       'exceptions[0].exceptionType must be "" or one of "validated-false-positive", "tooling-limitation", "accepted-risk", "required-for-package-to-exist" (got "dev-only-not-shipped").',
@@ -301,21 +321,25 @@ describe("securitySocket()", () => {
         severity: "low",
       }),
     ])
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([own]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([own]))),
+    )
     expect(result.outcome).toBe("pass")
   })
 
   it("reports a stale record that matches no current alert", async () => {
     writeRegistry([completeRecord()])
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([]))),
+    )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("Socket no longer raises this alert")
   })
 
   it("treats an unrecognized severity value as unknown, requiring the full field set", async () => {
     writeRegistry([completeRecord({ severity: "unknown", justification: "" })])
-    const result = await securitySocket().policy(
-      makeContext(scriptOutput(okScore([scoreAlert({ severity: "something-new" })]))),
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([scoreAlert({ severity: "something-new" })]))),
     )
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("exception incomplete")
@@ -323,9 +347,9 @@ describe("securitySocket()", () => {
 
   it("appends a note when the latest published version was scored instead of package.json's", async () => {
     writeRegistry([completeRecord()])
-    const result = await securitySocket().policy(
+    const result = await createSecuritySocketCheck({}).policy(
       makeContext(
-        scriptOutput(okScore([alert], { requestedVersion: "2.0.0", scoredVersion: "1.9.0" })),
+        getScriptOutput(getOkScore([alert], { requestedVersion: "2.0.0", scoredVersion: "1.9.0" })),
       ),
     )
     expect(result.outcome).toBe("pass")
@@ -335,19 +359,21 @@ describe("securitySocket()", () => {
   })
 
   it("fails with the exact rendered error list when the on-disk registry is malformed", async () => {
-    mkdirSync(path.dirname(registryPath()), { recursive: true })
+    mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
     writeFileSync(
-      registryPath(),
+      getRegistryPath(),
       JSON.stringify({ exceptions: [{ id: "not-namespaced", version: 1 }] }),
       "utf8",
     )
-    const result = await securitySocket().policy(makeContext(scriptOutput(okScore([]))))
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput(getOkScore([]))),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
         ".repo-contract/exceptions/socket.json failed to load and was left unchanged:",
-        '- exceptions[0].id must be a non-empty string beginning with "socket:" (got "not-namespaced").',
-        "- exceptions[0].justification must be a string.",
+        '- exceptions[0].id must be a non-empty string beginning with "socket:" (got "not-namespaced"). Set it to one that does.',
+        "- exceptions[0].justification must be a string. Write one.",
       ].join("\n"),
     })
   })
@@ -355,84 +381,92 @@ describe("securitySocket()", () => {
   it("fails with the persisted-write rationale when the registry path is a symlink", async () => {
     const target = path.join(cwd, "real-registry.json")
     writeFileSync(target, JSON.stringify({ exceptions: [] }), "utf8")
-    mkdirSync(path.dirname(registryPath()), { recursive: true })
-    symlinkSync(target, registryPath())
+    mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
+    symlinkSync(target, getRegistryPath())
     try {
-      const result = await securitySocket().policy(makeContext(scriptOutput(okScore([alert]))))
+      const result = await createSecuritySocketCheck({}).policy(
+        makeContext(getScriptOutput(getOkScore([alert]))),
+      )
       expect(result.outcome).toBe("fail")
-      expect(result.rationale).toContain("is a symlink")
+      expect(result.rationale).toContain("is a symbolic link")
     } finally {
       // Windows cannot remove a dangling file symlink during the recursive cleanup, so drop it first.
-      unlinkSync(registryPath())
+      unlinkSync(getRegistryPath())
     }
   })
 
   it("never reconciles the registry when Socket could not run (a warning without a key, a failure when Socket refused, never a pass)", async () => {
     writeRegistry([completeRecord()])
-    vi.stubEnv("CI", "")
-    vi.stubEnv("GITHUB_ACTIONS", "")
-    const result = await securitySocket().policy(
-      makeContext(scriptOutput({ ok: false, message: "Auth Error", cause: "x" })),
+    const result = await createSecuritySocketCheck({ CI: "", GITHUB_ACTIONS: "" }).policy(
+      makeContext(getScriptOutput({ ok: false, message: "Auth Error", cause: "x" })),
     )
     expect(result.outcome).toBe("warn")
     expect(result.rationale).toContain("socket login")
     expect(readRegistry().exceptions).toHaveLength(1)
-    vi.unstubAllEnvs()
+  })
+
+  it("judges by the environment it is handed: a CI run is told to set the secret, not to log in", async () => {
+    writeRegistry([completeRecord()])
+    const result = await createSecuritySocketCheck({ CI: "true" }).policy(
+      makeContext(getScriptOutput({ ok: false, message: "Auth Error", cause: "x" })),
+    )
+    expect(result.rationale).toContain("no Socket API token is available to this CI run")
+    expect(result.rationale).not.toContain("socket login")
   })
 })
 
-describe("isPlainObject()", () => {
+describe("getIsPlainObject()", () => {
   it("is true for a plain object literal", () => {
-    expect(isPlainObject({})).toBe(true)
-    expect(isPlainObject({ a: 1 })).toBe(true)
+    expect(getIsPlainObject({})).toBe(true)
+    expect(getIsPlainObject({ a: 1 })).toBe(true)
   })
   it("is false for null", () => {
-    expect(isPlainObject(null)).toBe(false)
+    expect(getIsPlainObject(null)).toBe(false)
   })
   it("is false for an array", () => {
-    expect(isPlainObject([1, 2])).toBe(false)
-    expect(isPlainObject([])).toBe(false)
+    expect(getIsPlainObject([1, 2])).toBe(false)
+    expect(getIsPlainObject([])).toBe(false)
   })
   it("is false for non-object primitives", () => {
-    expect(isPlainObject("string")).toBe(false)
-    expect(isPlainObject(42)).toBe(false)
-    expect(isPlainObject(undefined)).toBe(false)
-    expect(isPlainObject(true)).toBe(false)
+    expect(getIsPlainObject("string")).toBe(false)
+    expect(getIsPlainObject(42)).toBe(false)
+    expect(getIsPlainObject(undefined)).toBe(false)
+    expect(getIsPlainObject(true)).toBe(false)
   })
 })
 
-describe("safeString()", () => {
+describe("formatSafeString()", () => {
   it("returns the string value unchanged", () => {
-    expect(safeString("hello")).toBe("hello")
-    expect(safeString("")).toBe("")
+    expect(formatSafeString("hello")).toBe("hello")
+    expect(formatSafeString("")).toBe("")
   })
   it("returns empty string for any non-string value", () => {
-    expect(safeString(undefined)).toBe("")
-    expect(safeString(null)).toBe("")
-    expect(safeString(42)).toBe("")
-    expect(safeString({})).toBe("")
+    expect(formatSafeString(undefined)).toBe("")
+    expect(formatSafeString(null)).toBe("")
+    expect(formatSafeString(42)).toBe("")
+    expect(formatSafeString({})).toBe("")
   })
 })
 
-describe("isAuthError()", () => {
+describe("getIsAuthError()", () => {
   it("is false for a non-plain-object", () => {
-    expect(isAuthError(null)).toBe(false)
-    expect(isAuthError("nope")).toBe(false)
-    expect(isAuthError([])).toBe(false)
+    expect(getIsAuthError(null)).toBe(false)
+    expect(getIsAuthError("nope")).toBe(false)
+    expect(getIsAuthError([])).toBe(false)
   })
   it("is false when ok is not exactly false", () => {
-    expect(isAuthError({ ok: true, message: "Auth Error" })).toBe(false)
-    expect(isAuthError({ message: "Auth Error" })).toBe(false)
+    expect(getIsAuthError({ ok: true, message: "Auth Error" })).toBe(false)
+    expect(getIsAuthError({ message: "Auth Error" })).toBe(false)
   })
   it("is false when ok is false but message is unrecognized", () => {
-    expect(isAuthError({ ok: false, message: "Something else" })).toBe(false)
-    expect(isAuthError({ ok: false })).toBe(false)
+    expect(getIsAuthError({ ok: false, message: "Something else" })).toBe(false)
+    expect(getIsAuthError({ ok: false })).toBe(false)
   })
   it('is true when ok is false and message is exactly "Auth Error"', () => {
-    expect(isAuthError({ ok: false, message: "Auth Error" })).toBe(true)
+    expect(getIsAuthError({ ok: false, message: "Auth Error" })).toBe(true)
   })
   it('is true when ok is false and message is exactly "AuthError"', () => {
-    expect(isAuthError({ ok: false, message: "AuthError" })).toBe(true)
+    expect(getIsAuthError({ ok: false, message: "AuthError" })).toBe(true)
   })
 })
 
@@ -452,13 +486,17 @@ describe("classifyProblem()", () => {
     expect(classifyProblem("", { ok: false, message: "Auth Error" })).toBe("not-authenticated")
   })
   it("maps 401 and 403 to token-rejected, 429 to rate-limited, ENOENT to cli-not-installed", () => {
-    const withCode = (code: unknown) => ({ ok: false, message: "Socket API error", data: { code } })
-    expect(classifyProblem("", withCode(401))).toBe("token-rejected")
-    expect(classifyProblem("", withCode(403))).toBe("token-rejected")
-    expect(classifyProblem("", withCode(429))).toBe("rate-limited")
-    expect(classifyProblem("", withCode("ENOENT"))).toBe("cli-not-installed")
-    expect(classifyProblem("", withCode(500))).toBeUndefined()
-    expect(classifyProblem("", withCode({}))).toBeUndefined()
+    const wrapWithCode = (code: unknown) => ({
+      ok: false,
+      message: "Socket API error",
+      data: { code },
+    })
+    expect(classifyProblem("", wrapWithCode(401))).toBe("token-rejected")
+    expect(classifyProblem("", wrapWithCode(403))).toBe("token-rejected")
+    expect(classifyProblem("", wrapWithCode(429))).toBe("rate-limited")
+    expect(classifyProblem("", wrapWithCode("ENOENT"))).toBe("cli-not-installed")
+    expect(classifyProblem("", wrapWithCode(500))).toBeUndefined()
+    expect(classifyProblem("", wrapWithCode({}))).toBeUndefined()
     expect(classifyProblem("", { ok: false, data: "x" })).toBeUndefined()
   })
   it("recognizes every network error code in stderr", () => {
@@ -593,32 +631,36 @@ describe("createSocketStub()", () => {
   })
 })
 
-describe("isValidOptionalEnumField()", () => {
+describe("getIsValidOptionalEnumField()", () => {
   it("accepts the empty string without pushing an error", () => {
     const errors: string[] = []
-    expect(isValidOptionalEnumField("", "field", ["a", "b"], errors)).toBe(true)
+    expect(getIsValidOptionalEnumField("", "field", ["a", "b"], errors)).toBe(true)
     expect(errors).toEqual([])
   })
   it("accepts a value in the allowed list without pushing an error", () => {
     const errors: string[] = []
-    expect(isValidOptionalEnumField("a", "field", ["a", "b"], errors)).toBe(true)
+    expect(getIsValidOptionalEnumField("a", "field", ["a", "b"], errors)).toBe(true)
     expect(errors).toEqual([])
   })
   it("rejects a non-string value and pushes the exact error message", () => {
     const errors: string[] = []
-    expect(isValidOptionalEnumField(42, "field", ["a", "b"], errors)).toBe(false)
-    expect(errors).toEqual(['field must be "" or one of "a", "b" (got 42).'])
+    expect(getIsValidOptionalEnumField(42, "field", ["a", "b"], errors)).toBe(false)
+    expect(errors).toEqual([
+      'field must be "" or one of "a", "b" (got 42). Set it to one of those.',
+    ])
   })
   it("rejects a string not in the allowed list and pushes the exact error message", () => {
     const errors: string[] = []
-    expect(isValidOptionalEnumField("c", "field", ["a", "b"], errors)).toBe(false)
-    expect(errors).toEqual(['field must be "" or one of "a", "b" (got "c").'])
+    expect(getIsValidOptionalEnumField("c", "field", ["a", "b"], errors)).toBe(false)
+    expect(errors).toEqual([
+      'field must be "" or one of "a", "b" (got "c"). Set it to one of those.',
+    ])
   })
 })
 
 describe("SOCKET_EXCEPTION_SCHEMA.validateRecord()", () => {
   const core = { id: "socket:left-pad@1.0.0:unmaintained", version: 1 as const, justification: "" }
-  function validRaw(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  function getValidRaw(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       alternatives: "",
       remediation: "",
@@ -634,7 +676,7 @@ describe("SOCKET_EXCEPTION_SCHEMA.validateRecord()", () => {
 
   it("builds the full record when every field is valid and the id matches", () => {
     const errors: string[] = []
-    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(core, validRaw(), 0, errors)
+    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(core, getValidRaw(), 0, errors)
     expect(errors).toEqual([])
     expect(record).toEqual({
       id: "socket:left-pad@1.0.0:unmaintained",
@@ -654,7 +696,7 @@ describe("SOCKET_EXCEPTION_SCHEMA.validateRecord()", () => {
     const errors: string[] = []
     const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ method: "not-a-method" }),
+      getValidRaw({ method: "not-a-method" }),
       0,
       errors,
     )
@@ -665,50 +707,55 @@ describe("SOCKET_EXCEPTION_SCHEMA.validateRecord()", () => {
     const errors: string[] = []
     const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ package: "" }),
+      getValidRaw({ package: "" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
-    expect(errors).toContain("exceptions[0].package must be a non-empty string.")
+    expect(errors).toContain("exceptions[0].package must be a non-empty string. Write one.")
   })
   it("returns undefined when packageVersion is missing/empty", () => {
     const errors: string[] = []
     const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ packageVersion: "" }),
+      getValidRaw({ packageVersion: "" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
-    expect(errors).toContain("exceptions[0].packageVersion must be a non-empty string.")
+    expect(errors).toContain("exceptions[0].packageVersion must be a non-empty string. Write one.")
   })
   it("returns undefined when type is missing/empty", () => {
     const errors: string[] = []
-    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(core, validRaw({ type: "" }), 0, errors)
+    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(
+      core,
+      getValidRaw({ type: "" }),
+      0,
+      errors,
+    )
     expect(record).toBeUndefined()
-    expect(errors).toContain("exceptions[0].type must be a non-empty string.")
+    expect(errors).toContain("exceptions[0].type must be a non-empty string. Write one.")
   })
   it("returns undefined when severity is not a recognized value", () => {
     const errors: string[] = []
     const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ severity: "extreme" }),
+      getValidRaw({ severity: "extreme" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
     expect(errors).toContain(
-      'exceptions[0].severity must be "" or one of "critical", "high", "middle", "low", "unknown" (got "extreme").',
+      'exceptions[0].severity must be "" or one of "critical", "high", "middle", "low", "unknown" (got "extreme"). Set it to one of those.',
     )
   })
   it("returns undefined and reports a mismatched id, without ever double-reporting field errors", () => {
     const errors: string[] = []
     const mismatchedCore = { ...core, id: "socket:wrong@1.0.0:unmaintained" }
-    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(mismatchedCore, validRaw(), 0, errors)
+    const record = SOCKET_EXCEPTION_SCHEMA.validateRecord(mismatchedCore, getValidRaw(), 0, errors)
     expect(record).toBeUndefined()
     expect(errors).toEqual([
-      'exceptions[0].id "socket:wrong@1.0.0:unmaintained" does not match the id derived from its own package/packageVersion/type ("socket:left-pad@1.0.0:unmaintained").',
+      'exceptions[0].id "socket:wrong@1.0.0:unmaintained" does not match the id derived from its own package/packageVersion/type ("socket:left-pad@1.0.0:unmaintained"). Set the id to the derived one.',
     ])
   })
 })
@@ -820,8 +867,8 @@ describe("evaluateAlert()", () => {
 })
 
 describe("interpretSocketRun()", () => {
-  const ok = (body: unknown, overrides: Parameters<typeof makeResult>[0] = {}) =>
-    interpretSocketRun(scriptOutput(body, overrides), LOCAL_ENV)
+  const getOk = (body: unknown, overrides: Parameters<typeof makeResult>[0] = {}) =>
+    interpretSocketRun(getScriptOutput(body, overrides), LOCAL_ENV)
 
   it("fails on abnormal termination with the exact tool-labeled rationale", () => {
     expect(interpretSocketRun(makeResult({ status: "timed_out" }), LOCAL_ENV)).toEqual({
@@ -838,7 +885,7 @@ describe("interpretSocketRun()", () => {
   })
 
   it("degrades, naming the steps, when no API key is available on a developer machine", () => {
-    const authFailure = scriptOutput({ ok: false, message: "Auth Error" })
+    const authFailure = getScriptOutput({ ok: false, message: "Auth Error" })
     const result = interpretSocketRun(authFailure, LOCAL_ENV)
     expect(result).toEqual({
       kind: "degraded",
@@ -851,14 +898,14 @@ describe("interpretSocketRun()", () => {
   })
 
   it("degrades the same way in CI: the key is optional, and --strict decides what a missing one means", () => {
-    const authFailure = scriptOutput({ ok: false, message: "Auth Error" })
+    const authFailure = getScriptOutput({ ok: false, message: "Auth Error" })
     expect(interpretSocketRun(authFailure, CI_ENV).kind).toBe("degraded")
     expect(interpretSocketRun(authFailure, LOCAL_ENV).kind).toBe("degraded")
   })
 
   it("the policy turns a missing key into a warn that names environment:SecuritySocket:no-key", async () => {
-    const result = await securitySocket().policy(
-      makeContext(scriptOutput({ ok: false, message: "Auth Error" })),
+    const result = await createSecuritySocketCheck({}).policy(
+      makeContext(getScriptOutput({ ok: false, message: "Auth Error" })),
     )
     expect(result.outcome).toBe("warn")
     expect(result.rationale).toContain("Not evaluated (no exception recorded")
@@ -867,7 +914,9 @@ describe("interpretSocketRun()", () => {
   })
 
   it("fails, not warns, when a key exists but Socket rejects it", () => {
-    expect(interpretSocketRun(scriptOutput({ ok: false, code: 401 }), LOCAL_ENV).kind).toBe("fail")
+    expect(interpretSocketRun(getScriptOutput({ ok: false, code: 401 }), LOCAL_ENV).kind).toBe(
+      "fail",
+    )
   })
 
   it("tolerates whitespace around the JSON", () => {
@@ -893,27 +942,30 @@ describe("interpretSocketRun()", () => {
       kind: "fail",
       rationale: 'The Socket score script produced JSON with no recognized "ok" boolean field.',
     }
-    expect(ok({ nope: 1 })).toEqual(expected)
-    expect(ok({ ok: "yes" })).toEqual(expected)
-    expect(ok([])).toEqual(expected)
+    expect(getOk({ nope: 1 })).toEqual(expected)
+    expect(getOk({ ok: "yes" })).toEqual(expected)
+    expect(getOk([])).toEqual(expected)
   })
 
   it("gives local, cause-specific steps for each problem", () => {
     const fail = (body: unknown, env = LOCAL_ENV) => {
-      const outcome = interpretSocketRun(scriptOutput(body), env)
+      const outcome = interpretSocketRun(getScriptOutput(body), env)
       return outcome.kind === "fail" || outcome.kind === "warn" || outcome.kind === "degraded"
         ? outcome.rationale
         : ""
     }
     expect(fail({ ok: false, message: "Auth Error" })).toContain("you are not signed in to Socket")
-    expect(fail({ ok: false, message: "Auth Error" })).toContain("1. Sign in: `socket login`")
+    expect(fail({ ok: false, message: "Auth Error" })).toContain("2. Sign in: `socket login`")
     expect(fail({ ok: false, data: { code: 401 } })).toContain("rejected the API token")
     expect(fail({ ok: false, data: { code: 429 } })).toContain("rate-limited")
     expect(fail({ ok: false, data: { code: "ENOENT" } })).toContain("`socket` CLI is not installed")
   })
 
   it("gives CI-specific steps (secret setup) instead of local sign-in when running in CI", () => {
-    const outcome = interpretSocketRun(scriptOutput({ ok: false, message: "Auth Error" }), CI_ENV)
+    const outcome = interpretSocketRun(
+      getScriptOutput({ ok: false, message: "Auth Error" }),
+      CI_ENV,
+    )
     const rationale = outcome.kind === "degraded" ? outcome.rationale : ""
     expect(outcome.kind).toBe("degraded")
     expect(rationale).toContain("the Socket scan did not run, so its alerts were not checked.")
@@ -923,47 +975,47 @@ describe("interpretSocketRun()", () => {
   })
 
   it("fails with Socket's own message and cause for an unclassified failure", () => {
-    expect(ok({ ok: false, message: "Boom", cause: "because" })).toEqual({
+    expect(getOk({ ok: false, message: "Boom", cause: "because" })).toEqual({
       kind: "fail",
       rationale: "security-socket scan failed: Boom: because.",
     })
-    expect(ok({ ok: false, message: "Boom" })).toEqual({
+    expect(getOk({ ok: false, message: "Boom" })).toEqual({
       kind: "fail",
       rationale: "security-socket scan failed: Boom.",
     })
-    expect(ok({ ok: false })).toEqual({
+    expect(getOk({ ok: false })).toEqual({
       kind: "fail",
       rationale: "security-socket scan failed: unrecognized failure.",
     })
   })
 
   it("fails when success has no data object", () => {
-    expect(ok({ ok: true })).toEqual({
+    expect(getOk({ ok: true })).toEqual({
       kind: "fail",
       rationale: "The Socket score script reported success without a data object.",
     })
-    expect(ok({ ok: true, data: [] }).kind).toBe("fail")
+    expect(getOk({ ok: true, data: [] }).kind).toBe("fail")
   })
 
   it("passes, saying why, for skipped and unpublished packages", () => {
-    expect(ok({ ok: true, data: { skipped: "reason" } })).toEqual({
+    expect(getOk({ ok: true, data: { skipped: "reason" } })).toEqual({
       kind: "pass",
       rationale: "Socket scan skipped: reason.",
     })
-    const unpublished = ok({ ok: true, data: { unpublished: true } })
+    const unpublished = getOk({ ok: true, data: { unpublished: true } })
     expect(unpublished.kind).toBe("pass")
   })
 
   it("fails when alerts is not an array", () => {
-    expect(ok({ ok: true, data: { alerts: {} } })).toEqual({
+    expect(getOk({ ok: true, data: { alerts: {} } })).toEqual({
       kind: "fail",
       rationale: 'The Socket score script\'s "alerts" is not an array.',
     })
-    expect(ok({ ok: true, data: {} }).kind).toBe("fail")
+    expect(getOk({ ok: true, data: {} }).kind).toBe("fail")
   })
 
   it("fails at the correct index when an alert entry is malformed", () => {
-    expect(ok(okScore([scoreAlert(), scoreAlert(), { name: "x" }]))).toEqual({
+    expect(getOk(getOkScore([scoreAlert(), scoreAlert(), { name: "x" }]))).toEqual({
       kind: "fail",
       rationale:
         "The Socket score script reported an alert (index 2) missing its name or example package@version.",
@@ -971,8 +1023,8 @@ describe("interpretSocketRun()", () => {
   })
 
   it("returns the deduplicated alert list with no note when versions agree", () => {
-    const outcome = ok(
-      okScore([scoreAlert(), scoreAlert({ scope: "self" })], { package: "left-pad" }),
+    const outcome = getOk(
+      getOkScore([scoreAlert(), scoreAlert({ scope: "self" })], { package: "left-pad" }),
     )
     expect(outcome).toEqual({
       kind: "ok",
@@ -992,7 +1044,7 @@ describe("interpretSocketRun()", () => {
 
   it("adds a note only when both versions are known and differ", () => {
     const note = (extra: Record<string, unknown>) => {
-      const outcome = ok(okScore([], extra))
+      const outcome = getOk(getOkScore([], extra))
       return outcome.kind === "ok" ? outcome.note : "n/a"
     }
     expect(note({ requestedVersion: "2.0.0", scoredVersion: "1.0.0" })).toBe(
@@ -1013,30 +1065,26 @@ describe("evaluateFinalVerdict()", () => {
     severity: "middle" as const,
     category: "maintenance",
   }
-  function registryWith(
-    overrides: Partial<{
-      activeRecords: readonly unknown[]
-      staleRecords: readonly unknown[]
-      newStubIds: readonly string[]
-    }> = {},
-  ) {
+  // The registry type the verdict takes, read from its signature so the fixture follows it.
+  type Registry = Parameters<typeof evaluateFinalVerdict>[1]
+  function getRegistryWith(overrides: Partial<Registry> = {}): Registry {
     return {
       activeRecords: [],
       staleRecords: [],
       newStubIds: [],
       ...overrides,
-    } as never
+    }
   }
 
   it("passes with the exact rationale and no suffix when there are no offenders/stale records/stubs", () => {
-    const result = evaluateFinalVerdict([], registryWith())
+    const result = evaluateFinalVerdict([], getRegistryWith())
     expect(result).toEqual({
       outcome: "pass",
       rationale: "0 Socket alert(s) evaluated: all permitted by a complete exception record.",
     })
   })
   it("passes with the exact stub-count suffix when new stubs were scaffolded", () => {
-    const result = evaluateFinalVerdict([], registryWith({ newStubIds: ["socket:a@1:b"] }))
+    const result = evaluateFinalVerdict([], getRegistryWith({ newStubIds: ["socket:a@1:b"] }))
     expect(result).toEqual({
       outcome: "pass",
       rationale:
@@ -1059,23 +1107,23 @@ describe("evaluateFinalVerdict()", () => {
     }
     const result = evaluateFinalVerdict(
       [{ ...alert, severity: "critical" }],
-      registryWith({ activeRecords: [criticalRecord] }),
+      getRegistryWith({ activeRecords: [criticalRecord] }),
     )
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "1 Socket alert(s) or stale record(s) need attention:",
-        "- socket:left-pad@1.0.0:unmaintained [critical]: forbidden by policy (above medium severity)",
+        "1 Socket alert(s) or stale record(s) need attention. Fix or record each one:",
+        "- socket:left-pad@1.0.0:unmaintained [critical] (CWE-1357): forbidden by policy (above medium severity)",
       ].join("\n"),
     })
   })
   it("fails listing an unmatched offender with the exact line format", () => {
-    const result = evaluateFinalVerdict([alert], registryWith())
+    const result = evaluateFinalVerdict([alert], getRegistryWith())
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "1 Socket alert(s) or stale record(s) need attention:",
-        "- socket:left-pad@1.0.0:unmaintained [middle]: no reconciled exception record (registry integrity failure)",
+        "1 Socket alert(s) or stale record(s) need attention. Fix or record each one:",
+        "- socket:left-pad@1.0.0:unmaintained [middle] (CWE-1357): no reconciled exception record (registry integrity failure)",
       ].join("\n"),
     })
   })
@@ -1093,12 +1141,12 @@ describe("evaluateFinalVerdict()", () => {
       type: "unmaintained",
       severity: "middle" as const,
     }
-    const result = evaluateFinalVerdict([alert], registryWith({ activeRecords: [record] }))
+    const result = evaluateFinalVerdict([alert], getRegistryWith({ activeRecords: [record] }))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "1 Socket alert(s) or stale record(s) need attention:",
-        "- socket:left-pad@1.0.0:unmaintained [middle]: exception incomplete (missing: justification, alternatives, remediation, method, exceptionType)",
+        "1 Socket alert(s) or stale record(s) need attention. Fix or record each one:",
+        "- socket:left-pad@1.0.0:unmaintained [middle] (CWE-1357): exception incomplete (missing: justification, alternatives, remediation, method, exceptionType)",
       ].join("\n"),
     })
   })
@@ -1131,13 +1179,13 @@ describe("evaluateFinalVerdict()", () => {
     }
     const result = evaluateFinalVerdict(
       [{ ...alert, severity: "critical" }],
-      registryWith({ activeRecords: [criticalRecord], staleRecords: [staleRecord] }),
+      getRegistryWith({ activeRecords: [criticalRecord], staleRecords: [staleRecord] }),
     )
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "2 Socket alert(s) or stale record(s) need attention:",
-        "- socket:left-pad@1.0.0:unmaintained [critical]: forbidden by policy (above medium severity)",
+        "2 Socket alert(s) or stale record(s) need attention. Fix or record each one:",
+        "- socket:left-pad@1.0.0:unmaintained [critical] (CWE-1357): forbidden by policy (above medium severity)",
         '- Stale exception in .repo-contract/exceptions/socket.json: "socket:old@1.0.0:unmaintained"; Socket no longer raises this alert; delete this entry.',
       ].join("\n"),
     })

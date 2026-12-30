@@ -11,13 +11,14 @@ import {
 import { planAddCheck } from "../scripts/recipes/add-check.mjs"
 import { OPTIONAL_SETTINGS } from "../scripts/recipes/optional-settings.mjs"
 import { run } from "../scripts/recipes/apply.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
-const template = path.resolve(import.meta.dirname, "../template/package")
+const TEMPLATE = path.resolve(import.meta.dirname, "../template/package")
 // The scaffold's Markdown report configuration inherits its entry points from typedoc.json, so a recipe has
 // nothing to add to it. A package that lists its own is the case worth exercising, so this stands in for it.
 const OWN_ENTRY_POINTS = `{
   "$schema": "https://typedoc.org/schema.json",
-  "extends": ["internal-package-contract/config/typedoc-markdown"],
+  "extends": ["@maverickcer/internal-package-contract/config/typedoc-markdown"],
   "entryPoints": ["src/index.ts"],
   "out": "docs/api-report",
   "readme": "none"
@@ -26,7 +27,7 @@ const OWN_ENTRY_POINTS = `{
 const read = (file: string) =>
   file === "typedoc.markdown.json"
     ? OWN_ENTRY_POINTS
-    : readFileSync(path.join(template, file), "utf8").replaceAll("{{name}}", "demo-pkg")
+    : readFileSync(path.join(TEMPLATE, file), "utf8").replaceAll("{{name}}", "demo-pkg")
 const INPUTS = [
   "package.json",
   "tsup.config.ts",
@@ -45,7 +46,7 @@ const plan = (
   change(files)
   return planAddExport({ name, files })
 }
-const written = (result: ReturnType<typeof planAddExport>, file: string) =>
+const getWritten = (result: ReturnType<typeof planAddExport>, file: string) =>
   result.writes.find((write) => write.path === file)?.text
 
 describe("validateExportName", () => {
@@ -114,43 +115,43 @@ describe("planAddExport -- a scaffolded package", () => {
   })
   it("adds the exports entry beside the root one, in the same shape, before package.json", () => {
     const result = plan("helpers")
-    const manifest = JSON.parse(written(result, "package.json") ?? "{}")
+    const manifest = JSON.parse(getWritten(result, "package.json") ?? "{}")
     expect(Object.keys(manifest.exports)).toEqual([".", "./helpers", "./package.json"])
     expect(manifest.exports["./helpers"]).toEqual({
       import: { types: "./dist/helpers.d.ts", default: "./dist/helpers.js" },
       require: { types: "./dist/helpers.d.cts", default: "./dist/helpers.cjs" },
     })
-    expect(written(result, "package.json")?.endsWith("}\n")).toBe(true)
+    expect(getWritten(result, "package.json")?.endsWith("}\n")).toBe(true)
   })
   it("adds the bundler entry, the declaration shim and the two documentation entry points", () => {
     const result = plan("helpers")
-    expect(written(result, "tsup.config.ts")).toContain(
+    expect(getWritten(result, "tsup.config.ts")).toContain(
       'entry: { index: "src/index.ts", helpers: "src/helpers/index.ts" }',
     )
-    expect(written(result, "scripts/emit-dts-shims.mjs")).toContain(
+    expect(getWritten(result, "scripts/emit-dts-shims.mjs")).toContain(
       'const ENTRIES = [{ name: "index", dtsPath: "./.dts/index.js" }, { name: "helpers", dtsPath: "./.dts/helpers/index.js" }]\n',
     )
-    expect(written(result, "typedoc.json")).toContain(
+    expect(getWritten(result, "typedoc.json")).toContain(
       '"entryPoints": ["src/index.ts", "src/helpers/index.ts"]',
     )
-    expect(written(result, "typedoc.markdown.json")).toContain(
+    expect(getWritten(result, "typedoc.markdown.json")).toContain(
       '"entryPoints": ["src/index.ts", "src/helpers/index.ts"]',
     )
-    expect(written(result, "knip.json")).toContain('"src/helpers/index.ts!"')
+    expect(getWritten(result, "knip.json")).toContain('"src/helpers/index.ts!"')
   })
   it("changes nothing else in the files it edits", () => {
     const result = plan("helpers")
     const before = read("tsup.config.ts")
-    const after = written(result, "tsup.config.ts") ?? ""
+    const after = getWritten(result, "tsup.config.ts") ?? ""
     expect(after.replace(', helpers: "src/helpers/index.ts"', "")).toBe(before)
     const knipBefore = read("knip.json")
-    expect((written(result, "knip.json") ?? "").replace(', "src/helpers/index.ts!"', "")).toBe(
+    expect((getWritten(result, "knip.json") ?? "").replace(', "src/helpers/index.ts!"', "")).toBe(
       knipBefore,
     )
   })
   it("writes a documented placeholder module, a test that passes, and a changeset that cannot be released as is", () => {
     const result = plan("helpers")
-    expect(written(result, "src/helpers/index.ts")).toBe(`/**
+    expect(getWritten(result, "src/helpers/index.ts")).toBe(`/**
  * The \`demo-pkg/helpers\` entry point.
  * @packageDocumentation
  */
@@ -164,22 +165,24 @@ export function entryName(): string {
   return "helpers"
 }
 `)
-    expect(written(result, "test/helpers.test.ts")).toContain(
+    expect(getWritten(result, "test/helpers.test.ts")).toContain(
       'import { entryName } from "../src/helpers/index.js"',
     )
-    expect(written(result, "test/helpers.test.ts")).toContain('expect(entryName()).toBe("helpers")')
-    expect(written(result, ".changeset/add-helpers-export.md")).toBe(
+    expect(getWritten(result, "test/helpers.test.ts")).toContain(
+      'expect(entryName()).toBe("helpers")',
+    )
+    expect(getWritten(result, ".changeset/add-helpers-export.md")).toBe(
       '---\n"demo-pkg": unset\n---\n\nAdd the `demo-pkg/helpers` entry point. Replace `unset` above with `patch`, `minor` or `major`, and describe the change here.\n',
     )
   })
   it("quotes a hyphenated name as a bundler key", () => {
     const hyphen = plan("eslint-plugin")
-    expect(written(hyphen, "tsup.config.ts")).toContain(
+    expect(getWritten(hyphen, "tsup.config.ts")).toContain(
       '"eslint-plugin": "src/eslint-plugin/index.ts"',
     )
   })
   it("leaves the scaffold's own typedoc.markdown.json alone, since it inherits the entry points", () => {
-    const own = readFileSync(path.join(template, "typedoc.markdown.json"), "utf8")
+    const own = readFileSync(path.join(TEMPLATE, "typedoc.markdown.json"), "utf8")
     const result = plan("helpers", (files) => (files["typedoc.markdown.json"] = own))
     expect(result.problems).toEqual([])
     expect(result.writes.some((write) => write.path === "typedoc.markdown.json")).toBe(false)
@@ -192,13 +195,13 @@ export function entryName(): string {
 })
 
 describe("planAddExport -- the surface source", () => {
-  const withSurface = (files: Record<string, string | undefined>) => {
+  const wrapWithSurface = (files: Record<string, string | undefined>) => {
     files["docs/surface.json"] = read("docs/surface.json")
   }
   it("describes the new entry point in docs/surface.json, as one the maintainer still has to answer", () => {
-    const result = plan("helpers", withSurface)
+    const result = plan("helpers", wrapWithSurface)
     expect(result.problems).toEqual([])
-    const surface = JSON.parse(written(result, "docs/surface.json") ?? "{}")
+    const surface = JSON.parse(getWritten(result, "docs/surface.json") ?? "{}")
     expect(Object.keys(surface.entries)).toEqual([".", "./helpers"])
     expect(surface.entries["./helpers"]).toEqual({
       source: "src/helpers/",
@@ -217,20 +220,28 @@ describe("planAddExport -- the surface source", () => {
     const result = plan("helpers", (files) => {
       files["docs/surface.json"] = JSON.stringify({ entries: { "./helpers": {} } })
     })
-    expect(result.problems).toEqual(['docs/surface.json already describes "./helpers".'])
+    expect(result.problems).toEqual([
+      'docs/surface.json already describes "./helpers". Remove that entry or choose another name.',
+    ])
     expect(result.writes).toEqual([])
   })
   it("refuses a surface source it cannot add to", () => {
     for (const [text, message] of [
-      ["{ nope", "docs/surface.json is not valid JSON, so the new entry cannot be added to it."],
-      ["{}", 'docs/surface.json has no "entries" object to add the new entry point to.'],
+      [
+        "{ nope",
+        "docs/surface.json is not valid JSON, so the new entry cannot be added to it. Fix its syntax, then run the command again.",
+      ],
+      [
+        "{}",
+        'docs/surface.json has no "entries" object to add the new entry point to. Add an "entries" object, then run the command again.',
+      ],
       [
         '{"entries": []}',
-        'docs/surface.json has no "entries" object to add the new entry point to.',
+        'docs/surface.json has no "entries" object to add the new entry point to. Add an "entries" object, then run the command again.',
       ],
       [
         '{"entries": null}',
-        'docs/surface.json has no "entries" object to add the new entry point to.',
+        'docs/surface.json has no "entries" object to add the new entry point to. Add an "entries" object, then run the command again.',
       ],
     ] as const) {
       expect(
@@ -243,7 +254,7 @@ describe("planAddExport -- the surface source", () => {
 })
 
 describe("planAddExport -- refusals", () => {
-  const problems = (name: string, change: (files: Record<string, string | undefined>) => void) =>
+  const getProblems = (name: string, change: (files: Record<string, string | undefined>) => void) =>
     plan(name, change).problems
   it("refuses a bad name before looking at anything", () => {
     expect(plan("Bad Name")).toEqual({
@@ -252,56 +263,61 @@ describe("planAddExport -- refusals", () => {
     })
   })
   it("refuses when package.json is missing, invalid or nameless", () => {
-    expect(problems("helpers", (f) => delete f["package.json"])).toEqual([
-      "package.json does not exist.",
+    expect(getProblems("helpers", (f) => delete f["package.json"])).toEqual([
+      "package.json does not exist. Run the command in a package's root.",
     ])
     expect(plan("helpers", (f) => (f["package.json"] = "{"))).toEqual({
       writes: [],
-      problems: ["package.json is not valid JSON, so the new entry cannot be added to it."],
+      problems: [
+        "package.json is not valid JSON, so the new entry cannot be added to it. Fix its syntax, then run the command again.",
+      ],
     })
     expect(
-      problems("helpers", (f) => (f["package.json"] = JSON.stringify({ exports: { ".": {} } }))),
-    ).toContain("package.json has no `name`.")
+      getProblems("helpers", (f) => (f["package.json"] = JSON.stringify({ exports: { ".": {} } }))),
+    ).toContain("package.json has no `name`. Add one.")
   })
   it("refuses an export it already has, or files it would overwrite", () => {
     expect(
-      problems("helpers", (f) => {
+      getProblems("helpers", (f) => {
         const manifest = JSON.parse(f["package.json"] ?? "{}")
         manifest.exports["./helpers"] = "./x.js"
         f["package.json"] = JSON.stringify(manifest)
       }),
-    ).toEqual(['package.json already exports "./helpers".'])
-    expect(problems("helpers", (f) => (f["src/helpers/index.ts"] = "x"))).toEqual([
-      "src/helpers/index.ts already exists.",
+    ).toEqual(['package.json already exports "./helpers". Choose another name.'])
+    expect(getProblems("helpers", (f) => (f["src/helpers/index.ts"] = "x"))).toEqual([
+      "src/helpers/index.ts already exists. Choose another name or remove the file.",
     ])
-    expect(problems("helpers", (f) => (f["test/helpers.test.ts"] = "x"))).toEqual([
-      "test/helpers.test.ts already exists.",
+    expect(getProblems("helpers", (f) => (f["test/helpers.test.ts"] = "x"))).toEqual([
+      "test/helpers.test.ts already exists. Choose another name or remove the file.",
     ])
-    expect(problems("helpers", (f) => (f[".changeset/add-helpers-export.md"] = "x"))).toEqual([
-      ".changeset/add-helpers-export.md already exists.",
+    expect(getProblems("helpers", (f) => (f[".changeset/add-helpers-export.md"] = "x"))).toEqual([
+      ".changeset/add-helpers-export.md already exists. Choose another name or remove the file.",
     ])
   })
   it("refuses a root export that is null", () => {
     expect(
-      problems(
+      getProblems(
         "helpers",
         (f) => (f["package.json"] = JSON.stringify({ name: "p", exports: { ".": null } })),
       ),
-    ).toEqual(['package.json has no object `exports["."]` to copy the entry shape from.'])
+    ).toEqual([
+      'package.json has no object `exports["."]` to copy the entry shape from. Add a root export, then run the command again.',
+    ])
   })
   it("refuses a package with no object root export to copy the shape from", () => {
-    const message = 'package.json has no object `exports["."]` to copy the entry shape from.'
-    expect(problems("helpers", (f) => (f["package.json"] = JSON.stringify({ name: "p" })))).toEqual(
-      [message],
-    )
+    const message =
+      'package.json has no object `exports["."]` to copy the entry shape from. Add a root export, then run the command again.'
     expect(
-      problems(
+      getProblems("helpers", (f) => (f["package.json"] = JSON.stringify({ name: "p" }))),
+    ).toEqual([message])
+    expect(
+      getProblems(
         "helpers",
         (f) => (f["package.json"] = JSON.stringify({ name: "p", exports: { ".": "./i.js" } })),
       ),
     ).toEqual([message])
     expect(
-      problems(
+      getProblems(
         "helpers",
         (f) => (f["package.json"] = JSON.stringify({ name: "p", exports: { ".": ["./i.js"] } })),
       ),
@@ -314,40 +330,47 @@ describe("planAddExport -- refusals", () => {
       "typedoc.json",
       "knip.json",
     ]) {
-      expect(problems("helpers", (f) => delete f[file])).toEqual([
-        `${file} does not exist, and the new entry has to be added to it.`,
+      expect(getProblems("helpers", (f) => delete f[file])).toEqual([
+        `${file} does not exist, and the new entry has to be added to it. Create the file, then run the command again.`,
       ])
     }
   })
   it("refuses a bundler config with no entry object, or with several builds", () => {
-    expect(problems("helpers", (f) => (f["tsup.config.ts"] = "export default {}"))).toEqual([
-      "tsup.config.ts has no `entry: { ... }` object to add the new entry to.",
+    expect(getProblems("helpers", (f) => (f["tsup.config.ts"] = "export default {}"))).toEqual([
+      "tsup.config.ts has no `entry: { ... }` object to add the new entry to. Add one, then run the command again.",
     ])
     expect(
-      problems(
+      getProblems(
         "helpers",
         (f) => (f["tsup.config.ts"] = 'a({ entry: { a: "x" } })\nb({ entry: { b: "y" } })'),
       ),
     ).toEqual([
-      "tsup.config.ts has 2 `entry` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand.",
+      "tsup.config.ts has 2 `entry` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand. Add the entry to the right block yourself.",
     ])
   })
   it("refuses a shim list it cannot find", () => {
     expect(
-      problems("helpers", (f) => (f["scripts/emit-dts-shims.mjs"] = "const ENTRIES = 1")),
+      getProblems("helpers", (f) => (f["scripts/emit-dts-shims.mjs"] = "const ENTRIES = 1")),
     ).toEqual([
-      "scripts/emit-dts-shims.mjs has no `const ENTRIES = [ ... ]` list to add the new entry to.",
+      "scripts/emit-dts-shims.mjs has no `const ENTRIES = [ ... ]` list to add the new entry to. Add one, then run the command again.",
+    ])
+  })
+  it("refuses a list that a comment hides from the text search, saying how to fix it", () => {
+    expect(
+      getProblems("helpers", (f) => (f["knip.json"] = '{"entry": /* the entries */ ["a"]}')),
+    ).toEqual([
+      'knip.json has a `entry` list this recipe cannot find in the text to add "src/helpers/index.ts!" to. Move any comment out from between "entry": and its [, then run the recipe again.',
     ])
   })
   it("refuses documentation and dead-code lists that are not lists or not JSON", () => {
-    expect(problems("helpers", (f) => (f["typedoc.json"] = "{}"))).toEqual([
-      'typedoc.json has no `entryPoints` list to add "src/helpers/index.ts" to.',
+    expect(getProblems("helpers", (f) => (f["typedoc.json"] = "{}"))).toEqual([
+      'typedoc.json has no `entryPoints` list to add "src/helpers/index.ts" to. Add the list, then run the command again.',
     ])
-    expect(problems("helpers", (f) => (f["knip.json"] = '{"entry": "x"}'))).toEqual([
-      'knip.json has no `entry` list to add "src/helpers/index.ts!" to.',
+    expect(getProblems("helpers", (f) => (f["knip.json"] = '{"entry": "x"}'))).toEqual([
+      'knip.json has no `entry` list to add "src/helpers/index.ts!" to. Add the list, then run the command again.',
     ])
-    expect(problems("helpers", (f) => (f["typedoc.markdown.json"] = "{"))).toEqual([
-      "typedoc.markdown.json is not valid JSON, so the new entry cannot be added to it.",
+    expect(getProblems("helpers", (f) => (f["typedoc.markdown.json"] = "{"))).toEqual([
+      "typedoc.markdown.json is not valid JSON, so the new entry cannot be added to it. Fix its syntax, then run the command again.",
     ])
   })
   it("leaves a configuration that extends another alone, since it inherits the entry points", () => {
@@ -363,7 +386,7 @@ describe("planAddExport -- refusals", () => {
       '{\n  // entries\n  "entry": ["src/index.ts!", "scripts/*.mjs"] /* end */\n}\n'
     const result = plan("helpers", (f) => (f["knip.json"] = commented))
     expect(result.problems).toEqual([])
-    expect(written(result, "knip.json")).toBe(
+    expect(getWritten(result, "knip.json")).toBe(
       '{\n  // entries\n  "entry": ["src/index.ts!", "scripts/*.mjs", "src/helpers/index.ts!"] /* end */\n}\n',
     )
   })
@@ -372,7 +395,7 @@ describe("planAddExport -- refusals", () => {
       "helpers",
       (f) => (f["tsup.config.ts"] = 'defineConfig({ entry:\n    { index: "src/index.ts" } })'),
     )
-    expect(written(spaced, "tsup.config.ts")).toBe(
+    expect(getWritten(spaced, "tsup.config.ts")).toBe(
       'defineConfig({ entry: { index: "src/index.ts", helpers: "src/helpers/index.ts" } })',
     )
     const many = plan(
@@ -380,7 +403,7 @@ describe("planAddExport -- refusals", () => {
       (f) => (f["tsup.config.ts"] = 'a({ entry:  { a: "x" } })\nb({ entry:\n { b: "y" } })'),
     )
     expect(many.problems).toEqual([
-      "tsup.config.ts has 2 `entry` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand.",
+      "tsup.config.ts has 2 `entry` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand. Add the entry to the right block yourself.",
     ])
   })
   it("adds after a trailing comma or into an empty entry list without a stray comma", () => {
@@ -388,11 +411,11 @@ describe("planAddExport -- refusals", () => {
       "helpers",
       (f) => (f["tsup.config.ts"] = 'defineConfig({ entry: { index: "src/index.ts", } })'),
     )
-    expect(written(trailing, "tsup.config.ts")).toBe(
+    expect(getWritten(trailing, "tsup.config.ts")).toBe(
       'defineConfig({ entry: { index: "src/index.ts", helpers: "src/helpers/index.ts" } })',
     )
     const empty = plan("helpers", (f) => (f["tsup.config.ts"] = "defineConfig({ entry: {} })"))
-    expect(written(empty, "tsup.config.ts")).toBe(
+    expect(getWritten(empty, "tsup.config.ts")).toBe(
       'defineConfig({ entry: { helpers: "src/helpers/index.ts" } })',
     )
     const shims = plan(
@@ -401,20 +424,20 @@ describe("planAddExport -- refusals", () => {
         (f["scripts/emit-dts-shims.mjs"] =
           'const ENTRIES = [\n  { name: "index", dtsPath: "./i.js" },\n]\n'),
     )
-    expect(written(shims, "scripts/emit-dts-shims.mjs")).toBe(
+    expect(getWritten(shims, "scripts/emit-dts-shims.mjs")).toBe(
       'const ENTRIES = [{ name: "index", dtsPath: "./i.js" }, { name: "helpers", dtsPath: "./.dts/helpers/index.js" }]\n',
     )
     const emptyShims = plan(
       "helpers",
       (f) => (f["scripts/emit-dts-shims.mjs"] = "const ENTRIES = []\n"),
     )
-    expect(written(emptyShims, "scripts/emit-dts-shims.mjs")).toBe(
+    expect(getWritten(emptyShims, "scripts/emit-dts-shims.mjs")).toBe(
       'const ENTRIES = [{ name: "helpers", dtsPath: "./.dts/helpers/index.js" }]\n',
     )
   })
   it("starts a list that is empty", () => {
     const result = plan("helpers", (f) => (f["knip.json"] = '{ "entry": [] }'))
-    expect(written(result, "knip.json")).toBe('{ "entry": ["src/helpers/index.ts!"] }')
+    expect(getWritten(result, "knip.json")).toBe('{ "entry": ["src/helpers/index.ts!"] }')
   })
   it("reports every problem at once, and writes nothing", () => {
     const result = plan("helpers", (f) => {
@@ -439,19 +462,28 @@ describe("add (run)", () => {
   const seed = () => {
     for (const file of INPUTS) put(file, read(file))
   }
-  const git = (...args: string[]) =>
+  const getGit = (...args: string[]) =>
     spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
       cwd: dir,
       encoding: "utf8",
     })
-  const sink = () => {
+  const getSink = () => {
     const out: string[] = []
     const err: string[] = []
-    return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+    return {
+      out,
+      err,
+      io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+    }
   }
   const add = (args: string[], format?: (paths: string[]) => void) => {
-    const s = sink()
-    const code = run(args, dir, s.io, format === undefined ? { format: () => {} } : { format })
+    const s = getSink()
+    const code = run({
+      argv: args,
+      cwd: dir,
+      io: s.io,
+      hooks: format === undefined ? { format: () => {} } : { format },
+    })
     return { code, out: s.out.join(""), err: s.err.join("") }
   }
   const USAGE =
@@ -477,7 +509,7 @@ describe("add (run)", () => {
     const result = add(["export", "helpers"])
     expect(result.code).toBe(1)
     expect(result.err).toBe(
-      "[add] nothing was written:\n- tsup.config.ts has no `entry: { ... }` object to add the new entry to.\n",
+      "[add] nothing was written:\n- tsup.config.ts has no `entry: { ... }` object to add the new entry to. Add one, then run the command again.\n",
     )
     expect(existsSync(path.join(dir, "src/helpers/index.ts"))).toBe(false)
   })
@@ -551,9 +583,10 @@ describe("add (run)", () => {
   })
   it("refuses to run over uncommitted changes to a file it would edit", () => {
     seed()
-    git("init", "-q")
-    git("add", "-A")
-    git("commit", "-q", "-m", "seed")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("add", "-A")
+    getGit("commit", "-q", "-m", "seed")
     put("package.json", `${read("package.json")}\n`)
     const result = add(["export", "helpers"])
     expect(result.code).toBe(1)
@@ -564,9 +597,10 @@ describe("add (run)", () => {
   })
   it("runs over a clean tree, and over a directory that is not a git repository", () => {
     seed()
-    git("init", "-q")
-    git("add", "-A")
-    git("commit", "-q", "-m", "seed")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("add", "-A")
+    getGit("commit", "-q", "-m", "seed")
     expect(add(["export", "helpers"]).code).toBe(0)
     const plain = mkdtempSync(path.join(tmpdir(), "ipc-add-plain-"))
     try {
@@ -574,8 +608,10 @@ describe("add (run)", () => {
         mkdirSync(path.dirname(path.join(plain, file)), { recursive: true })
         writeFileSync(path.join(plain, file), read(file))
       }
-      const s = sink()
-      expect(run(["export", "helpers"], plain, s.io, { format: () => {} })).toBe(0)
+      const s = getSink()
+      expect(
+        run({ argv: ["export", "helpers"], cwd: plain, io: s.io, hooks: { format: () => {} } }),
+      ).toBe(0)
     } finally {
       rmSync(plain, { recursive: true, force: true })
     }
@@ -608,14 +644,15 @@ describe("add (run)", () => {
     put("tsup.config.ts", "export default {}")
     put("knip.json", "{}")
     expect(add(["export", "helpers"]).err).toBe(
-      '[add] nothing was written:\n- tsup.config.ts has no `entry: { ... }` object to add the new entry to.\n- knip.json has no `entry` list to add "src/helpers/index.ts!" to.\n',
+      '[add] nothing was written:\n- tsup.config.ts has no `entry: { ... }` object to add the new entry to. Add one, then run the command again.\n- knip.json has no `entry` list to add "src/helpers/index.ts!" to. Add the list, then run the command again.\n',
     )
   })
   it("lists several uncommitted files one per line", () => {
     seed()
-    git("init", "-q")
-    git("add", "-A")
-    git("commit", "-q", "-m", "seed")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("add", "-A")
+    getGit("commit", "-q", "-m", "seed")
     put("package.json", `${read("package.json")}\n`)
     put("knip.json", `${read("knip.json")}\n`)
     expect(add(["export", "helpers"]).err).toBe(
@@ -633,9 +670,14 @@ describe("add (run)", () => {
   it("formats with the package's own Prettier by default, naming exactly what it wrote", () => {
     seed()
     const calls: unknown[][] = []
-    const s = sink()
-    const code = run(["export", "helpers"], dir, s.io, {
-      spawn: (...args: unknown[]) => calls.push(args),
+    const s = getSink()
+    const code = run({
+      argv: ["export", "helpers"],
+      cwd: dir,
+      io: s.io,
+      hooks: {
+        spawn: (...args: unknown[]) => calls.push(args),
+      },
     })
     expect(code).toBe(0)
     expect(calls).toEqual([
@@ -662,7 +704,7 @@ describe("add (run)", () => {
 })
 
 describe("planAddCheck", () => {
-  const manifest = (extra: object = {}, indent: string | number = 2, tail = "\n") =>
+  const getManifest = (extra: object = {}, indent: string | number = 2, tail = "\n") =>
     `${JSON.stringify({ name: "p", version: "1.0.0", ...extra }, null, indent)}${tail}`
   const DEFAULTS = {
     child_process: [],
@@ -678,11 +720,11 @@ describe("planAddCheck", () => {
     ] as const) {
       const result = planAddCheck({
         name: "AmbientCapabilities",
-        packageJson: manifest({}, indent, tail),
+        packageJson: getManifest({}, indent, tail),
       })
       expect(result.problems).toEqual([])
       expect(result.text).toBe(
-        manifest(
+        getManifest(
           {
             "internal-package-contract": {
               checks: ["AmbientCapabilities"],
@@ -700,7 +742,7 @@ describe("planAddCheck", () => {
     table["Other"] = {}
     try {
       expect(planAddCheck({ name: "Nope", packageJson: "{}" }).problems).toEqual([
-        "unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart, Other.",
+        "unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart, UpdateFrames, Other.",
       ])
     } finally {
       delete table["Other"]
@@ -719,7 +761,7 @@ describe("planAddCheck", () => {
     }
     const result = planAddCheck({
       name: "AmbientCapabilities",
-      packageJson: manifest({ "internal-package-contract": own }),
+      packageJson: getManifest({ "internal-package-contract": own }),
     })
     expect(JSON.parse(result.text ?? "")["internal-package-contract"]).toEqual({
       copies: ["glob"],
@@ -728,7 +770,7 @@ describe("planAddCheck", () => {
     })
   })
   it("changes nothing when the check is already on", () => {
-    const text = manifest({ "internal-package-contract": { checks: ["AmbientCapabilities"] } })
+    const text = getManifest({ "internal-package-contract": { checks: ["AmbientCapabilities"] } })
     expect(planAddCheck({ name: "AmbientCapabilities", packageJson: text })).toEqual({
       problems: [],
       text,
@@ -738,23 +780,23 @@ describe("planAddCheck", () => {
   it("says what is wrong", () => {
     const plan = (name: string, packageJson: string | undefined) =>
       planAddCheck({ name, packageJson }).problems
-    expect(plan("Nope", manifest())).toEqual([
-      "unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart.",
+    expect(plan("Nope", getManifest())).toEqual([
+      "unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart, UpdateFrames.",
     ])
-    expect(plan("toString", manifest())).toHaveLength(1)
+    expect(plan("toString", getManifest())).toHaveLength(1)
     expect(plan("AmbientCapabilities", undefined)).toEqual(["package.json does not exist here."])
     expect(plan("AmbientCapabilities", "{")).toEqual(["package.json is not valid JSON."])
     for (const bad of [[], 3]) {
-      expect(plan("AmbientCapabilities", manifest({ "internal-package-contract": bad }))).toEqual([
-        '"internal-package-contract" in package.json must be an object.',
-      ])
+      expect(
+        plan("AmbientCapabilities", getManifest({ "internal-package-contract": bad })),
+      ).toEqual(['"internal-package-contract" in package.json must be an object.'])
     }
     expect(
-      plan("AmbientCapabilities", manifest({ "internal-package-contract": { checks: "x" } })),
+      plan("AmbientCapabilities", getManifest({ "internal-package-contract": { checks: "x" } })),
     ).toEqual(['"internal-package-contract"."checks" must be a list of check names.'])
   })
   it("turns on QuickStart with its name alone, since it reads no settings", () => {
-    const result = planAddCheck({ name: "QuickStart", packageJson: manifest({}) })
+    const result = planAddCheck({ name: "QuickStart", packageJson: getManifest({}) })
     expect(result.problems).toEqual([])
     expect(JSON.parse(result.text ?? "")["internal-package-contract"]).toEqual({
       checks: ["QuickStart"],
@@ -770,7 +812,7 @@ describe("add check (run)", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   const put = (text: string) => writeFileSync(path.join(dir, "package.json"), text)
   const read = () => readFileSync(path.join(dir, "package.json"), "utf8")
-  const git = (...args: string[]) =>
+  const getGit = (...args: string[]) =>
     spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
       cwd: dir,
       encoding: "utf8",
@@ -778,14 +820,14 @@ describe("add check (run)", () => {
   const add = (args: string[], formatted: string[][] = []) => {
     const out: string[] = []
     const err: string[] = []
-    const code = run(
-      args,
-      dir,
-      { out: (t) => out.push(t), err: (t) => err.push(t) },
-      {
+    const code = run({
+      argv: args,
+      cwd: dir,
+      io: { writeOut: (t) => out.push(t), writeError: (t) => err.push(t) },
+      hooks: {
         format: (paths) => formatted.push(paths),
       },
-    )
+    })
     return { code, out: out.join(""), err: err.join("") }
   }
   const USAGE =
@@ -807,7 +849,7 @@ describe("add check (run)", () => {
     })
     put("{}")
     expect(add(["check", "Nope"]).err).toBe(
-      "[add] nothing was written:\n- unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart.\n",
+      "[add] nothing was written:\n- unknown check: Nope. Available: AgentSkill, AmbientCapabilities, QuickStart, UpdateFrames.\n",
     )
     expect(read()).toBe("{}")
   })
@@ -843,21 +885,22 @@ describe("add check (run)", () => {
   })
   it("is not stopped by uncommitted changes to other files", () => {
     put("{}\n")
-    git("init", "-q")
-    git("add", ".")
-    git("commit", "-qm", "init")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("add", ".")
+    getGit("commit", "-qm", "init")
     writeFileSync(path.join(dir, "other.txt"), "x")
     expect(add(["check", "AmbientCapabilities"]).code).toBe(0)
   })
   it("formats with the package's own Prettier by default", () => {
     put("{}\n")
     const calls: unknown[][] = []
-    const code = run(
-      ["check", "AmbientCapabilities"],
-      dir,
-      { out: () => {}, err: () => {} },
-      { spawn: ((...args: unknown[]) => calls.push(args)) as never },
-    )
+    const code = run({
+      argv: ["check", "AmbientCapabilities"],
+      cwd: dir,
+      io: { writeOut: () => {}, writeError: () => {} },
+      hooks: { spawn: ((...args: unknown[]) => calls.push(args)) as never },
+    })
     expect(code).toBe(0)
     expect(calls).toEqual([
       [
@@ -869,9 +912,10 @@ describe("add check (run)", () => {
   })
   it("refuses when package.json has uncommitted changes", () => {
     put("{}\n")
-    git("init", "-q")
-    git("add", ".")
-    git("commit", "-qm", "init")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("add", ".")
+    getGit("commit", "-qm", "init")
     put('{ "name": "x" }\n')
     const result = add(["check", "AmbientCapabilities"])
     expect(result.code).toBe(1)

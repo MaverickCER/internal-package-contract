@@ -1,0 +1,5 @@
+---
+"@maverickcer/internal-package-contract": patch
+---
+
+The README is a short landing page. The long sections moved to one page each under `docs/`: costs, adoption, the check reference, exceptions, security, customizing, CI, release, benchmarks, mutation testing, generated regions, the landing page, legal considerations, optional checks, agent skills, shared files, the README layout and maintaining the standard. The text of each section is unchanged; only its place moved, so a link to a README anchor such as `#running-a-subset` leads to the page named in the README's Documentation list. `docs/quick-start.md` is one page from install to a first run. Every check has a generated page, `docs/checks/<Check>.md`, written from the doc comment at the top of its file in `checks/`, and `docs/checks.md` indexes them. `npm run docs:checks` writes the pages and `npm run docs:checks:check` compares them. A test fails when a page is stale, a check has no page, or a page has no inbound link. Consumers need no change.

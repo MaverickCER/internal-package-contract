@@ -1,5 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
- * `Prose`: no em-dash and no ` -- ` dash substitute in the prose the package writes.
+ * `Prose`: no em-dash and no ` -- ` dash substitute in the prose the package writes, no history word in its
+ * documents and no legal claim in any of its text.
  *
  * Reads, through `scripts/check-prose.mjs` and `scripts/prose.mjs`: every tracked Markdown file
  * outside code blocks, code spans and HTML comments. Also the comments in TypeScript and JavaScript
@@ -7,8 +10,11 @@
  * (ESLint's
  * `-- reason` syntax among them) are never read as prose.
  *
- * Fails on any such dash, listing the first 30 by `file:line`. Fails when the scan cannot list the
- * tracked files. Never warns.
+ * Fails on any such dash, listing every one by `file:line`. Fails on "no longer", "now", "still" or "before this"
+ * in a Markdown document (repo text states what is true of the package, not what changed; the `.changeset/` notes
+ * and the ASVS tables are not read for these), and on "certified", "compliant", "guarantees" or "verified by a
+ * third party" in any prose read, outside a negation ("not certified") or quotes. Fails when the scan cannot list the
+ * tracked files, and when it read 0 files. Never warns.
  *
  * Exceptions: none. Use a period, colon, semicolon, comma or parentheses instead.
  *
@@ -24,22 +30,25 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-prose.mjs")
-const MAX_LISTED = 30
-
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-prose.mjs")
 interface ProseReport {
   readonly ok: boolean
   readonly files?: number
   readonly findings?: readonly { readonly file: string; readonly line: number }[]
+  readonly words?: readonly {
+    readonly file: string
+    readonly line: number
+    readonly kind: "history" | "legal"
+  }[]
   readonly error?: string
 }
 
 /** @returns the `Prose` check. */
-export function proseCheck(): CheckDefinitionConfig {
+export function createProseCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<ProseReport>(result, "check-prose", "Prose:")
@@ -48,24 +57,53 @@ export function proseCheck(): CheckDefinitionConfig {
       if (!report.ok) {
         return {
           outcome: "fail",
-          rationale: `Prose: scan failed: ${report.error ?? "unknown error"}.`,
+          rationale: `Prose: scan failed: ${report.error ?? "unknown error"}. Fix that, then run the check again.`,
+        }
+      }
+      if ((report.files ?? 0) === 0) {
+        return {
+          outcome: "fail",
+          rationale:
+            "Prose: read 0 files, so no prose was checked. It reads the Markdown and code files git tracks; `git add` the package's files (a new repository tracks none), then run the check again.",
         }
       }
       const findings = report.findings ?? []
-      if (findings.length === 0) {
+      const words = report.words ?? []
+      if (findings.length === 0 && words.length === 0) {
         return {
           outcome: "pass",
-          rationale: `Prose: no em-dash or " -- " in the prose of ${String(report.files ?? 0)} file(s).`,
+          rationale: `Prose: no em-dash or " -- " in the prose of ${String(report.files)} file(s).`,
         }
       }
-      const listed = findings.slice(0, MAX_LISTED).map((f) => `- ${f.file}:${String(f.line)}`)
-      const more = findings.length - listed.length
+      const getSection = (head: string, lines: readonly string[]): string[] => [
+        head,
+        ...lines.map((line) => `- ${line}`),
+      ]
+      const getOfKind = (kind: "history" | "legal"): string[] =>
+        words.filter((w) => w.kind === kind).map((w) => `${w.file}:${String(w.line)}`)
+      const history = getOfKind("history")
+      const legal = getOfKind("legal")
       return {
         outcome: "fail",
         rationale: [
-          `Prose: ${String(findings.length)} line(s) use an em-dash or " -- " as punctuation. Use a period, colon, semicolon, comma or parentheses:`,
-          ...listed,
-          ...(more > 0 ? [`- ...and ${String(more)} more`] : []),
+          ...(findings.length === 0
+            ? []
+            : getSection(
+                `Prose: ${String(findings.length)} line(s) use an em-dash or " -- " as punctuation. Use a period, colon, semicolon, comma or parentheses:`,
+                findings.map((f) => `${f.file}:${String(f.line)}`),
+              )),
+          ...(history.length === 0
+            ? []
+            : getSection(
+                `Prose: ${String(history.length)} line(s) of documents say "no longer", "now", "still" or "before this". Write what is true of the package, not what changed or what holds for now:`,
+                history,
+              )),
+          ...(legal.length === 0
+            ? []
+            : getSection(
+                `Prose: ${String(legal.length)} line(s) say "certified", "compliant", "guarantees" or "verified by a third party". Write what the package checks or follows instead, such as "defaults follow <source>":`,
+                legal,
+              )),
         ].join("\n"),
       }
     },

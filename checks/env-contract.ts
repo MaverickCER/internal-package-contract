@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `EnvContract`: the environment variables and secrets the package depends on are documented and
  * current.
@@ -18,9 +20,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-env-contract.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-env-contract.mjs")
 
 interface EnvEnvelope {
   readonly ok: boolean
@@ -32,9 +34,9 @@ interface EnvEnvelope {
 }
 
 /** @returns the `EnvContract` check. */
-export function envContractCheck(): CheckDefinitionConfig {
+export function createEnvContractCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<EnvEnvelope>(result, "check-env-contract", "EnvContract:")
@@ -43,7 +45,7 @@ export function envContractCheck(): CheckDefinitionConfig {
       if (!report.ok) {
         return {
           outcome: "warn",
-          rationale: `EnvContract: the environment contract could not be read, so it was not checked: ${String(report.message)}`,
+          rationale: `EnvContract: the environment contract could not be read, so it was not checked: ${String(report.message)} Fix the schema file, then run \`internal-package-contract env\`.`,
         }
       }
       if (report.state === "absent") {

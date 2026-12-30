@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest"
  * in step, so an engine bump or a TypeScript bump cannot leave ADOPTION.md or the dependabot comment
  * describing the previous floor.
  */
-const root = path.resolve(import.meta.dirname, "..")
-const read = (file: string) => readFileSync(path.join(root, file), "utf8")
-const manifest = (file: string) =>
+const ROOT = path.resolve(import.meta.dirname, "..")
+const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8")
+const getManifest = (file: string) =>
   JSON.parse(read(file)) as {
     engines?: { node?: string }
     dependencies?: Record<string, string>
@@ -17,7 +17,7 @@ const manifest = (file: string) =>
   }
 
 /** The comment lines directly above the `typescript` ignore rule of a dependabot file. */
-function typescriptPinComment(file: string): string[] {
+function getTypescriptPinComment(file: string): string[] {
   const lines = read(file).split("\n")
   const rule = lines.findIndex((line) => line.trim() === '- dependency-name: "typescript"')
   expect(rule, `${file} has no typescript ignore rule`).toBeGreaterThan(0)
@@ -30,24 +30,24 @@ function typescriptPinComment(file: string): string[] {
 
 describe("the consumer template agrees with itself", () => {
   it("ADOPTION.md names the Node.js floor that the template package.json declares", () => {
-    const engine = manifest("template/package/package.json").engines?.node ?? ""
+    const engine = getManifest("template/package/package.json").engines?.node ?? ""
     const major = /^>=(\d+)\./.exec(engine)?.[1]
     expect(major, `engines.node "${engine}" is not ">=N.x.y"`).toBeDefined()
     expect(read("template/package/ADOPTION.md")).toContain(`- Node.js ${String(major)} or later`)
   })
 
   it("starts a new package on the TypeScript range this repository develops against", () => {
-    const template = manifest("template/package/package.json").devDependencies?.["typescript"]
+    const template = getManifest("template/package/package.json").devDependencies?.["typescript"]
     // Here TypeScript is a runtime dependency: the checks run its compiler API on consumers' sources.
-    const own = manifest("package.json").dependencies?.["typescript"]
+    const own = getManifest("package.json").dependencies?.["typescript"]
     expect(template).toBeDefined()
     expect(template).toBe(own)
   })
 
   it("explains the TypeScript 7 pin in the same words in the template and in this repository's dependabot file", () => {
-    const template = typescriptPinComment("template/dependabot.yml")
+    const template = getTypescriptPinComment("template/dependabot.yml")
     expect(template.length).toBeGreaterThan(0)
     expect(template.join(" ")).toContain("TypeScript 7 has no compiler API")
-    expect(typescriptPinComment(".github/dependabot.yml")).toEqual(template)
+    expect(getTypescriptPinComment(".github/dependabot.yml")).toEqual(template)
   })
 })

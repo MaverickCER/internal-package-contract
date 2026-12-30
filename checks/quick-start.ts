@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `QuickStart`: the README's first commands work against the tarball npm would publish.
  *
@@ -23,7 +25,7 @@
  */
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import { quickStart } from "repo-contract/presets"
-import { degraded } from "./environment-exceptions.js"
+import { judgeDegradation } from "./environment-exceptions.js"
 
 /** The codes Node.js and npm print when a host cannot be reached. */
 const NETWORK_ERROR = /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT)\b/
@@ -33,7 +35,9 @@ const NETWORK_ERROR = /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOU
  * @param input.cwd - The repository root; defaults to the working directory.
  * @returns the `QuickStart` check.
  */
-export function quickStartCheck(input: { readonly cwd?: string } = {}): CheckDefinitionConfig {
+export function createQuickStartCheck(
+  input: { readonly cwd?: string } = {},
+): CheckDefinitionConfig {
   const preset = quickStart()
   return {
     ...preset,
@@ -41,7 +45,7 @@ export function quickStartCheck(input: { readonly cwd?: string } = {}): CheckDef
       const verdict = await preset.policy(context)
       // The preset's failure text carries the failed command's last output, which holds npm's error code.
       if (verdict.outcome === "fail" && NETWORK_ERROR.test(verdict.rationale)) {
-        return degraded({
+        return judgeDegradation({
           check: "QuickStart",
           code: "network",
           rationale: `the quick start could not reach the network, so it was not judged. ${verdict.rationale}`,

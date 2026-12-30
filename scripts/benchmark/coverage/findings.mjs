@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The findings `BenchmarkCoverage` fails on, from a package's public functions and what its benchmarks cover.
 //
 // Only a function with more than one input is judged, and only when `notBenchmarked` does not name it. It is
@@ -17,7 +19,7 @@
  * @param {Record<string, string>} notBenchmarked - the functions the suites say they do not benchmark, and why.
  * @returns {{ kind: "unbenchmarked" | "unaccounted" | "stale", function: string, path?: string, message: string }[]}
  */
-export function coverageFindings(signatures, benchmarks, notBenchmarked) {
+export function getCoverageFindings(signatures, benchmarks, notBenchmarked) {
   const findings = []
   for (const [name, { paths, multiInput }] of signatures) {
     if (!multiInput || Object.hasOwn(notBenchmarked, name)) continue

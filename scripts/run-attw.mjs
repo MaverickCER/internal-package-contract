@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Runs @arethetypeswrong/cli for the `TypeResolution` check (see checks/arethetypeswrong.ts) with its
 // stdout redirected to reports/arethetypeswrong.json instead of a pipe. The policy reads that file; this
 // script only produces the evidence and passes attw's exit code through.
@@ -16,6 +18,7 @@
 // hoisted.
 
 import { sync as spawnSync } from "cross-spawn"
+import { getIsEntryPointName, getRefusal } from "./spawn-guards.mjs"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -61,7 +64,7 @@ function parseNpmPackFilename(stdout, stderr) {
       : []
   if (typeof entries[0]?.filename !== "string") {
     throw new Error(
-      `npm pack --json produced an unexpected shape.\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+      `npm pack --json produced an unexpected shape.\nstdout:\n${stdout}\nstderr:\n${stderr}\nRun \`npm pack --json\` by hand and fix what it reports.`,
     )
   }
 
@@ -72,29 +75,39 @@ function parseNpmPackFilename(stdout, stderr) {
 // any `schema/*` subpath are bare `*.schema.json` assets, not code/types
 // entrypoints. The legacy `node10` resolver in attw flags a raw-JSON subpath
 // export; that is a limit of the resolver, not a packaging defect.
-const excludeArg = process.argv.slice(2).find((a) => a.startsWith("--exclude="))
-const excludeEntrypoints = (excludeArg ? excludeArg.slice("--exclude=".length) : "schema")
+const EXCLUDE_ARG = process.argv.slice(2).find((a) => a.startsWith("--exclude="))
+const EXCLUDE_ENTRYPOINTS = (EXCLUDE_ARG ? EXCLUDE_ARG.slice("--exclude=".length) : "schema")
   .split(",")
   .filter(Boolean)
 
+const BAD_ENTRYPOINT = EXCLUDE_ENTRYPOINTS.find((name) => !getIsEntryPointName(name))
+if (BAD_ENTRYPOINT !== undefined) {
+  process.stderr.write(
+    `${getRefusal(`--exclude entry point ${JSON.stringify(BAD_ENTRYPOINT.slice(0, 60))}`, "Name entry points with letters, digits, `@`, `_`, `*`, `.`, `/` and `-`, separated by commas, as in --exclude=schema,schema/*.")}\n`,
+  )
+  process.exit(2)
+}
+
 mkdirSync("reports", { recursive: true })
-const packDir = mkdtempSync(path.join(tmpdir(), "ipc-attw-pack-"))
+const PACK_DIR = mkdtempSync(path.join(tmpdir(), "ipc-attw-pack-"))
 
 try {
   const pack = spawnSync(
     "npm",
-    ["pack", "--pack-destination", packDir, "--json", "--loglevel=silent", "--ignore-scripts"],
+    ["pack", "--pack-destination", PACK_DIR, "--json", "--loglevel=silent", "--ignore-scripts"],
     { encoding: "utf8" },
   )
   if (pack.error) throw pack.error
   if (pack.status !== 0) {
-    throw new Error(`npm pack failed (exit ${String(pack.status)}):\n${pack.stderr || pack.stdout}`)
+    throw new Error(
+      `npm pack failed (exit ${String(pack.status)}):\n${pack.stderr || pack.stdout}\nFix what npm reports, then run it again.`,
+    )
   }
 
-  const tarball = path.join(packDir, parseNpmPackFilename(pack.stdout, pack.stderr))
+  const tarball = path.join(PACK_DIR, parseNpmPackFilename(pack.stdout, pack.stderr))
 
   const attwArgs = [tarball, "--format", "json"]
-  for (const entrypoint of excludeEntrypoints) attwArgs.push("--exclude-entrypoints", entrypoint)
+  for (const entrypoint of EXCLUDE_ENTRYPOINTS) attwArgs.push("--exclude-entrypoints", entrypoint)
 
   const fd = openSync("reports/arethetypeswrong.json", "w")
   let result
@@ -110,5 +123,5 @@ try {
   // problems, and the policy reads them from the JSON report.
   process.exitCode = typeof result.status === "number" ? result.status : 1
 } finally {
-  rmSync(packDir, { recursive: true, force: true })
+  rmSync(PACK_DIR, { recursive: true, force: true })
 }

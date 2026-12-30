@@ -1,8 +1,8 @@
 # Exceptions
 
 A finding is excused only by a committed record that the owning check reads back every run. The run's exit
-code is pass or fail. Two checks warn by design and never fail (`GitHooks`, and `CodeRabbit` except on broken
-evidence). `EnvContract` warns on credential dates and fails only on a stale generated document. Nothing is allowed by a comment, a flag or a dismissed alert alone
+code is pass or fail. One check warns by design and never fails (`CodeRabbit`, except on broken evidence). `GitHooks` warns when
+the hooks are not installed and fails only on a `contract-queue.hooksPath` that cannot run. `EnvContract` warns on credential dates and fails only on a stale generated document. Nothing is allowed by a comment, a flag or a dismissed alert alone
 (`checks/exception-record.ts`; `test/exception-record.test.ts`).
 
 Three kinds of thing end up in a registry:
@@ -19,19 +19,19 @@ Every record is an object with an `id`, a `version` and a `justification`. The `
 record covers, so it survives unrelated edits and goes stale when the covered code changes. A `version: 2`
 record, the shape every new record takes, also carries the elements that make an exception auditable:
 
-| Field           | Answers                                                                                                                           |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `ruleBroken`    | Which rule of the standard is being broken?                                                                                       |
-| `attempted`     | What was tried first, and why did it not work?                                                                                    |
-| `constraint`    | What technical constraint forced the exception?                                                                                   |
-| `whyPreferable` | Why is the chosen outcome better than the alternatives?                                                                           |
-| `residualRisk`  | What risk remains, and who carries it?                                                                                            |
-| `revisitWhen`   | Under what condition must this record be reopened?                                                                                |
-| `expires`       | Required key: a `YYYY-MM-DD` date after which the record no longer counts, or `""` for none. Leaving the key out is a load error. |
+| Field           | Answers                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `ruleBroken`    | Which rule of the standard is being broken?                                                                                     |
+| `attempted`     | What was tried first, and why did it not work?                                                                                  |
+| `constraint`    | What technical constraint forced the exception?                                                                                 |
+| `whyPreferable` | Why is the chosen outcome better than the alternatives?                                                                         |
+| `residualRisk`  | What risk remains, and who carries it?                                                                                          |
+| `revisitWhen`   | Under what condition must this record be reopened?                                                                              |
+| `expires`       | Required key: a `YYYY-MM-DD` date after which the record does not count, or `""` for none. Leaving the key out is a load error. |
 
 A blank field is an incomplete record: the check that owns the registry fails and names what is missing
 (`test/environment-exceptions.test.ts`; `test/security-socket.test.ts`). A freshly scaffolded stub is all blanks
-on purpose. The legacy `version: 1` shape (only `justification`) is still read, so a registry can migrate record
+on purpose. The legacy `version: 1` shape (only `justification`) is read, so a registry can migrate record
 by record; `internal-package-contract exceptions` counts what is left. Two limits: `expires: ""` is accepted, so
 a record can be permanent, and the fields are required to be non-blank, not judged for quality.
 
@@ -90,7 +90,7 @@ link host throttles the link checker. These never pass silently, with one except
 for a private package, since nothing is published to score. The check records the degradation (it appears in
 `reports/contract/report.json` and in the step summary with its own class) and:
 
-- **locally** it is a `warn`, so a laptop without Chrome can still run the rest;
+- **locally** it is a `warn`, so a laptop without Chrome runs the rest;
 - **in CI** (`--strict`, the default when `CI` or `GITHUB_ACTIONS` is set) it **fails**, unless
   `environment.json` excuses it. The excuse is a complete record `environment:<Check>:<code>` saying why that is
   acceptable there (`checks/environment-exceptions.ts`; `scripts/contract-run.mjs`).
@@ -98,17 +98,22 @@ for a private package, since nothing is published to score. The check records th
 The codes in use:
 
 - `Accessibility:no-chrome`, `Accessibility:no-site`
+- `BehaviorChanges:no-base` (the clone does not hold the base branch)
 - `BranchProtection:gh-unavailable`
 - `Commits:no-base`, `Commits:pre-adoption`
 - `CodeRabbit:not-applicable` (CI), `CodeRabbit:unavailable` (no CLI)
 - `PackedConsumer:install` (the packed tarball could not be installed into a scratch project)
 - `QuickStart:network` (a command of the README's quick start failed with a network error code)
 - `SecuritySocket:no-key` (no Socket API token; `init` writes this record with a 90-day expiry)
+- `UpdateFrames:lookup` (the npm registry could not say when a shipped dependency's releases came out)
 - `CodeScanning:not-enabled` and `CodeScanning:no-remote`
 - `DocsLinks:<url>` for each external link that could not be reached
+- `<Check>:timeout` for a check stopped at its time limit, one of `BranchProtection`, `CodeScanning`, `DocsLinks`,
+  `GithubActions`, `PackedConsumer`, `SecurityDeps`, `SecurityDevDeps`, `SecuritySocket`, `SiblingRanges` and
+  `UpdateFrames`
 
-The warn names the exact id to add. This list is prose: no test checks that every `degraded()`
-call site uses a code listed here.
+The warn names the exact id to add. `test/degradations.test.ts` keeps this list equal to the codes the checks
+pass to `judgeDegradation()`, and runs each one with no record: it fails a `--strict` run and only warns outside one.
 
 ## Who approves, and how
 

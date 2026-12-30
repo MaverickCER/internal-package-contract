@@ -2,8 +2,8 @@ import { readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-const hooks = path.resolve(import.meta.dirname, "../hooks")
-const read = (name: string): string => readFileSync(path.join(hooks, name), "utf8")
+const HOOKS = path.resolve(import.meta.dirname, "../hooks")
+const read = (name: string): string => readFileSync(path.join(HOOKS, name), "utf8")
 
 describe("bundled git hooks", () => {
   it("runs the contract the change can reach before a commit, slow analyses included", () => {
@@ -32,7 +32,7 @@ describe("bundled git hooks", () => {
   })
   it.skipIf(process.platform === "win32")("are executable", () => {
     for (const name of ["pre-commit", "pre-push", "commit-msg"]) {
-      expect(statSync(path.join(hooks, name)).mode & 0o111, name).not.toBe(0)
+      expect(statSync(path.join(HOOKS, name)).mode & 0o111, name).not.toBe(0)
     }
   })
 })

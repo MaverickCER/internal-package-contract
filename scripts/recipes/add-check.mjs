@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The `add check <Name>` recipe: turns on an optional check (see checks/optional.ts) by naming it
 // in package.json under "internal-package-contract". It writes out the settings the check reads, so
 // they can be seen and changed. Pure: it takes the file's text and returns the new text, or what is

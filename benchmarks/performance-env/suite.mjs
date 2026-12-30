@@ -11,31 +11,31 @@ import { defineSuite } from "../../scripts/benchmark/kit/index.mjs"
 import { inspectEnv, SCHEMA_PATH, syncRotationIssue } from "../../scripts/env/run.mjs"
 
 register()
-const { envContractCheck } = await import("../../checks/env-contract.ts")
+const { createEnvContractCheck } = await import("../../checks/env-contract.ts")
 
 const SLOW = { warmupIterations: 1, minIterations: 3, maxIterations: 8, targetDurationMs: 1500 }
-const scratch = mkdtempSync(path.join(tmpdir(), "ipc-env-bench-"))
-const made = new Map()
+const SCRATCH = mkdtempSync(path.join(tmpdir(), "ipc-env-bench-"))
+const MADE = new Map()
 
 /** A contract of `n` documented variables, written once per size and shared by every sample. */
-function project(n) {
-  if (!made.has(n)) {
-    const dir = path.join(scratch, String(n))
+function getProject(n) {
+  if (!MADE.has(n)) {
+    const dir = path.join(SCRATCH, String(n))
     mkdirSync(path.join(dir, "ci"), { recursive: true })
     const names = Array.from({ length: n }, (_, i) => `VARIABLE_${String(i).padStart(5, "0")}`)
     writeFileSync(
       path.join(dir, SCHEMA_PATH),
       [
-        'import { createEnv, documentEnv } from "internal-package-contract/env-cap"',
+        'import { createEnv, documentEnv } from "@maverickcer/internal-package-contract/env-cap"',
         "const accept = (): true => true",
         `const schema = { ${names.map((name) => `${name}: { default: "", validator: accept }`).join(", ")} }`,
         'export const ciEnv = createEnv(schema, { name: "ci" })',
         `documentEnv(schema, { category: "CI", variables: { ${names.map((name) => `${name}: { description: "Variable ${name}.", owner: "maintainers", refreshInstructions: "Replace the secret.", sensitivity: "secret", expiresAt: "2999-01-01" }`).join(", ")} } })`,
       ].join("\n"),
     )
-    made.set(n, dir)
+    MADE.set(n, dir)
   }
-  return made.get(n)
+  return MADE.get(n)
 }
 
 const VARIABLES = {
@@ -63,7 +63,7 @@ const RUNTIME = {
   description: "Measured on Node only.",
 }
 
-const findings = (n) =>
+const getFindings = (n) =>
   Array.from({ length: n }, (_, i) => ({
     severity: "warning",
     code: i % 2 === 0 ? "EXPIRING_SOON" : "EXPIRED",
@@ -71,7 +71,7 @@ const findings = (n) =>
   }))
 
 export default defineSuite({
-  package: { name: "internal-package-contract" },
+  package: { name: "@maverickcer/internal-package-contract" },
   workload: {
     unit: "variable",
     description:
@@ -85,14 +85,14 @@ export default defineSuite({
     baseline: {
       description: "Read the contract file as text -- no package.",
       sampling: SLOW,
-      setup: (n) => ({ dir: project(n) }),
+      setup: (n) => ({ dir: getProject(n) }),
       run: ({ dir }) => readFileSync(path.join(dir, SCHEMA_PATH), "utf8").length,
     },
     withPackage: {
       description:
         "`inspectEnv` parses the contract, collects what is expiring and decides whether the document is current.",
       sampling: SLOW,
-      setup: (n) => ({ dir: project(n) }),
+      setup: (n) => ({ dir: getProject(n) }),
       run: ({ dir }) => inspectEnv({ cwd: dir }),
     },
     variables: [VARIABLES, SHAPE, DISK, RUNTIME],
@@ -103,14 +103,14 @@ export default defineSuite({
       name: "inspectEnv",
       why: "Runs once per contract run that includes the EnvContract check, and once per `env` and `doctor` call, so a package pays it on every run.",
       poorPerformanceMeans:
-        "Every contract run and every `doctor` would wait longer for the same verdict as the contract grows; a super-linear parse would make a large contract the slowest check.",
+        "Every contract run and every `doctor` would wait longer for the same verdict as the contract grows. A super-linear parse would make a large contract the slowest check.",
       expectedComplexity: "linear",
       complexityReason:
-        "env-cap parses the file once and renders one entry per variable, and the formatter makes one pass over the text, so cost is proportional to the number of variables.",
+        "env-cap parses the file once and renders one entry per variable. The formatter makes one pass over the text. So cost is proportional to the number of variables.",
       variables: [VARIABLES, SHAPE, DISK, RUNTIME],
       inEndToEnd: { callsPerOperation: 1, description: "Once per contract run." },
       sampling: SLOW,
-      setup: (n) => ({ dir: project(n) }),
+      setup: (n) => ({ dir: getProject(n) }),
       run: ({ dir }) => inspectEnv({ cwd: dir }),
     },
     {
@@ -142,7 +142,7 @@ export default defineSuite({
         description: "Not part of a contract run; it runs weekly in its own workflow.",
       },
       sampling: SLOW,
-      setup: (n) => ({ report: { findings: findings(n) } }),
+      setup: (n) => ({ report: { findings: getFindings(n) } }),
       run: ({ report }) => syncRotationIssue(report, () => ({ status: 0, stdout: "" })),
     },
     {
@@ -167,7 +167,7 @@ export default defineSuite({
       },
       sampling: SLOW,
       setup: (n) => ({
-        policy: envContractCheck().policy,
+        policy: createEnvContractCheck().policy,
         context: {
           result: {
             command: "node",
@@ -183,7 +183,13 @@ export default defineSuite({
             output: {
               format: "json",
               success: true,
-              value: { ok: true, state: "present", contracts: 1, findings: findings(n), stale: [] },
+              value: {
+                ok: true,
+                state: "present",
+                contracts: 1,
+                findings: getFindings(n),
+                stale: [],
+              },
             },
           },
         },

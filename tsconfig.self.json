@@ -21,9 +21,14 @@
     "ci/**/*.ts",
     "repo-contract.config.ts",
     "vitest.config.ts",
+    "vitest.release.config.ts",
+    "vitest.tools.config.ts",
     "checks/**/*.ts",
     "scripts/**/*.ts",
     "runtime/**/*.ts",
+    "security/**/*.ts",
     "test/**/*.ts"
-  ]
+  ],
+  // The lint fixture is code the lint rules must reject, so it is read by ESLint's own project, not this one.
+  "exclude": ["node_modules", "test/fixtures/lint-typed"]
 }

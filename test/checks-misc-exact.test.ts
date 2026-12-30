@@ -3,12 +3,12 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createBranchProtection } from "../checks/branch-protection.js"
-import { codeScanning } from "../checks/code-scanning.js"
-import { commits } from "../checks/commits.js"
-import { docsLinks } from "../checks/docs-links.js"
+import { createCodeScanningCheck } from "../checks/code-scanning.js"
+import { createCommitsCheck } from "../checks/commits.js"
+import { DOCS_LINKS_CHECK } from "../checks/docs-links.js"
 import { ENVIRONMENT_EXCEPTION_SCHEMA } from "../checks/environment-exceptions.js"
-import { isExpired, validateExceptionRegistry } from "../checks/exception-record.js"
-import { packageRoot } from "../checks/shared.js"
+import { getIsExpired, validateExceptionRegistry } from "../checks/exception-record.js"
+import { PACKAGE_ROOT } from "../checks/shared.js"
 import { COMPLETE_V2, makeContext, makeJsonResult, makeResult } from "./support.js"
 
 let cwd: string
@@ -26,16 +26,16 @@ describe("createBranchProtection()", () => {
     const check = createBranchProtection()
     expect(check.run).toEqual([
       "node",
-      path.join(packageRoot, "scripts", "check-branch-protection.mjs"),
+      path.join(PACKAGE_ROOT, "scripts", "check-branch-protection.mjs"),
     ])
     expect(check.output).toEqual({ format: "json" })
   })
 })
 
-describe("codeScanning() when the alerts could not be read", () => {
-  const failure = async (kind: string | undefined, message?: string) =>
+describe("createCodeScanningCheck() when the alerts could not be read", () => {
+  const getFailure = async (kind: string | undefined, message?: string) =>
     (
-      await codeScanning().policy(
+      await createCodeScanningCheck().policy(
         makeContext(
           makeJsonResult({ ok: false, message, data: kind === undefined ? undefined : { kind } }),
         ),
@@ -49,7 +49,7 @@ describe("codeScanning() when the alerts could not be read", () => {
     ].join("\n")
 
   it("tells a run with no token how to give it one", async () => {
-    expect(await failure("no-token")).toBe(
+    expect(await getFailure("no-token")).toBe(
       wrap([
         "In the contract workflow job add `permissions: { contents: read, security-events: read }`.",
         "Pass the token to the step that runs the contract: `env: { GH_TOKEN: ${{ github.token }} }`.",
@@ -58,35 +58,35 @@ describe("codeScanning() when the alerts could not be read", () => {
   })
 
   it("passes on what GitHub said about a list too long to read, or a stock sentence", async () => {
-    expect(await failure("truncated", "There are 3000 alerts.")).toBe(
+    expect(await getFailure("truncated", "There are 3000 alerts.")).toBe(
       wrap(["There are 3000 alerts.", "Triage the open alerts on GitHub first."]),
     )
-    expect(await failure("truncated")).toBe(
+    expect(await getFailure("truncated")).toBe(
       wrap([
         "The alert list is too long to read in full.",
         "Triage the open alerts on GitHub first.",
       ]),
     )
-    expect(await failure("truncated", "")).toBe(
+    expect(await getFailure("truncated", "")).toBe(
       wrap(["", "Triage the open alerts on GitHub first."]),
     )
   })
 
   it("gives the steps for each way the CLI can be unavailable", async () => {
-    expect(await failure("gh-not-installed")).toBe(
+    expect(await getFailure("gh-not-installed")).toBe(
       wrap([
         "Install the GitHub CLI: https://cli.github.com (macOS: `brew install gh`).",
         "Sign in: `gh auth login`.",
         "Allow it to read code scanning: `gh auth refresh -s security_events`.",
       ]),
     )
-    expect(await failure("not-authenticated")).toBe(
+    expect(await getFailure("not-authenticated")).toBe(
       wrap([
         "Sign in: `gh auth login`.",
         "Allow it to read code scanning: `gh auth refresh -s security_events`.",
       ]),
     )
-    expect(await failure("no-access")).toBe(
+    expect(await getFailure("no-access")).toBe(
       wrap([
         "Your gh login cannot read this repository's code-scanning alerts.",
         "Allow it: `gh auth refresh -s security_events`, and use an account with access to the repository.",
@@ -95,22 +95,26 @@ describe("codeScanning() when the alerts could not be read", () => {
   })
 
   it("says GitHub's answer could not be read for anything else, with its message if any", async () => {
-    expect(await failure("other", "boom")).toBe(wrap(["GitHub's answer could not be read: boom"]))
-    expect(await failure(undefined, "boom")).toBe(wrap(["GitHub's answer could not be read: boom"]))
-    expect(await failure(undefined)).toBe(wrap(["GitHub's answer could not be read."]))
-    expect(await failure("other", "")).toBe(wrap(["GitHub's answer could not be read."]))
+    expect(await getFailure("other", "boom")).toBe(
+      wrap(["GitHub's answer could not be read: boom"]),
+    )
+    expect(await getFailure(undefined, "boom")).toBe(
+      wrap(["GitHub's answer could not be read: boom"]),
+    )
+    expect(await getFailure(undefined)).toBe(wrap(["GitHub's answer could not be read."]))
+    expect(await getFailure("other", "")).toBe(wrap(["GitHub's answer could not be read."]))
   })
 })
 
-describe("isExpired()", () => {
+describe("getIsExpired()", () => {
   const now = new Date("2026-10-02T12:00:00Z")
 
   it("is true only for a valid date before today", () => {
-    expect(isExpired("2026-10-01", now)).toBe(true)
-    expect(isExpired("2020-01-01", now)).toBe(true)
-    expect(isExpired("2026-10-02", now)).toBe(false)
-    expect(isExpired("2026-10-03", now)).toBe(false)
-    expect(isExpired("2099-01-01", now)).toBe(false)
+    expect(getIsExpired("2026-10-01", now)).toBe(true)
+    expect(getIsExpired("2020-01-01", now)).toBe(true)
+    expect(getIsExpired("2026-10-02", now)).toBe(false)
+    expect(getIsExpired("2026-10-03", now)).toBe(false)
+    expect(getIsExpired("2099-01-01", now)).toBe(false)
   })
 
   it("is false for an empty or malformed date, which would otherwise compare as text", () => {
@@ -126,13 +130,13 @@ describe("isExpired()", () => {
       "abc",
       " 2026-10-01",
     ]) {
-      expect(isExpired(bad, now), bad).toBe(false)
+      expect(getIsExpired(bad, now), bad).toBe(false)
     }
   })
 
   it("defaults to the real clock", () => {
-    expect(isExpired("2000-01-01")).toBe(true)
-    expect(isExpired("2999-01-01")).toBe(false)
+    expect(getIsExpired("2000-01-01")).toBe(true)
+    expect(getIsExpired("2999-01-01")).toBe(false)
   })
 })
 
@@ -166,8 +170,8 @@ describe("version 2 record validation", () => {
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("valid")
     expect(result.errors).toEqual([
-      "exceptions[0].constraint must be a string (a version 2 record carries it).",
-      "exceptions[0].residualRisk must be a string (a version 2 record carries it).",
+      "exceptions[0].constraint must be a string (a version 2 record carries it). Set it to a string.",
+      "exceptions[0].residualRisk must be a string (a version 2 record carries it). Set it to a string.",
     ])
   })
 
@@ -176,7 +180,7 @@ describe("version 2 record validation", () => {
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("valid")
     expect(result.errors).toEqual([
-      "exceptions[0].constraint must be a string (a version 2 record carries it).",
+      "exceptions[0].constraint must be a string (a version 2 record carries it). Set it to a string.",
     ])
   })
 
@@ -191,7 +195,7 @@ describe("version 2 record validation", () => {
       expect(result.ok, String(bad)).toBe(false)
       if (result.ok) throw new Error("valid")
       expect(result.errors).toEqual([
-        `exceptions[0].expires must be "" or a YYYY-MM-DD date (got ${shown}).`,
+        `exceptions[0].expires must be "" or a YYYY-MM-DD date (got ${shown}). Set it to one of those.`,
       ])
     }
     const asArray = validate(record({ expires: ["2030-01-01"] }))
@@ -200,16 +204,16 @@ describe("version 2 record validation", () => {
     expect(withBadField.ok).toBe(false)
     if (withBadField.ok) throw new Error("valid")
     expect(withBadField.errors).toEqual([
-      'exceptions[0].expires must be "" or a YYYY-MM-DD date (got "soon").',
+      'exceptions[0].expires must be "" or a YYYY-MM-DD date (got "soon"). Set it to one of those.',
     ])
     expect(validate(record({ expires: "" })).ok).toBe(true)
     expect(validate(record({ expires: "2030-01-01" })).ok).toBe(true)
   })
 })
 
-describe("commits() with no base to lint against", () => {
+describe("createCommitsCheck() with no base to lint against", () => {
   it("records it as a degradation that a record under environment:Commits:no-base accepts", async () => {
-    const result = await commits().policy(
+    const result = await createCommitsCheck().policy(
       makeContext(makeResult({ exitCode: 1, stderr: "fatal: bad revision 'origin/main..HEAD'" })),
     )
     expect(result.outcome).toBe("warn")
@@ -221,7 +225,7 @@ describe("commits() with no base to lint against", () => {
   })
 })
 
-describe("docsLinks() with unreachable external links", () => {
+describe("DOCS_LINKS_CHECK() with unreachable external links", () => {
   it("lists every distinct URL once, comma separated, with their number", async () => {
     writeFileSync(path.join(cwd, "README.md"), "# hi")
     mkdirSync(path.join(cwd, "docs"), { recursive: true })
@@ -230,7 +234,7 @@ describe("docsLinks() with unreachable external links", () => {
       { url: "https://b.example/y", state: "BROKEN", status: 500 },
       { url: "https://a.example/x", state: "BROKEN", status: 404 },
     ]
-    const result = await docsLinks.policy(
+    const result = await DOCS_LINKS_CHECK.policy(
       makeContext(makeJsonResult({ ok: true, value: { links } })),
     )
     expect(result.outcome).toBe("warn")

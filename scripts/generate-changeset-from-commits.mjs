@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Gives every releasable commit on `main` since the last release a changeset: the hand-written one its own pull
 // request added, or one generated here. `changeset version` then never runs with a silent "no changeset needed"
 // gap. A commit is releasable when its Conventional Commit type changes what a user gets (`feat`, `fix`, `perf`,
@@ -20,9 +22,10 @@
 // pending changesets is recorded in `.changeset/.release-bump.json`, which the workflow reads.
 
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
+import { writeFileAtomic } from "./write-file-atomic.mjs"
+import { getIsEntryPoint } from "./entry-point.mjs"
 
 const RECORD_SEP = "\x1e"
 const FIELD_SEP = "\x1f"
@@ -37,7 +40,7 @@ const SEVERITIES_HIGHEST_FIRST = ["major", "minor", "patch"]
 /** The repository being processed; set by {@link generateChangesets} so the script is testable in-process. */
 let root = process.cwd()
 
-function git(args) {
+function getGit(args) {
   return execFileSync("git", args, { encoding: "utf8", cwd: root })
 }
 
@@ -48,7 +51,7 @@ function readPackage() {
 // A squash merge (this workflow's own auto-merge step uses `gh pr merge --squash`)
 // appends " (#123)" to the PR title when it becomes the commit subject on main:
 // matching by prefix, not exact equality, is what actually finds these commits.
-function isReleaseCommitSubject(subject) {
+function getIsReleaseCommitSubject(subject) {
   return subject === "chore: version packages" || subject.startsWith("chore: version packages (#")
 }
 
@@ -61,18 +64,18 @@ function isReleaseCommitSubject(subject) {
  * publish run back into another version-bump run.
  */
 function findRange() {
-  const headSubject = git(["log", "-1", "--format=%s"]).trim()
-  if (isReleaseCommitSubject(headSubject)) {
+  const headSubject = getGit(["log", "-1", "--format=%s"]).trim()
+  if (getIsReleaseCommitSubject(headSubject)) {
     return { skip: true }
   }
 
-  const history = git(["log", "--format=%H" + FIELD_SEP + "%s", "HEAD"])
+  const history = getGit(["log", "--format=%H" + FIELD_SEP + "%s", "HEAD"])
     .split("\n")
     .filter(Boolean)
     .map((line) => line.split(FIELD_SEP))
 
   for (let i = 1; i < history.length; i++) {
-    if (isReleaseCommitSubject(history[i][1])) {
+    if (getIsReleaseCommitSubject(history[i][1])) {
       return { anchor: history[i][0] }
     }
   }
@@ -81,22 +84,30 @@ function findRange() {
   // was adopted here. Anchor on whichever commit added .changeset/config.json
   // so history predating this mechanism (already versioned some other way,
   // e.g. release-please) is never retroactively re-bumped.
-  const adoptionLog = git(["log", "--diff-filter=A", "--format=%H", "--", ".changeset/config.json"])
+  const adoptionLog = getGit([
+    "log",
+    "--diff-filter=A",
+    "--format=%H",
+    "--",
+    ".changeset/config.json",
+  ])
     .split("\n")
     .filter(Boolean)
   // The first commit to have added it is the last one listed; none at all leaves no anchor.
   return { anchor: adoptionLog.at(-1) }
 }
 
-function changedFiles(sha) {
-  return git(["diff-tree", "--no-commit-id", "--name-only", "-r", sha]).split("\n").filter(Boolean)
+function getChangedFiles(sha) {
+  return getGit(["diff-tree", "--no-commit-id", "--name-only", "-r", sha])
+    .split("\n")
+    .filter(Boolean)
 }
 
-function isExempt(files) {
+function getIsExempt(files) {
   return files.every((file) => EXEMPT_PATH_PREFIXES.some((prefix) => file.startsWith(prefix)))
 }
 
-function alreadyCovered(files) {
+function getAlreadyCovered(files) {
   return files.some((file) => /^\.changeset\/.*\.md$/.test(file) && !file.endsWith("README.md"))
 }
 
@@ -134,7 +145,8 @@ export function bumpFor(
   { author = "", preOne = false } = {},
 ) {
   const optIn = OPT_IN.exec(body)?.[1]
-  if (optIn) return optIn
+  // The trailer is read without regard to case; the bump a changeset takes is lowercase.
+  if (optIn) return optIn.toLowerCase()
   if (BOT_AUTHOR.test(author)) return null
   const { type, breaking } = parseSubject(subject)
   if (breaking || /BREAKING CHANGE:/.test(body)) return preOne ? "minor" : "major"
@@ -145,7 +157,7 @@ export function bumpFor(
 
 function listCommits(range) {
   const revRange = range.anchor ? `${range.anchor}..HEAD` : "HEAD"
-  const raw = git([
+  const raw = getGit([
     "log",
     "--no-merges",
     "--reverse",
@@ -167,12 +179,12 @@ function writeChangeset(pkgName, sha, bump, subject) {
   mkdirSync(dir, { recursive: true })
   const name = `auto-${sha.slice(0, 12)}.md`
   const content = `---\n"${pkgName}": ${bump}\n---\n\n${subject}\n`
-  writeFileSync(path.join(dir, name), content)
+  writeFileAtomic(path.join(dir, name), content)
   // Always forward slashes: this is a repository-relative path that is logged and returned.
   return path.posix.join(".changeset", name)
 }
 
-function highestSeverityAcrossChangesets() {
+function getHighestSeverityAcrossChangesets() {
   const dir = path.join(root, ".changeset")
   if (!existsSync(dir)) return null
   const files = readdirSync(dir).filter((f) => f.endsWith(".md") && f.toLowerCase() !== "readme.md")
@@ -190,7 +202,7 @@ function highestSeverityAcrossChangesets() {
 }
 
 /** Whether the package is still below 1.0.0, where bumps are deflated. */
-export function isPreOne(version) {
+export function getIsPreOne(version) {
   return Number.parseInt(String(version).split(".")[0], 10) < 1
 }
 
@@ -202,10 +214,10 @@ export function isPreOne(version) {
  */
 export function generateChangesets(cwd = process.cwd(), log = console.log) {
   root = cwd
-  return main(log)
+  return runMain(log)
 }
 
-function main(log) {
+function runMain(log) {
   const range = findRange()
   if (range.skip) {
     log("HEAD is the release commit itself; nothing to generate.")
@@ -214,15 +226,15 @@ function main(log) {
 
   const pkg = readPackage()
   const pkgName = pkg.name
-  const preOne = isPreOne(pkg.version)
+  const preOne = getIsPreOne(pkg.version)
   const commits = listCommits(range)
   const files = []
 
   for (const { sha, author, subject, body } of commits) {
     // A commit with no changed files is exempt too: `every` over nothing is true.
-    const changed = changedFiles(sha)
-    if (isExempt(changed)) continue
-    if (alreadyCovered(changed)) continue
+    const changed = getChangedFiles(sha)
+    if (getIsExempt(changed)) continue
+    if (getAlreadyCovered(changed)) continue
 
     const bump = bumpFor(subject, body, { author, preOne })
     if (bump === null) {
@@ -239,9 +251,9 @@ function main(log) {
   )
   if (preOne) log("Below 1.0.0: breaking changes bump minor, features bump patch.")
 
-  const overallBump = highestSeverityAcrossChangesets()
+  const overallBump = getHighestSeverityAcrossChangesets()
   if (overallBump) {
-    writeFileSync(
+    writeFileAtomic(
       path.join(root, ".changeset", ".release-bump.json"),
       `{ "bump": "${overallBump}" }\n`,
     )
@@ -252,7 +264,7 @@ function main(log) {
 
 // Run only as a script, so the bump rules above can be imported and tested.
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, LogicalOperator, MethodExpression: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (getIsEntryPoint(import.meta.url)) {
   generateChangesets()
 }
 // Stryker restore BlockStatement, ConditionalExpression, CallExpression, LogicalOperator, MethodExpression

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a consumer's contract run needs on disk before any check looks at it.
 //
 // The docs link to the benchmark history page (`docs/benchmarks/`). That page is generated from the
@@ -18,7 +20,7 @@ export const BENCHMARK_PAGE_SCRIPT = "docs:benchmarks"
  * @param {string} cwd - the repository root.
  * @returns {boolean} whether its `package.json` defines the benchmark page script.
  */
-export function definesBenchmarkPage(cwd) {
+export function getDefinesBenchmarkPage(cwd) {
   const file = path.join(cwd, "package.json")
   if (!existsSync(file)) return false
   const scripts = JSON.parse(readFileSync(file).toString()).scripts
@@ -46,7 +48,7 @@ export function prepare({
   out,
   spawn = (command, args, where) => spawnSync(command, args, spawnOptions(where)).status,
 }) {
-  if (!definesBenchmarkPage(cwd)) return
+  if (!getDefinesBenchmarkPage(cwd)) return
   out.write(`[contract] npm run ${BENCHMARK_PAGE_SCRIPT} (the benchmark page the docs link to)\n`)
   if (spawn("npm", ["run", "--silent", BENCHMARK_PAGE_SCRIPT], cwd) !== 0) {
     throw new Error(

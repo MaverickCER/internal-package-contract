@@ -4,7 +4,7 @@ What does adopting this package add to latency, CPU, memory and compute spend, a
 
 ## What adopting this package costs
 
-For a typical workload of **80 items** per operation, routing the work through `demo` adds **1.00 ms** per operation compared with a bare-minimum baseline (**100% of the baseline**). Overall, it grows O(1) with workload size (measured exponent 0.00). At list prices that is on the order of **~$0.001 – $0.01 per million operations** of compute.
+For a typical workload of **80 items** per operation, routing the work through `demo` adds **1.00 ms** per operation. Against a bare-minimum baseline, that is **100% of the baseline**. Overall, it grows O(1) with workload size (measured exponent 0.00). At list prices that is on the order of **~$0.001 – $0.01 per million operations** of compute.
 
 > The relative figure and the growth class are the steadier ones. Both come from the same run, so they depend far less on the machine than a time does. Runtime behaviour and contention on the runner still move them. The growth class is an empirical fit to the sizes tested, not a proof of asymptotic complexity. Dollar figures are **order-of-magnitude** estimates from published list prices on shared hardware (see _Cost model_ below). They show scale, not a budget.
 
@@ -57,9 +57,9 @@ Every function the package exposes is measured on its own across the full size l
 
 > **Could not be determined.** The big-O of these could not be measured, so they are not checked against their documentation:
 >
-> - `scan (one)` (varying item): only 1 item size gave a usable measurement and a growth rate needs at least 2; lost: n40 failed; n80 failed
+> - `scan (one)` (varying item): only 1 item size gave a usable measurement, and a growth rate needs at least 2. Lost: n40 failed; n80 failed
 
-### `scan`
+### scan
 
 **Why we benchmark it.** Scans the whole set once.
 
@@ -79,7 +79,7 @@ Every function the package exposes is measured on its own across the full size l
 
 - **disk cache**: Needs a real filesystem.
 
-#### Variant `all`
+#### Variant all
 
 Everything is scanned.
 
@@ -92,7 +92,7 @@ Everything is scanned.
 | 80 | 8.00 ms | 9.60 ms | 4.00 ms | 800 B | 125 |
 | 160 | 16.0 ms | 19.2 ms | 8.00 ms | 1.6 KiB | 63 |
 
-#### Variant `one`
+#### Variant one
 
 A single item is scanned.
 
@@ -104,7 +104,7 @@ A single item is scanned.
 | 40 | ❌ failed |  |  |  |  |
 | 80 | ❌ failed |  |  |  |  |
 
-### `plain`
+### plain
 
 **Why we benchmark it.** A function that is never part of the end-to-end run.
 
@@ -129,7 +129,7 @@ _No function declared how it is used in the end-to-end run (`inEndToEnd`), so th
 
 ## Cost model
 
-Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040 per vCPU-hour, billed on CPU time). **High** is duration-and-memory-priced functions ($0.000017 per GB-second, billed on wall time, at least 128 MB reserved). Both are rounded list prices and change over time; override them in `benchmark.config.json` → `costRates` to match your platform and negotiated pricing.
+Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040 per vCPU-hour, billed on CPU time). **High** is duration-and-memory-priced functions ($0.000017 per GB-second, billed on wall time, at least 128 MB reserved). Both are rounded list prices and change over time. Override them in `benchmark.config.json` → `costRates` to match your platform and negotiated pricing.
 
 ## Environment and method
 
@@ -138,4 +138,4 @@ Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040
 - Git: `unknown` on `unknown` (uncommitted changes)
 - Sizes: 20, 40, 80, 160, 320 items: One item processed per unit of n.
 
-**Do not compare these numbers with another machine's, another day's, or another package's.** They show how _this_ package's cost changes between runs on comparable hardware, and how it scales with size. See [READING-BENCHMARKS.md](READING-BENCHMARKS.md).
+**Do not compare these numbers with another machine's, another day's, or another package's.** They show how _this_ package's cost changes between runs on comparable hardware. They also show how it scales with size. See [READING-BENCHMARKS.md](READING-BENCHMARKS.md).

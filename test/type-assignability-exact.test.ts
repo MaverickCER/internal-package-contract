@@ -14,12 +14,12 @@ import {
   buildItemIndex,
   buildReferenceIndex,
   checkAssignability,
-  containsWholeWord,
-  freeTypeParameterNamesFor,
+  getContainsWholeWord,
+  getFreeTypeParameterNamesFor,
 } from "../scripts/api-contract/type-assignability.js"
 import type { AssignabilityDirection } from "../scripts/api-contract/type-assignability.js"
 
-const tsc = path.join(
+const TSC = path.join(
   path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
   "bin/tsc",
 )
@@ -71,14 +71,14 @@ interface Side {
   readonly apiJsonPath: string
 }
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
 
 function build(source: string): Side {
   const root = mkdtempSync(path.join(tmpdir(), "ipc-assignability-"))
-  roots.push(root)
+  ROOTS.push(root)
   const write = (rel: string, text: string) => {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
     writeFileSync(path.join(root, rel), text)
@@ -102,7 +102,7 @@ function build(source: string): Side {
     }),
   )
   write("src/index.ts", source)
-  execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
+  execFileSync(process.execPath, [TSC, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
   const result = runApiExtractorForTarget(root, {
     name: "index",
     mainEntryPointFilePath: "dist/.dts/index.d.ts",
@@ -123,7 +123,7 @@ beforeAll(() => {
   current = build(CURRENT)
 }, 120_000)
 
-const parameterExcerpt = (side: Side, name: string, index = 0): Excerpt => {
+const getParameterExcerpt = (side: Side, name: string, index = 0): Excerpt => {
   const item = buildItemIndex(side.pkg).get(`fx!${name}:function(1)`)
   if (!(item instanceof ApiFunction)) throw new Error(`no function ${name}`)
   const excerpt = item.parameters[index]?.parameterTypeExcerpt
@@ -192,48 +192,48 @@ describe("buildItemIndex()", () => {
   })
 })
 
-describe("freeTypeParameterNamesFor()", () => {
+describe("getFreeTypeParameterNamesFor()", () => {
   it("collects the item's own type parameters and every enclosing item's", () => {
     const index = buildItemIndex(baseline.pkg)
     const method = index.get("fx!Box#put:member(1)")
     const klass = index.get("fx!Box:class")
     if (!method || !klass) throw new Error("missing items")
-    expect([...freeTypeParameterNamesFor(method)].sort()).toEqual(["T", "U"])
-    expect([...freeTypeParameterNamesFor(klass)]).toEqual(["T"])
+    expect([...getFreeTypeParameterNamesFor(method)].sort()).toEqual(["T", "U"])
+    expect([...getFreeTypeParameterNamesFor(klass)]).toEqual(["T"])
     const shape = index.get("fx!Shape:interface")
     if (!shape) throw new Error("missing shape")
-    expect([...freeTypeParameterNamesFor(shape)]).toEqual([])
+    expect([...getFreeTypeParameterNamesFor(shape)]).toEqual([])
   })
 })
 
-describe("containsWholeWord()", () => {
+describe("getContainsWholeWord()", () => {
   it("is false for the empty word however the haystack is spaced", () => {
-    expect(containsWholeWord("a  b", "")).toBe(false)
-    expect(containsWholeWord("", "")).toBe(false)
+    expect(getContainsWholeWord("a  b", "")).toBe(false)
+    expect(getContainsWholeWord("", "")).toBe(false)
   })
 
   it("never matches a word longer than the text, and matches a whole text", () => {
-    expect(containsWholeWord("ab", "abc")).toBe(false)
-    expect(containsWholeWord("abc", "abc")).toBe(true)
-    expect(containsWholeWord("", "a")).toBe(false)
+    expect(getContainsWholeWord("ab", "abc")).toBe(false)
+    expect(getContainsWholeWord("abc", "abc")).toBe(true)
+    expect(getContainsWholeWord("", "a")).toBe(false)
   })
 
   it("matches a word wherever its own edges are non-word characters", () => {
-    expect(containsWholeWord("a$$$", "$$")).toBe(true)
-    expect(containsWholeWord("a$$", "$$")).toBe(false)
-    expect(containsWholeWord("x T", "T")).toBe(true)
-    expect(containsWholeWord("T x", "T")).toBe(true)
-    expect(containsWholeWord("xT", "T")).toBe(false)
-    expect(containsWholeWord("Tx", "T")).toBe(false)
-    expect(containsWholeWord("1T", "T")).toBe(false)
-    expect(containsWholeWord("_T", "T")).toBe(false)
+    expect(getContainsWholeWord("a$$$", "$$")).toBe(true)
+    expect(getContainsWholeWord("a$$", "$$")).toBe(false)
+    expect(getContainsWholeWord("x T", "T")).toBe(true)
+    expect(getContainsWholeWord("T x", "T")).toBe(true)
+    expect(getContainsWholeWord("xT", "T")).toBe(false)
+    expect(getContainsWholeWord("Tx", "T")).toBe(false)
+    expect(getContainsWholeWord("1T", "T")).toBe(false)
+    expect(getContainsWholeWord("_T", "T")).toBe(false)
   })
 })
 
 describe("checkAssignability()", { timeout: 120_000 }, () => {
   it("judges a changed referenced type by the real compiler, in the direction asked", () => {
-    const old = parameterExcerpt(baseline, "f")
-    const next = parameterExcerpt(current, "f")
+    const old = getParameterExcerpt(baseline, "f")
+    const next = getParameterExcerpt(current, "f")
     expect(check(old, next, "contravariant")).toBe("breaking")
     expect(check(old, next, "covariant")).toBe("compatible")
     expect(check(old, next, "invariant")).toBe("breaking")
@@ -250,27 +250,27 @@ describe("checkAssignability()", { timeout: 120_000 }, () => {
   })
 
   it("resolves a reference that appears more than once in one excerpt", () => {
-    const old = parameterExcerpt(baseline, "g")
-    const next = parameterExcerpt(current, "g")
+    const old = getParameterExcerpt(baseline, "g")
+    const next = getParameterExcerpt(current, "g")
     expect(check(old, next, "contravariant")).toBe("breaking")
     expect(check(old, next, "covariant")).toBe("compatible")
   })
 
   it("compares plain content tokens", () => {
-    const old = parameterExcerpt(baseline, "u")
-    const next = parameterExcerpt(current, "u")
+    const old = getParameterExcerpt(baseline, "u")
+    const next = getParameterExcerpt(current, "u")
     expect(check(old, next, "contravariant")).toBe("breaking")
     expect(check(old, old, "invariant", [], { current: baseline })).toBe("compatible")
   })
 
   it("is unknown for a reference it cannot resolve to something importable", () => {
-    const old = parameterExcerpt(baseline, "h")
+    const old = getParameterExcerpt(baseline, "h")
     expect(check(old, old, "covariant", [], { current: baseline })).toBe("unknown")
   })
 
   it("is unknown when an excerpt names a type parameter in scope, however many are in scope", () => {
-    const old = parameterExcerpt(baseline, "u")
-    const next = parameterExcerpt(current, "u")
+    const old = getParameterExcerpt(baseline, "u")
+    const next = getParameterExcerpt(current, "u")
     expect(check(old, next, "contravariant", ["string"])).toBe("unknown")
     expect(check(old, next, "contravariant", ["x", "number"])).toBe("unknown")
     expect(check(old, next, "contravariant", ["x", "y"])).toBe("breaking")
@@ -292,8 +292,8 @@ describe("checkAssignability()", { timeout: 120_000 }, () => {
     const file = path.join(baseline.root, "edited.api.json")
     writeFileSync(file, JSON.stringify(edited))
     const broken: Side = { ...baseline, pkg: loadApiModel(file).pkg }
-    const bad = parameterExcerpt(broken, "u")
-    const good = parameterExcerpt(baseline, "u")
+    const bad = getParameterExcerpt(broken, "u")
+    const good = getParameterExcerpt(baseline, "u")
     expect(check(bad, good, "covariant", [], { old: broken, current: baseline })).toBe("unknown")
   })
 
@@ -317,7 +317,7 @@ describe("checkAssignability()", { timeout: 120_000 }, () => {
         delete object["canonicalReference"]
     })
     const sideA: Side = { ...baseline, pkg: unreferenced }
-    const withoutRef = parameterExcerpt(sideA, "f")
+    const withoutRef = getParameterExcerpt(sideA, "f")
     expect(check(withoutRef, withoutRef, "covariant", [], { old: sideA, current: sideA })).toBe(
       "unknown",
     )
@@ -326,7 +326,7 @@ describe("checkAssignability()", { timeout: 120_000 }, () => {
       ...baseline,
       dts: baseline.dts.replace("interface Shape", "interface Renamed"),
     }
-    const old = parameterExcerpt(baseline, "f")
+    const old = getParameterExcerpt(baseline, "f")
     expect(check(old, old, "covariant", [], { old: missing, current: missing })).toBe("unknown")
   })
 })

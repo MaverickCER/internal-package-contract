@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   spawnOptions,
   BENCHMARK_PAGE_SCRIPT,
-  definesBenchmarkPage,
+  getDefinesBenchmarkPage,
   prepare,
 } from "../scripts/contract-prepare.mjs"
 
@@ -15,26 +15,26 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const manifest = (scripts?: Record<string, unknown>): void =>
+const getManifest = (scripts?: Record<string, unknown>): void =>
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "demo", scripts }))
 
-describe("definesBenchmarkPage", () => {
+describe("getDefinesBenchmarkPage", () => {
   it("is true only for a package.json whose docs:benchmarks script is a string", () => {
     expect(BENCHMARK_PAGE_SCRIPT).toBe("docs:benchmarks")
-    expect(definesBenchmarkPage(dir)).toBe(false)
-    manifest()
-    expect(definesBenchmarkPage(dir)).toBe(false)
-    manifest({ build: "tsup" })
-    expect(definesBenchmarkPage(dir)).toBe(false)
-    manifest({ "docs:benchmarks": 1 })
-    expect(definesBenchmarkPage(dir)).toBe(false)
-    manifest({ "docs:benchmarks": "node render.mjs" })
-    expect(definesBenchmarkPage(dir)).toBe(true)
+    expect(getDefinesBenchmarkPage(dir)).toBe(false)
+    getManifest()
+    expect(getDefinesBenchmarkPage(dir)).toBe(false)
+    getManifest({ build: "tsup" })
+    expect(getDefinesBenchmarkPage(dir)).toBe(false)
+    getManifest({ "docs:benchmarks": 1 })
+    expect(getDefinesBenchmarkPage(dir)).toBe(false)
+    getManifest({ "docs:benchmarks": "node render.mjs" })
+    expect(getDefinesBenchmarkPage(dir)).toBe(true)
   })
 })
 
 describe("prepare", () => {
-  const harness = (status = 0) => {
+  const getHarness = (status = 0) => {
     const written: string[] = []
     const calls: [string, string[], string][] = []
     return {
@@ -48,15 +48,15 @@ describe("prepare", () => {
     }
   }
   it("does nothing, and says nothing, when the package does not define the script", () => {
-    const h = harness()
-    manifest({ build: "tsup" })
+    const h = getHarness()
+    getManifest({ build: "tsup" })
     prepare({ cwd: dir, out: h.out, spawn: h.spawn })
     expect(h.calls).toEqual([])
     expect(h.written).toEqual([])
   })
   it("builds the page first, saying so, when the package defines the script", () => {
-    const h = harness()
-    manifest({ "docs:benchmarks": "node render.mjs" })
+    const h = getHarness()
+    getManifest({ "docs:benchmarks": "node render.mjs" })
     prepare({ cwd: dir, out: h.out, spawn: h.spawn })
     expect(h.calls).toEqual([["npm", ["run", "--silent", "docs:benchmarks"], dir]])
     expect(h.written).toEqual([
@@ -64,8 +64,8 @@ describe("prepare", () => {
     ])
   })
   it("stops the run, with the way out, when the page cannot be built", () => {
-    const h = harness(1)
-    manifest({ "docs:benchmarks": "node render.mjs" })
+    const h = getHarness(1)
+    getManifest({ "docs:benchmarks": "node render.mjs" })
     expect(() => {
       prepare({ cwd: dir, out: h.out, spawn: h.spawn })
     }).toThrow(
@@ -73,11 +73,11 @@ describe("prepare", () => {
     )
   })
   it("runs the real npm script when no seam is given", () => {
-    const h = harness()
-    manifest({ "docs:benchmarks": "node -e \"require('fs').writeFileSync('built.txt','ok')\"" })
+    const h = getHarness()
+    getManifest({ "docs:benchmarks": "node -e \"require('fs').writeFileSync('built.txt','ok')\"" })
     prepare({ cwd: dir, out: h.out })
     expect(readFileSync(path.join(dir, "built.txt"), "utf8")).toBe("ok")
-    manifest({ "docs:benchmarks": 'node -e "process.exit(3)"' })
+    getManifest({ "docs:benchmarks": 'node -e "process.exit(3)"' })
     expect(() => {
       prepare({ cwd: dir, out: h.out })
     }).toThrow("failed")

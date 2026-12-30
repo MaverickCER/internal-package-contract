@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   computeDurationStats,
   computePairedStats,
-  percentile,
+  computePercentile,
   sample,
   samplePaired,
-  snapshotMemory,
-  timed,
+  captureMemory,
+  measureTimed,
 } from "../scripts/benchmark/kit/index.mjs"
 
 type Options = NonNullable<Parameters<typeof sample>[1]>
@@ -16,25 +16,25 @@ type Instruments = NonNullable<Options["instruments"]>
  * Instruments whose clock advances `step` milliseconds on every reading, so the time a sample takes
  * is fixed by how many readings it makes, not by the machine running the test.
  */
-function instruments(step: number, extra: { gc?: () => void } = {}): Instruments {
+function getInstruments(step: number, extra: { collectGarbage?: () => void } = {}): Instruments {
   let time = 0
   let heapReads = 0
   let readings = 0
   return {
-    now: () => {
+    getNow: () => {
       readings += 1
       if (readings > 3_000_000) throw new Error("runaway sampler")
       return (time += step)
     },
-    cpuUsage: (previous) =>
+    getCpuUsage: (previous) =>
       previous === undefined ? { user: 0, system: 0 } : { user: 3000, system: 1000 },
-    heapUsed: () => (heapReads++ % 2 === 0 ? 1000 : 1512),
-    gc: extra.gc,
+    getHeapUsed: () => (heapReads++ % 2 === 0 ? 1000 : 1512),
+    collectGarbage: extra.collectGarbage,
   }
 }
 
 /** An operation that fails the test, quickly, if a mutated sampler loops without end. */
-function counting(limit = 1_000_000) {
+function getCounting(limit = 1_000_000) {
   const state = { calls: 0 }
   return {
     state,
@@ -46,9 +46,9 @@ function counting(limit = 1_000_000) {
   }
 }
 
-describe("snapshotMemory()", () => {
+describe("captureMemory()", () => {
   it("reports this process's resident and heap bytes", () => {
-    const memory = snapshotMemory()
+    const memory = captureMemory()
     expect(Object.keys(memory).sort()).toEqual(["heapUsedBytes", "rssBytes"])
     expect(memory.rssBytes).toBeGreaterThan(0)
     expect(memory.heapUsedBytes).toBeGreaterThan(0)
@@ -56,15 +56,15 @@ describe("snapshotMemory()", () => {
   })
 })
 
-describe("percentile()", () => {
+describe("computePercentile()", () => {
   it("is the nearest rank, clamped to the last value, and 0 for nothing", () => {
     const values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    expect(percentile(values, 0)).toBe(1)
-    expect(percentile(values, 0.5)).toBe(6)
-    expect(percentile(values, 0.95)).toBe(10)
-    expect(percentile(values, 1)).toBe(10)
-    expect(percentile([7], 1)).toBe(7)
-    expect(percentile([], 0.5)).toBe(0)
+    expect(computePercentile(values, 0)).toBe(1)
+    expect(computePercentile(values, 0.5)).toBe(6)
+    expect(computePercentile(values, 0.95)).toBe(10)
+    expect(computePercentile(values, 1)).toBe(10)
+    expect(computePercentile([7], 1)).toBe(7)
+    expect(computePercentile([], 0.5)).toBe(0)
   })
 })
 
@@ -100,9 +100,9 @@ describe("computeDurationStats()", () => {
   })
 })
 
-describe("timed()", () => {
+describe("measureTimed()", () => {
   it("wraps a duration in a marker, not a plain number", () => {
-    const marker = timed(5)
+    const marker = measureTimed(5)
     expect(typeof marker).toBe("object")
     expect(Object.getOwnPropertySymbols(marker)).toHaveLength(1)
   })
@@ -110,8 +110,8 @@ describe("timed()", () => {
 
 describe("sample() defaults and options", () => {
   it("reports the configuration it used, with documented defaults", async () => {
-    const op = counting()
-    const result = await sample(op.run, { instruments: instruments(10) })
+    const op = getCounting()
+    const result = await sample(op.run, { instruments: getInstruments(10) })
     expect(result.configuration).toEqual({
       targetDurationMs: 300,
       minIterations: 5,
@@ -124,14 +124,14 @@ describe("sample() defaults and options", () => {
   })
 
   it("takes every option as given, zero included", async () => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 0,
       targetDurationMs: 0,
       minIterations: 1,
       maxIterations: 3,
       minSampleMs: 7,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect(result.configuration).toEqual({
       targetDurationMs: 0,
@@ -148,7 +148,7 @@ describe("sample() defaults and options", () => {
       minIterations: 2,
       maxIterations: 4,
       minSampleMs: 3,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect(nonzero.configuration).toMatchObject({
       warmupIterations: 1,
@@ -162,10 +162,10 @@ describe("sample() defaults and options", () => {
 
 describe("sample() how many samples it takes", () => {
   const take = async (options: Options, step = 10) => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 0,
-      instruments: instruments(step),
+      instruments: getInstruments(step),
       ...options,
     })
     return { result, calls: op.state.calls }
@@ -211,12 +211,12 @@ describe("sample() how many samples it takes", () => {
 
 describe("sample() what it records", () => {
   it("records wall time, CPU time and heap growth per sample", async () => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 0,
       minIterations: 3,
       maxIterations: 3,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect(result.wallMs).toEqual([10, 10, 10])
     expect(result.cpuMs).toEqual([4, 4, 4])
@@ -224,13 +224,13 @@ describe("sample() what it records", () => {
   })
 
   it("divides each reading by the batch size when a fast operation is repeated within one sample", async () => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 1,
       minIterations: 2,
       maxIterations: 2,
       minSampleMs: 100,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     // One warmup reads 10ms, below the 100ms minimum: batches of ceil(100 / 10) = 10.
     expect(result.configuration).toMatchObject({ batchSize: 10 })
@@ -242,58 +242,58 @@ describe("sample() what it records", () => {
   })
 
   it("rounds the batch size up", async () => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 1,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 100,
-      instruments: instruments(30),
+      instruments: getInstruments(30),
     })
     expect(result.configuration).toMatchObject({ batchSize: 4 })
     expect(op.state.calls).toBe(1 + 4 + 4)
   })
 
   it("never batches beyond the cap", async () => {
-    const op = counting()
+    const op = getCounting()
     const result = await sample(op.run, {
       warmupIterations: 1,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 1_000_000_000,
-      instruments: instruments(0.001),
+      instruments: getInstruments(0.001),
     })
     expect(result.configuration).toMatchObject({ batchSize: 100_000 })
   })
 
   it("does not batch an operation that already takes the minimum sample time, or has no measurable time", async () => {
-    const exact = counting()
+    const exact = getCounting()
     const atMinimum = await sample(exact.run, {
       warmupIterations: 1,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 10,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect(atMinimum.configuration).toMatchObject({ batchSize: 1 })
     expect(exact.state.calls).toBe(2)
-    const none = counting()
+    const none = getCounting()
     const unmeasurable = await sample(none.run, {
       warmupIterations: 1,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 10,
-      instruments: instruments(0),
+      instruments: getInstruments(0),
     })
     expect(unmeasurable.configuration).toMatchObject({ batchSize: 1 })
     expect(none.state.calls).toBe(2)
-    const noWarmup = counting()
+    const noWarmup = getCounting()
     const uncalibrated = await sample(noWarmup.run, {
       warmupIterations: 0,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 10,
-      instruments: instruments(1),
+      instruments: getInstruments(1),
     })
     expect(uncalibrated.configuration).toMatchObject({ batchSize: 1 })
   })
@@ -315,7 +315,7 @@ describe("sample() what it records", () => {
         release: () => {
           events.push("release")
         },
-        instruments: instruments(10),
+        instruments: getInstruments(10),
       },
     )
     expect(result.configuration).toMatchObject({ batchSize: 1 })
@@ -339,22 +339,22 @@ describe("sample() what it records", () => {
       warmupIterations: 0,
       minIterations: 3,
       maxIterations: 3,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect((globalThis as Record<string, unknown>)["__benchmarkSink"]).toBe(last)
   })
 })
 
 describe("sample() an operation that reports its own time", () => {
-  const options = (step: number): Options => ({
+  const getOptions = (step: number): Options => ({
     warmupIterations: 0,
     minIterations: 2,
     maxIterations: 2,
-    instruments: instruments(step),
+    instruments: getInstruments(step),
   })
 
   it("records the reported duration instead of the measured one", async () => {
-    const result = await sample(() => timed(5), options(10))
+    const result = await sample(() => measureTimed(5), getOptions(10))
     expect(result.wallMs).toEqual([5, 5])
   })
 
@@ -362,23 +362,23 @@ describe("sample() an operation that reports its own time", () => {
     for (const returned of [
       5,
       null,
-      timed(Number.NaN),
-      timed(Number.POSITIVE_INFINITY),
+      measureTimed(Number.NaN),
+      measureTimed(Number.POSITIVE_INFINITY),
       { x: 1 },
       "text",
     ]) {
-      const result = await sample(() => returned, options(10))
+      const result = await sample(() => returned, getOptions(10))
       expect(result.wallMs, String(returned)).toEqual([10, 10])
     }
   })
 
   it("is not read when the operation is batched", async () => {
-    const result = await sample(() => timed(5), {
+    const result = await sample(() => measureTimed(5), {
       warmupIterations: 1,
       minIterations: 1,
       maxIterations: 1,
       minSampleMs: 100,
-      instruments: instruments(10),
+      instruments: getInstruments(10),
     })
     expect(result.configuration).toMatchObject({ batchSize: 10 })
     expect(result.wallMs).toEqual([1])
@@ -388,11 +388,11 @@ describe("sample() an operation that reports its own time", () => {
 describe("sample() garbage collection", () => {
   it("collects before every run when the collector is available, and says so", async () => {
     let collections = 0
-    const result = await sample(counting().run, {
+    const result = await sample(getCounting().run, {
       warmupIterations: 2,
       minIterations: 3,
       maxIterations: 3,
-      instruments: instruments(10, { gc: () => (collections += 1) }),
+      instruments: getInstruments(10, { collectGarbage: () => (collections += 1) }),
     })
     expect(collections).toBe(5)
     expect(result.configuration).toMatchObject({ gcEnabled: true })
@@ -409,7 +409,7 @@ describe("sample() garbage collection", () => {
       ;(globalThis as { gc?: unknown }).gc = () => {
         collections += 1
       }
-      const result = await sample(counting().run, {
+      const result = await sample(getCounting().run, {
         warmupIterations: 1,
         minIterations: 2,
         maxIterations: 2,
@@ -421,7 +421,7 @@ describe("sample() garbage collection", () => {
 
     it("runs without it, and reports that", async () => {
       ;(globalThis as { gc?: unknown }).gc = undefined
-      const result = await sample(counting().run, {
+      const result = await sample(getCounting().run, {
         warmupIterations: 1,
         minIterations: 2,
         maxIterations: 2,
@@ -429,7 +429,7 @@ describe("sample() garbage collection", () => {
       })
       expect(result.configuration).toMatchObject({ gcEnabled: false })
       ;(globalThis as { gc?: unknown }).gc = "not a function"
-      const odd = await sample(counting().run, {
+      const odd = await sample(getCounting().run, {
         warmupIterations: 1,
         minIterations: 2,
         maxIterations: 2,
@@ -440,7 +440,7 @@ describe("sample() garbage collection", () => {
   })
 
   it("measures real time with the real instruments", async () => {
-    const result = await sample(counting().run, {
+    const result = await sample(getCounting().run, {
       warmupIterations: 1,
       minIterations: 2,
       maxIterations: 2,
@@ -495,19 +495,19 @@ describe("computePairedStats()", () => {
 })
 
 describe("samplePaired()", () => {
-  const side = (step: number, log: string[], name: string) => ({
+  const getSide = (step: number, log: string[], name: string) => ({
     run: () => {
       log.push(name)
       return name
     },
-    instruments: instruments(step),
+    instruments: getInstruments(step),
   })
 
   it("interleaves the two sides A B, B A, A B, and records each pair's difference as b minus a", async () => {
     const log: string[] = []
     const raw = await samplePaired(
-      { a: side(10, log, "a"), b: side(25, log, "b") },
-      { warmupIterations: 1, minIterations: 3, maxIterations: 3, instruments: instruments(1) },
+      { a: getSide(10, log, "a"), b: getSide(25, log, "b") },
+      { warmupIterations: 1, minIterations: 3, maxIterations: 3, instruments: getInstruments(1) },
     )
     expect(log).toEqual(["a", "b", "a", "b", "b", "a", "a", "b"])
     expect(raw.a.wallMs).toEqual([10, 10, 10])
@@ -528,42 +528,42 @@ describe("samplePaired()", () => {
     const log: string[] = []
     // The shared clock advances 100 ms per reading: the budget check alone spends it after the minimum.
     const raw = await samplePaired(
-      { a: side(1, log, "a"), b: side(1, log, "b") },
+      { a: getSide(1, log, "a"), b: getSide(1, log, "b") },
       {
         warmupIterations: 0,
         minIterations: 2,
         maxIterations: 50,
         targetDurationMs: 100,
-        instruments: instruments(100),
+        instruments: getInstruments(100),
       },
     )
     expect(raw.differenceMs).toHaveLength(2)
     const capped = await samplePaired(
-      { a: side(1, [], "a"), b: side(1, [], "b") },
+      { a: getSide(1, [], "a"), b: getSide(1, [], "b") },
       {
         warmupIterations: 0,
         minIterations: 1,
         maxIterations: 4,
         targetDurationMs: 1e9,
-        instruments: instruments(1),
+        instruments: getInstruments(1),
       },
     )
     expect(capped.differenceMs).toHaveLength(4)
   })
 
-  it("runs prepare and release around every sample of a side, warmups included, and honours timed()", async () => {
+  it("runs prepare and release around every sample of a side, warmups included, and honours measureTimed()", async () => {
     const events: string[] = []
     const raw = await samplePaired(
       {
         a: {
-          run: () => timed(7),
+          run: () => measureTimed(7),
           prepare: () => events.push("prepare"),
           release: () => events.push("release"),
-          instruments: instruments(1),
+          instruments: getInstruments(1),
         },
-        b: { run: () => timed(9), instruments: instruments(1) },
+        b: { run: () => measureTimed(9), instruments: getInstruments(1) },
       },
-      { warmupIterations: 1, minIterations: 2, maxIterations: 2, instruments: instruments(1) },
+      { warmupIterations: 1, minIterations: 2, maxIterations: 2, instruments: getInstruments(1) },
     )
     expect(events).toEqual(["prepare", "release", "prepare", "release", "prepare", "release"])
     expect(raw.a.wallMs).toEqual([7, 7])
@@ -578,7 +578,7 @@ describe("samplePaired()", () => {
         warmupIterations: 0,
         minIterations: 1,
         maxIterations: 1,
-        instruments: instruments(3, { gc: () => void (collected += 1) }),
+        instruments: getInstruments(3, { collectGarbage: () => void (collected += 1) }),
       },
     )
     expect(raw.a.wallMs).toEqual([3])
@@ -590,25 +590,25 @@ describe("samplePaired()", () => {
 })
 
 describe("samplePaired() details the gate relies on", () => {
-  const side = (step: number, log: string[], name: string) => ({
+  const getSide = (step: number, log: string[], name: string) => ({
     run: () => {
       log.push(name)
       return name
     },
-    instruments: instruments(step),
+    instruments: getInstruments(step),
   })
 
   it("takes as many warmup pairs as asked, defaulting to one, and keeps the last result reachable", async () => {
     const log: string[] = []
     await samplePaired(
-      { a: side(1, log, "a"), b: side(1, log, "b") },
-      { warmupIterations: 2, minIterations: 1, maxIterations: 1, instruments: instruments(1) },
+      { a: getSide(1, log, "a"), b: getSide(1, log, "b") },
+      { warmupIterations: 2, minIterations: 1, maxIterations: 1, instruments: getInstruments(1) },
     )
     expect(log).toEqual(["a", "b", "a", "b", "a", "b"])
     const defaulted: string[] = []
     await samplePaired(
-      { a: side(1, defaulted, "a"), b: side(1, defaulted, "b") },
-      { minIterations: 1, maxIterations: 1, instruments: instruments(1) },
+      { a: getSide(1, defaulted, "a"), b: getSide(1, defaulted, "b") },
+      { minIterations: 1, maxIterations: 1, instruments: getInstruments(1) },
     )
     expect(defaulted).toEqual(["a", "b", "a", "b"])
     expect((globalThis as Record<string, unknown>)["__benchmarkSink"]).toBe("b")
@@ -617,10 +617,10 @@ describe("samplePaired() details the gate relies on", () => {
   it("records each side's heap delta and tolerates a side that returns null", async () => {
     const raw = await samplePaired(
       {
-        a: { run: () => null, instruments: instruments(2) },
-        b: { run: () => null, instruments: instruments(3) },
+        a: { run: () => null, instruments: getInstruments(2) },
+        b: { run: () => null, instruments: getInstruments(3) },
       },
-      { warmupIterations: 0, minIterations: 2, maxIterations: 2, instruments: instruments(1) },
+      { warmupIterations: 0, minIterations: 2, maxIterations: 2, instruments: getInstruments(1) },
     )
     // The test instruments' heap gauge alternates 1000 and 1512 per reading: a delta of 512 per sample.
     expect(raw.a.heapDeltaBytes).toEqual([512, 512])
@@ -635,15 +635,15 @@ describe("samplePaired() details the gate relies on", () => {
     // check reads 400 (elapsed 300), not when the clock itself first passes 250.
     const raw = await samplePaired(
       {
-        a: { run: () => 1, instruments: instruments(1) },
-        b: { run: () => 2, instruments: instruments(1) },
+        a: { run: () => 1, instruments: getInstruments(1) },
+        b: { run: () => 2, instruments: getInstruments(1) },
       },
       {
         warmupIterations: 0,
         minIterations: 2,
         maxIterations: 50,
         targetDurationMs: 250,
-        instruments: instruments(100),
+        instruments: getInstruments(100),
       },
     )
     expect(raw.differenceMs).toHaveLength(4)

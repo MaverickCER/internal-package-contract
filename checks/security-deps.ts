@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `SecurityDeps`: no known vulnerability ships in what users install, unless a committed record
  * accepts it.
@@ -7,11 +9,18 @@
  * accepted finding is never stripped from it.
  *
  * Fails on a `critical` advisory, which no record can accept. Fails on any lower advisory whose
- * record is missing or incomplete. Fails on a record whose advisory is gone (stale; delete it).
- * Fails when the audit output is not JSON, and when the registry cannot be loaded or written. Never
- * warns.
+ * record is missing or incomplete. Fails on a record past its remediation time frame: a record
+ * names the day its advisory was `published`, and accepts the finding only until that day plus the
+ * frame of its severity ({@link REMEDIATION_DAYS}: `high` 14 days, `moderate` 30, `low` and `info`
+ * 90, `unknown` 14; `createSecurityDepsCheck({ remediationDays })` sets others, as the repo's SECURITY.md
+ * documents them). So a component `npm audit` reports in what users install stays only within its
+ * documented time frame.
+ * Fails on a record whose advisory is gone (stale; delete it).
+ * Fails when npm could not check anything, such as when the registry cannot be reached or there is no lockfile. Fails
+ * when the audit output is not JSON, and when the exception registry cannot be loaded or written. Never warns.
  *
- * Exceptions: id `security-deps:<package>@<range>` with `package`, `range` and `severity` fields,
+ * Exceptions: id `security-deps:<package>@<range>` with `package`, `range`, `severity` and
+ * `published` (the advisory's publication day, `YYYY-MM-DD`, `""` in a blank stub) fields,
  * the security fields and the version 2 fields. The security fields are `alternatives`,
  * `remediation`, `method` and `exceptionType`, of any type. A blank stub is written for every new
  * finding; the check fails until it is filled in.
@@ -21,7 +30,8 @@
  * Limits: one finding per vulnerable package, as npm groups them, so one entry can cover several
  * advisories. npm's `--omit=dev` does not always separate a hoisted package from the dev-only paths
  * that reach it. A tooling-only package can therefore surface here. `SecurityDevDeps` audits the
- * rest of the tree.
+ * rest of the tree. A registry that answers every audit with no advisories, as some private mirrors do, looks the
+ * same as one with nothing to report.
  *
  * Example record:
  *
@@ -39,6 +49,7 @@
  *       "package": "tar",
  *       "range": "<6.2.1",
  *       "severity": "high",
+ *       "published": "2026-12-20",
  *       "ruleBroken": "No known vulnerability ships in what users install.",
  *       "attempted": "An `overrides` entry; the dependency's own version range rejects it.",
  *       "constraint": "The patched release is not published yet.",
@@ -65,9 +76,9 @@ import {
   EXCEPTION_TYPES,
   EXCEPTION_V2_FIELD_KEYS,
   SECURITY_EXCEPTION_FIELD_KEYS,
-  emptyV2Fields,
+  createEmptyV2Fields,
   evaluateFindingVerdict,
-  isValidNonEmptyStringField,
+  getIsValidNonEmptyStringField,
   loadAndReconcileExceptionRegistry,
   validateExceptionRegistry,
   validateSecurityExceptionFields,
@@ -78,12 +89,30 @@ import type {
   ExceptionMethod,
   ExceptionType,
 } from "./exception-record.js"
-import { abnormalTermination } from "./shared.js"
+import { REMEDIATION_DAYS, getIsRealDay, computeRemediationDue } from "./remediation.js"
+import type { Severity } from "./remediation.js"
+import { CWE_VULNERABLE_COMPONENT, formatCweSuffix } from "./cwe.js"
+import { describeAbnormalTermination } from "./shared.js"
+import { RUNTIME_AUDIT, getAuditProblem } from "../scripts/npm-audit.mjs"
+
+export { REMEDIATION_DAYS, getIsRealDay, computeRemediationDue }
 
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/security-deps.json"
 
 const SEVERITY_VALUES = new Set(["info", "low", "moderate", "high", "critical"])
-type Severity = "info" | "low" | "moderate" | "high" | "critical" | "unknown"
+/** The options of {@link createSecurityDepsCheck}. */
+export interface SecurityDepsOptions {
+  /**
+   * Remediation days by severity, over {@link REMEDIATION_DAYS}: whole numbers of days from 0 to 365.
+   * @defaultValue {@link REMEDIATION_DAYS}: `high` 14, `moderate` 30, `low` 90, `info` 90, `unknown` 14
+   */
+  readonly remediationDays?: Partial<Record<Exclude<Severity, "critical">, number>>
+  /** The clock, for tests. @defaultValue the system clock */
+  readonly getNow?: () => Date
+}
+
+/** Why a record with a blank publication day cannot be timed. */
+const PUBLISHED_MISSING: readonly string[] = ["published"]
 
 interface NpmAuditVulnerability {
   readonly severity?: string
@@ -116,6 +145,8 @@ interface SecurityDepsExceptionRecord extends Partial<ExceptionV2Fields> {
   readonly package: string
   readonly range: string
   readonly severity: Severity
+  /** The advisory's publication day, `YYYY-MM-DD`; `""` in a blank stub. */
+  readonly published: string
 }
 
 /**
@@ -147,10 +178,11 @@ export function createSecurityDepsStub(
     remediation: "",
     method: "",
     exceptionType: "",
-    ...emptyV2Fields(),
+    ...createEmptyV2Fields(),
     package: finding.package,
     range: finding.range,
     severity: finding.severity,
+    published: "",
   }
 }
 
@@ -158,14 +190,14 @@ export function createSecurityDepsStub(
 export const SECURITY_DEPS_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SecurityDepsExceptionRecord> =
   {
     namespace: "security-deps:",
-    metadataKeys: [...SECURITY_EXCEPTION_FIELD_KEYS, "package", "range", "severity"],
+    metadataKeys: [...SECURITY_EXCEPTION_FIELD_KEYS, "package", "range", "severity", "published"],
     validateRecord(core: ExceptionRecordCore, raw, index, errors) {
       const at = `exceptions[${String(index)}]`
       const security = validateSecurityExceptionFields(raw, index, EXCEPTION_TYPES, errors)
 
       const { package: pkg, range, severity } = raw
-      const pkgValid = isValidNonEmptyStringField(pkg, `${at}.package`, errors)
-      const rangeValid = isValidNonEmptyStringField(range, `${at}.range`, errors)
+      const pkgValid = getIsValidNonEmptyStringField(pkg, `${at}.package`, errors)
+      const rangeValid = getIsValidNonEmptyStringField(range, `${at}.range`, errors)
       // Stryker disable ConditionalExpression: replacing `typeof severity === "string"` with `true`
       // is behaviorally equivalent here. `SEVERITY_VALUES` is a `Set<string>`, and
       // `severity === "unknown"` is a strict string comparison. So both disjuncts are `false` for
@@ -176,17 +208,27 @@ export const SECURITY_DEPS_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SecurityDep
       // Stryker restore ConditionalExpression
       if (!severityValid) {
         errors.push(
-          `${at}.severity must be one of "info", "low", "moderate", "high", "critical", "unknown" (got ${JSON.stringify(severity)}).`,
+          `${at}.severity must be one of "info", "low", "moderate", "high", "critical", "unknown" (got ${JSON.stringify(severity)}). Set it to one of those.`,
         )
       }
 
-      if (security === undefined || !pkgValid || !rangeValid || !severityValid) return undefined
+      const { published } = raw
+      // A blank stub has "" until the advisory's day is filled in; the policy, not the validator, refuses a blank one.
+      const publishedValid = published === "" || getIsRealDay(published)
+      if (!publishedValid) {
+        errors.push(
+          `${at}.published must be the advisory's publication day as YYYY-MM-DD, or "" in a blank stub (got ${JSON.stringify(published)}). Set it to that day.`,
+        )
+      }
+
+      if (security === undefined || !pkgValid || !rangeValid || !severityValid || !publishedValid)
+        return undefined
 
       const identity = { package: pkg, range }
       const derived = deriveSecurityDepsExceptionId(identity)
       if (derived !== core.id) {
         errors.push(
-          `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own package/range (${JSON.stringify(derived)}).`,
+          `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own package/range (${JSON.stringify(derived)}). Set the id to the derived one.`,
         )
         return undefined
       }
@@ -198,6 +240,7 @@ export const SECURITY_DEPS_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SecurityDep
         ...security,
         ...identity,
         severity: severity as Severity,
+        published: published as string,
       }
     },
   }
@@ -234,6 +277,42 @@ const VALID_SECURITY_DEPS_REQUIREMENTS = [
   ...EXCEPTION_V2_FIELD_KEYS,
 ] as const
 
+/**
+ * The time-frame verdict of a finding its record otherwise permits: `insufficient` while the record
+ * names no publication day, `future` when that day is after today (it would stretch the frame),
+ * `overdue` once today is past the day plus the severity's frame, else `permitted`.
+ * @internal Exported for direct unit coverage: see this module's own doc comment.
+ */
+export function evaluateTimeFrame(
+  finding: NormalizedDepFinding,
+  record: SecurityDepsExceptionRecord,
+  days: Readonly<Record<Exclude<Severity, "critical">, number>>,
+  today: string,
+): {
+  readonly verdict: "insufficient" | "future" | "overdue" | "permitted"
+  readonly due?: string
+} {
+  if (record.published === "") return { verdict: "insufficient" }
+  if (record.published > today) return { verdict: "future" }
+  // A critical finding is forbidden before this runs; any other severity has a frame.
+  const frame = days[finding.severity as Exclude<Severity, "critical">]
+  const due = computeRemediationDue(record.published, frame)
+  return today > due ? { verdict: "overdue", due } : { verdict: "permitted", due }
+}
+
+/** The frames to use, or what is wrong with the given ones. */
+function getFramesOf(
+  given: SecurityDepsOptions["remediationDays"],
+): Readonly<Record<Exclude<Severity, "critical">, number>> | string {
+  const frames = { ...REMEDIATION_DAYS, ...given }
+  for (const [severity, days] of Object.entries(frames))
+    if (!Number.isInteger(days) || days < 0 || days > 365)
+      // The function's own name, so a rename fails the typecheck here (TS2304). Stable because this package ships
+      // unminified, which the NoMinify check enforces.
+      return `${createSecurityDepsCheck.name}({ remediationDays }) needs a whole number of days from 0 to 365 for "${severity}" (got ${JSON.stringify(days)}).`
+  return frames
+}
+
 /** @internal Exported for direct unit coverage: see this module's own doc comment. */
 export function evaluateFinding(
   finding: NormalizedDepFinding,
@@ -262,7 +341,7 @@ export function evaluateFinding(
   )
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly SecurityDepsExceptionRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly SecurityDepsExceptionRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -305,32 +384,41 @@ export function normalizeFindings(report: NpmAuditReport): readonly NormalizedDe
   })
 }
 
-/** @returns the `SecurityDeps` check. */
-export function securityDeps(): CheckDefinitionConfig {
+/**
+ * @param options - The remediation time frames by severity and the clock.
+ * @returns the `SecurityDeps` check.
+ */
+export function createSecurityDepsCheck(options: SecurityDepsOptions = {}): CheckDefinitionConfig {
+  const frames = getFramesOf(options.remediationDays)
+  const now = options.getNow ?? (() => new Date())
   return {
-    run: ["npm", "audit", "--omit=dev", "--json"],
+    run: ["npm", ...RUNTIME_AUDIT],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
-      const terminated = abnormalTermination(result, "npm audit")
+      const terminated = describeAbnormalTermination(result, "npm audit")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       // `npm audit` exits non-zero the moment it finds anything; `output.success` reflects only
       // whether stdout parsed as JSON, independent of that exit code.
       if (!result.output?.success) {
-        return { outcome: "fail", rationale: "npm audit output could not be parsed as JSON." }
+        return {
+          outcome: "fail",
+          rationale:
+            "npm audit output could not be parsed as JSON. Run `npm audit --omit=dev --json` to see what it printed; an npm older than 7 or a registry that does not support audits is the usual cause.",
+        }
       }
-      const parsed: unknown = result.output.value
-      if (typeof parsed !== "object" || parsed === null) {
-        return { outcome: "fail", rationale: "npm audit produced invalid JSON report data." }
-      }
+      const report: unknown = result.output.value
+      const problem = getAuditProblem(report, RUNTIME_AUDIT)
+      if (problem !== undefined) return { outcome: "fail", rationale: problem }
 
-      const findings = normalizeFindings(parsed as NpmAuditReport)
+      if (typeof frames === "string") return { outcome: "fail", rationale: frames }
+      const findings = normalizeFindings(report as NpmAuditReport)
 
       const registryPath = path.join(process.cwd(), REGISTRY_RELATIVE_PATH)
       const persisted = await loadAndReconcileExceptionRegistry(
         registryPath,
         REGISTRY_RELATIVE_PATH,
-        registrySchema,
+        REGISTRY_SCHEMA,
         findings,
         createSecurityDepsStub,
       )
@@ -349,7 +437,7 @@ export function securityDeps(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            "SECURITY_DEPS_POLICY is misconfigured:",
+            "SECURITY_DEPS_POLICY is misconfigured. Fix each entry:",
             ...configErrors.map((e) => `- ${e}`),
           ].join("\n"),
         }
@@ -361,10 +449,22 @@ export function securityDeps(): CheckDefinitionConfig {
         (record) =>
           `- Stale exception in ${REGISTRY_RELATIVE_PATH}: ${JSON.stringify(record.id)}; npm audit no longer reports this vulnerability; delete this entry.`,
       )
-      const determinants = findings.map((finding) => ({
-        finding,
-        ...evaluateFinding(finding, activeById.get(finding.id)),
-      }))
+      const today = now().toISOString().slice(0, 10)
+      const determinants = findings.map((finding) => {
+        const record = activeById.get(finding.id)
+        const judged = evaluateFinding(finding, record)
+        if (judged.verdict !== "permitted") return { finding, ...judged, due: undefined }
+        // A permitted verdict always has its record.
+        const timed = evaluateTimeFrame(
+          finding,
+          record as SecurityDepsExceptionRecord,
+          frames,
+          today,
+        )
+        // Stryker disable next-line ArrayDeclaration,ConditionalExpression: equivalent: `missing` is read only for an insufficient verdict
+        const missing = timed.verdict === "insufficient" ? PUBLISHED_MISSING : []
+        return { finding, verdict: timed.verdict, missing, due: timed.due }
+      })
       const offenders = determinants.filter((d) => d.verdict !== "permitted")
 
       if (offenders.length === 0 && staleLines.length === 0) {
@@ -395,15 +495,21 @@ export function securityDeps(): CheckDefinitionConfig {
         const detail =
           d.verdict === "unmatched"
             ? "no reconciled exception record (registry integrity failure)"
-            : `exception incomplete (missing: ${d.missing.join(", ")})`
+            : d.verdict === "future"
+              ? `published ${String((activeById.get(d.finding.id) as SecurityDepsExceptionRecord).published)}, which is after today (${today}); write the day the advisory was published, as its GitHub advisory page gives it`
+              : d.verdict === "overdue"
+                ? `past its remediation time frame: a ${d.finding.severity} advisory published ${String((activeById.get(d.finding.id) as SecurityDepsExceptionRecord).published)} was due by ${String(d.due)}; update, replace or remove ${d.finding.package}`
+                : d.verdict === "forbidden"
+                  ? "a critical advisory, which no record can accept; update, replace or remove the package"
+                  : `exception incomplete (missing: ${d.missing.join(", ")}); fill these in its record in ${REGISTRY_RELATIVE_PATH}${d.missing.includes("published") ? ", with published as the day the advisory was published (YYYY-MM-DD, from its advisory page)" : ""}`
         // Stryker restore all
-        return `- ${d.finding.id} [${d.finding.severity}]: ${detail}`
+        return `- ${d.finding.id} [${d.finding.severity}]${formatCweSuffix([CWE_VULNERABLE_COMPONENT])}: ${detail}`
       })
 
       return {
         outcome: "fail",
         rationale: [
-          `${String(offenders.length + staleRecords.length)} npm audit finding(s) or stale record(s) need attention:`,
+          `${String(offenders.length + staleRecords.length)} npm audit finding(s) or stale record(s) need attention. Fix or record each one:`,
           ...offenderLines,
           ...staleLines,
         ].join("\n"),

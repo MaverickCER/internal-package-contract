@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `NoMinify`: nothing the package ships is minified, and nothing asks for minification.
  *
@@ -15,9 +17,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-no-minify.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-no-minify.mjs")
 
 interface ConfigFinding {
   readonly file: string
@@ -36,9 +38,9 @@ interface NoMinifyReport {
 }
 
 /** @returns the `NoMinify` check, scanning `dir` (default `dist`). */
-export function noMinify(dir = "dist"): CheckDefinitionConfig {
+export function createNoMinifyCheck(dir = "dist"): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath, dir],
+    run: ["node", SCRIPT_PATH, dir],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<NoMinifyReport>(result, "check-no-minify", "No minify:")

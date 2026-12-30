@@ -6,11 +6,23 @@ import {
   createSecurityDepsStub,
   deriveSecurityDepsExceptionId,
   evaluateFinding,
+  evaluateTimeFrame,
   normalizeFindings,
+  REMEDIATION_DAYS,
+  computeRemediationDue,
   SECURITY_DEPS_EXCEPTION_SCHEMA,
-  securityDeps,
+  createSecurityDepsCheck,
 } from "../checks/security-deps.js"
 import { makeContext, makeJsonResult, makeResult, BLANK_V2, COMPLETE_V2 } from "./support.js"
+
+const TODAY = new Date().toISOString().slice(0, 10)
+
+/** What npm 11 prints with `--json`, and exit code 1, when the registry does not answer. */
+const UNREACHABLE = {
+  message:
+    "request to https://registry.npmjs.org/-/npm/v1/security/advisories/bulk failed, reason: connect ECONNREFUSED",
+  error: { summary: "", detail: "" },
+}
 
 function deriveId(finding: { readonly package: string; readonly range: string }): string {
   return `security-deps:${finding.package}@${finding.range}`
@@ -28,21 +40,21 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true })
 })
 
-function registryPath(): string {
+function getRegistryPath(): string {
   return path.join(process.cwd(), ".repo-contract/exceptions/security-deps.json")
 }
 
 function writeRegistry(exceptions: readonly unknown[]): void {
-  mkdirSync(path.dirname(registryPath()), { recursive: true })
-  writeFileSync(registryPath(), JSON.stringify({ exceptions }), "utf8")
+  mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
+  writeFileSync(getRegistryPath(), JSON.stringify({ exceptions }), "utf8")
 }
 
 function readRegistry(): { exceptions: readonly Record<string, unknown>[] } {
-  return JSON.parse(readFileSync(registryPath(), "utf8"))
+  return JSON.parse(readFileSync(getRegistryPath(), "utf8"))
 }
 
 function auditResult(vulnerabilities: Record<string, { severity: string; range?: string }>) {
-  return makeJsonResult({ vulnerabilities })
+  return makeJsonResult({ auditReportVersion: 2, vulnerabilities })
 }
 
 function completeRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -50,18 +62,20 @@ function completeRecord(overrides: Record<string, unknown> = {}): Record<string,
     id: deriveId({ package: "vitest", range: "3.0.0 - 3.2.7" }),
     version: 1,
     justification: "Coverage-instrumentation-only vulnerability; no consumer code path reaches it.",
-    alternatives: "None -- a major bump is not yet verified against this package's own config.",
+    alternatives: "None: a major bump is not yet verified against this package's own config.",
     remediation: "Revisit when vitest ships a patched release in the current major line.",
     method: "independent-human-review",
     exceptionType: "accepted-risk",
     package: "vitest",
     range: "3.0.0 - 3.2.7",
     severity: "moderate",
+    // Published today, so the record is inside every time frame.
+    published: TODAY,
   }
   return { ...base, ...overrides }
 }
 
-describe("securityDeps() -- critical is never waivable", () => {
+describe("createSecurityDepsCheck(): critical is never waivable", () => {
   for (const severity of ["critical"] as const) {
     it(`forbids a ${severity} runtime advisory even with a complete exception record`, async () => {
       writeRegistry([
@@ -73,7 +87,7 @@ describe("securityDeps() -- critical is never waivable", () => {
           version: 2,
         }),
       ])
-      const result = await securityDeps().policy(
+      const result = await createSecurityDepsCheck().policy(
         makeContext(auditResult({ vitest: { severity, range: "<4" } })),
       )
       expect(result.outcome).toBe("fail")
@@ -89,7 +103,7 @@ describe("securityDeps() -- critical is never waivable", () => {
         severity: "high",
       }),
     ])
-    const result = await securityDeps().policy(
+    const result = await createSecurityDepsCheck().policy(
       makeContext(auditResult({ vitest: { severity: "high", range: "<4" } })),
     )
     expect(result.outcome).toBe("pass")
@@ -103,16 +117,16 @@ describe("securityDeps() -- critical is never waivable", () => {
         severity: "moderate",
       }),
     ])
-    const result = await securityDeps().policy(
+    const result = await createSecurityDepsCheck().policy(
       makeContext(auditResult({ vitest: { severity: "moderate", range: "<4" } })),
     )
     expect(result.outcome).toBe("pass")
   })
 })
 
-describe("securityDeps()", () => {
+describe("createSecurityDepsCheck()", () => {
   it("fails with the exact tool-labeled rationale when npm audit terminated abnormally", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(makeResult({ status: "timed_out" })))
     expect(result).toEqual({
       outcome: "fail",
@@ -121,36 +135,51 @@ describe("securityDeps()", () => {
   })
 
   it("fails when npm audit's own output field is entirely absent, without throwing", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(makeResult({ status: "completed" })))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "npm audit output could not be parsed as JSON.",
+      rationale:
+        "npm audit output could not be parsed as JSON. Run `npm audit --omit=dev --json` to see what it printed; an npm older than 7 or a registry that does not support audits is the usual cause.",
     })
   })
 
   it("fails when npm audit's own output could not be parsed as JSON", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(makeResult({ output: { format: "json", success: false, error: "bad" } })),
     )
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "npm audit output could not be parsed as JSON.",
+      rationale:
+        "npm audit output could not be parsed as JSON. Run `npm audit --omit=dev --json` to see what it printed; an npm older than 7 or a registry that does not support audits is the usual cause.",
     })
   })
 
   it("fails when npm audit produced non-object JSON", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(makeJsonResult(null)))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "npm audit produced invalid JSON report data.",
+      rationale:
+        "`npm audit --omit=dev --offline=false --json` printed JSON that is not a version 2 audit report, the form npm 7 and later print. Nothing was checked, so this is not a pass. Run it by hand, fix what it prints and run the check again.",
     })
   })
 
+  it("fails when npm could not reach the registry, and leaves the registry of records alone", async () => {
+    const complete = completeRecord()
+    writeRegistry([complete])
+    const check = createSecurityDepsCheck()
+    expect(await check.policy(makeContext(makeJsonResult(UNREACHABLE)))).toEqual({
+      outcome: "fail",
+      rationale:
+        "`npm audit --omit=dev --offline=false --json` could not check the dependencies: request to https://registry.npmjs.org/-/npm/v1/security/advisories/bulk failed, reason: connect ECONNREFUSED. Nothing was checked, so this is not a pass. Run it by hand, fix what it prints and run the check again.",
+    })
+    expect(readRegistry()).toEqual({ exceptions: [complete] })
+  })
+
   it("passes with zero vulnerabilities and leaves an empty registry alone", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(auditResult({})))
     expect(result).toEqual({
       outcome: "pass",
@@ -158,8 +187,8 @@ describe("securityDeps()", () => {
     })
   })
 
-  it("fails and scaffolds a blank stub for a new, unmatched finding -- never silently accepted", async () => {
-    const check = securityDeps()
+  it("fails and scaffolds a blank stub for a new, unmatched finding, never silently accepted", async () => {
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ vitest: { severity: "moderate", range: "3.0.0 - 3.2.7" } })),
     )
@@ -179,9 +208,9 @@ describe("securityDeps()", () => {
     })
   })
 
-  it("passes a finding with a complete, matching exception record -- the raw evidence is never stripped, only evaluated", async () => {
+  it("passes a finding with a complete, matching exception record; the raw evidence is never stripped, only evaluated", async () => {
     writeRegistry([completeRecord()])
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ vitest: { severity: "moderate", range: "3.0.0 - 3.2.7" } })),
     )
@@ -193,7 +222,7 @@ describe("securityDeps()", () => {
 
   it("fails an incomplete exception record, listing exactly which fields are missing", async () => {
     writeRegistry([completeRecord({ alternatives: "", remediation: "" })])
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ vitest: { severity: "moderate", range: "3.0.0 - 3.2.7" } })),
     )
@@ -203,7 +232,7 @@ describe("securityDeps()", () => {
 
   it("forbids a critical-severity finding outright, even with a complete record", async () => {
     writeRegistry([completeRecord({ severity: "critical" })])
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ vitest: { severity: "critical", range: "3.0.0 - 3.2.7" } })),
     )
@@ -212,7 +241,7 @@ describe("securityDeps()", () => {
 
   it("reports a stale record that matches no current finding", async () => {
     writeRegistry([completeRecord()])
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(auditResult({})))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("npm audit no longer reports this vulnerability")
@@ -220,7 +249,7 @@ describe("securityDeps()", () => {
 
   it("treats a version-range change as a genuinely new finding, combining the exact offender/stale counts and text", async () => {
     writeRegistry([completeRecord()])
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     // Same package, but a new advisory / different range: the old record must not silently
     // cover it.
     const result = await check.policy(
@@ -229,15 +258,15 @@ describe("securityDeps()", () => {
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "2 npm audit finding(s) or stale record(s) need attention:",
-        "- security-deps:vitest@4.0.0 [moderate]: exception incomplete (missing: justification, alternatives, remediation, method, exceptionType, ruleBroken, attempted, constraint, whyPreferable, residualRisk, revisitWhen)",
+        "2 npm audit finding(s) or stale record(s) need attention. Fix or record each one:",
+        "- security-deps:vitest@4.0.0 [moderate] (CWE-1395): exception incomplete (missing: justification, alternatives, remediation, method, exceptionType, ruleBroken, attempted, constraint, whyPreferable, residualRisk, revisitWhen); fill these in its record in .repo-contract/exceptions/security-deps.json",
         '- Stale exception in .repo-contract/exceptions/security-deps.json: "security-deps:vitest@3.0.0 - 3.2.7"; npm audit no longer reports this vulnerability; delete this entry.',
       ].join("\n"),
     })
   })
 
   it("normalizes a missing/unrecognized severity to unknown rather than crashing", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ "left-pad": { severity: "nonsense" as never } })),
     )
@@ -247,48 +276,55 @@ describe("securityDeps()", () => {
   })
 
   it("fails with the exact rendered error list when the on-disk registry is malformed", async () => {
-    mkdirSync(path.dirname(registryPath()), { recursive: true })
+    mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
     writeFileSync(
-      registryPath(),
+      getRegistryPath(),
       JSON.stringify({ exceptions: [{ id: "not-namespaced", version: 1 }] }),
       "utf8",
     )
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(auditResult({})))
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
         ".repo-contract/exceptions/security-deps.json failed to load and was left unchanged:",
-        '- exceptions[0].id must be a non-empty string beginning with "security-deps:" (got "not-namespaced").',
-        "- exceptions[0].justification must be a string.",
+        '- exceptions[0].id must be a non-empty string beginning with "security-deps:" (got "not-namespaced"). Set it to one that does.',
+        "- exceptions[0].justification must be a string. Write one.",
       ].join("\n"),
     })
   })
 
   it("runs the exact npm audit invocation", () => {
-    expect(securityDeps().run).toEqual(["npm", "audit", "--omit=dev", "--json"])
-    expect(securityDeps().output).toEqual({ format: "json" })
+    expect(createSecurityDepsCheck().run).toEqual([
+      "npm",
+      "audit",
+      "--omit=dev",
+      "--offline=false",
+      "--json",
+    ])
+    expect(createSecurityDepsCheck().output).toEqual({ format: "json" })
   })
 
   it("fails with the persisted-write rationale when the registry path is a symlink", async () => {
     const target = path.join(cwd, "real-registry.json")
     writeFileSync(target, JSON.stringify({ exceptions: [] }), "utf8")
-    mkdirSync(path.dirname(registryPath()), { recursive: true })
-    symlinkSync(target, registryPath())
-    const check = securityDeps()
+    mkdirSync(path.dirname(getRegistryPath()), { recursive: true })
+    symlinkSync(target, getRegistryPath())
+    const check = createSecurityDepsCheck()
     const result = await check.policy(
       makeContext(auditResult({ vitest: { severity: "moderate", range: "3.0.0 - 3.2.7" } })),
     )
     expect(result.outcome).toBe("fail")
-    expect(result.rationale).toContain("is a symlink")
+    expect(result.rationale).toContain("is a symbolic link")
   })
 
   it("fails when npm audit's own output.success is true but output.value is a non-object", async () => {
-    const check = securityDeps()
+    const check = createSecurityDepsCheck()
     const result = await check.policy(makeContext(makeJsonResult("nope")))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "npm audit produced invalid JSON report data.",
+      rationale:
+        "`npm audit --omit=dev --offline=false --json` printed JSON that is not a version 2 audit report, the form npm 7 and later print. Nothing was checked, so this is not a pass. Run it by hand, fix what it prints and run the check again.",
     })
   })
 })
@@ -321,6 +357,7 @@ describe("createSecurityDepsStub()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "moderate",
+      published: "",
     })
   })
 })
@@ -409,6 +446,7 @@ describe("evaluateFinding()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "moderate" as const,
+      published: "",
     }
     expect(evaluateFinding(finding, record)).toEqual({
       verdict: "insufficient",
@@ -427,6 +465,7 @@ describe("evaluateFinding()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "moderate" as const,
+      published: "",
     }
     expect(evaluateFinding(finding, record)).toEqual({ verdict: "permitted", missing: [] })
   })
@@ -442,6 +481,7 @@ describe("evaluateFinding()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "critical" as const,
+      published: "",
     }
     expect(evaluateFinding({ ...finding, severity: "critical" }, record)).toEqual({
       verdict: "forbidden",
@@ -452,7 +492,7 @@ describe("evaluateFinding()", () => {
 
 describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
   const core = { id: "security-deps:vitest@3.0.0 - 3.2.7", version: 1 as const, justification: "" }
-  function validRaw(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  function getValidRaw(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       alternatives: "",
       remediation: "",
@@ -461,13 +501,14 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "moderate",
+      published: "",
       ...overrides,
     }
   }
 
   it("builds the full record when every field is valid and the id matches", () => {
     const errors: string[] = []
-    const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(core, validRaw(), 0, errors)
+    const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(core, getValidRaw(), 0, errors)
     expect(errors).toEqual([])
     expect(record).toEqual({
       id: "security-deps:vitest@3.0.0 - 3.2.7",
@@ -480,13 +521,14 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
       package: "vitest",
       range: "3.0.0 - 3.2.7",
       severity: "moderate",
+      published: "",
     })
   })
   it("returns undefined when the security fields are invalid", () => {
     const errors: string[] = []
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ method: "not-a-method" }),
+      getValidRaw({ method: "not-a-method" }),
       0,
       errors,
     )
@@ -497,23 +539,23 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
     const errors: string[] = []
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ package: "" }),
+      getValidRaw({ package: "" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
-    expect(errors).toContain("exceptions[0].package must be a non-empty string.")
+    expect(errors).toContain("exceptions[0].package must be a non-empty string. Write one.")
   })
   it("returns undefined when range is missing/empty", () => {
     const errors: string[] = []
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ range: "" }),
+      getValidRaw({ range: "" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
-    expect(errors).toContain("exceptions[0].range must be a non-empty string.")
+    expect(errors).toContain("exceptions[0].range must be a non-empty string. Write one.")
   })
   it("accepts every recognized severity value, including unknown", () => {
     for (const severity of ["info", "low", "moderate", "high", "critical", "unknown"]) {
@@ -521,7 +563,7 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
       const idCore = { ...core }
       const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
         idCore,
-        validRaw({ severity }),
+        getValidRaw({ severity }),
         0,
         errors,
       )
@@ -533,20 +575,20 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
     const errors: string[] = []
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ severity: "extreme" }),
+      getValidRaw({ severity: "extreme" }),
       0,
       errors,
     )
     expect(record).toBeUndefined()
     expect(errors).toContain(
-      'exceptions[0].severity must be one of "info", "low", "moderate", "high", "critical", "unknown" (got "extreme").',
+      'exceptions[0].severity must be one of "info", "low", "moderate", "high", "critical", "unknown" (got "extreme"). Set it to one of those.',
     )
   })
   it("returns undefined when severity is not a string at all", () => {
     const errors: string[] = []
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       core,
-      validRaw({ severity: 42 }),
+      getValidRaw({ severity: 42 }),
       0,
       errors,
     )
@@ -557,13 +599,172 @@ describe("SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord()", () => {
     const mismatchedCore = { ...core, id: "security-deps:wrong@1.0.0" }
     const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
       mismatchedCore,
-      validRaw(),
+      getValidRaw(),
       0,
       errors,
     )
     expect(record).toBeUndefined()
     expect(errors).toEqual([
-      'exceptions[0].id "security-deps:wrong@1.0.0" does not match the id derived from its own package/range ("security-deps:vitest@3.0.0 - 3.2.7").',
+      'exceptions[0].id "security-deps:wrong@1.0.0" does not match the id derived from its own package/range ("security-deps:vitest@3.0.0 - 3.2.7"). Set the id to the derived one.',
     ])
+  })
+})
+
+describe("createSecurityDepsCheck(): remediation time frames", () => {
+  const getDay = (offset: number): string => {
+    const date = new Date(`${TODAY}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + offset)
+    return date.toISOString().slice(0, 10)
+  }
+  const recordFor = (severity: string, published: string) =>
+    completeRecord({
+      id: deriveId({ package: "vitest", range: "<4" }),
+      range: "<4",
+      severity,
+      published,
+    })
+  const run = (severity: string, options?: Parameters<typeof createSecurityDepsCheck>[0]) =>
+    createSecurityDepsCheck(options).policy(
+      makeContext(auditResult({ vitest: { severity, range: "<4" } })),
+    )
+
+  it.each([
+    ["high", 14],
+    ["moderate", 30],
+    ["low", 90],
+    ["info", 90],
+    ["unknown", 14],
+  ] as const)(
+    "accepts a %s finding until %i days after its advisory, and fails the day after",
+    async (severity, days) => {
+      writeRegistry([recordFor(severity, getDay(-days))])
+      expect((await run(severity)).outcome).toBe("pass")
+      writeRegistry([recordFor(severity, getDay(-days - 1))])
+      const late = await run(severity)
+      expect(late.outcome).toBe("fail")
+      expect(late.rationale).toContain(
+        `past its remediation time frame: a ${severity} advisory published ${getDay(-days - 1)} was due by ${getDay(-1)}; update, replace or remove vitest`,
+      )
+    },
+  )
+
+  it("refuses a publication day after today, which would stretch the time frame", async () => {
+    writeRegistry([recordFor("high", getDay(1))])
+    const result = await run("high")
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toContain(
+      `published ${getDay(1)}, which is after today (${TODAY}); write the day the advisory was published, as its GitHub advisory page gives it`,
+    )
+    writeRegistry([recordFor("high", TODAY)])
+    expect((await run("high")).outcome).toBe("pass")
+  })
+
+  it("judges a future day as its own verdict, before the frame", () => {
+    const finding = { id: "x", package: "vitest", range: "<4", severity: "high" as const }
+    const record = recordFor("high", "2099-01-01") as never
+    expect(evaluateTimeFrame(finding, record, REMEDIATION_DAYS, "2026-12-22")).toEqual({
+      verdict: "future",
+    })
+  })
+
+  it("needs the advisory's publication day before it accepts a finding", async () => {
+    writeRegistry([recordFor("moderate", "")])
+    const result = await run("moderate")
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toContain(
+      "exception incomplete (missing: published); fill these in its record in .repo-contract/exceptions/security-deps.json, with published as the day the advisory was published (YYYY-MM-DD, from its advisory page)",
+    )
+  })
+
+  it("refuses a publication day that is not a real YYYY-MM-DD day", () => {
+    for (const published of ["2026-02-30", "26-01-01", "2026-1-01", 20260101, null]) {
+      const errors: string[] = []
+      const record = SECURITY_DEPS_EXCEPTION_SCHEMA.validateRecord(
+        { id: deriveId({ package: "vitest", range: "<4" }), version: 1, justification: "" },
+        {
+          alternatives: "",
+          remediation: "",
+          method: "",
+          exceptionType: "",
+          package: "vitest",
+          range: "<4",
+          severity: "moderate",
+          published,
+        },
+        0,
+        errors,
+      )
+      expect(record, String(published)).toBeUndefined()
+      expect(errors.join(" "), String(published)).toContain("exceptions[0].published must be")
+    }
+  })
+
+  it("takes frames of the repo's own, and refuses unusable ones", async () => {
+    writeRegistry([recordFor("high", getDay(-3))])
+    expect((await run("high", { remediationDays: { high: 2 } })).outcome).toBe("fail")
+    expect((await run("high", { remediationDays: { high: 3 } })).outcome).toBe("pass")
+    for (const high of [0, 365]) {
+      const result = await run("high", { remediationDays: { high } })
+      expect(result.rationale, String(high)).not.toContain(
+        "createSecurityDepsCheck({ remediationDays })",
+      )
+    }
+    for (const high of [-1, 1.5, 366, Number.NaN]) {
+      const result = await run("high", { remediationDays: { high } })
+      expect(result.outcome, String(high)).toBe("fail")
+      expect(result.rationale, String(high)).toContain(
+        "createSecurityDepsCheck({ remediationDays })",
+      )
+    }
+  })
+
+  it("reads the clock it is given", async () => {
+    writeRegistry([recordFor("high", "2026-01-01")])
+    expect((await run("high", { getNow: () => new Date("2026-01-15T23:59:59Z") })).outcome).toBe(
+      "pass",
+    )
+    expect((await run("high", { getNow: () => new Date("2026-01-16T00:00:00Z") })).outcome).toBe(
+      "fail",
+    )
+  })
+
+  it("still forbids a critical advisory, whatever its record and frames say", async () => {
+    writeRegistry([recordFor("critical", TODAY)])
+    const result = await run("critical")
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toContain("a critical advisory, which no record can accept")
+  })
+})
+
+describe("computeRemediationDue() and evaluateTimeFrame()", () => {
+  it("adds the frame in calendar days, across months and leap days", () => {
+    expect(computeRemediationDue("2026-12-25", 14)).toBe("2027-01-08")
+    expect(computeRemediationDue("2028-02-20", 14)).toBe("2028-03-05")
+    expect(computeRemediationDue("2026-03-01", 0)).toBe("2026-03-01")
+  })
+
+  it("is permitted through the due day and overdue after it", () => {
+    const finding = { id: "x", package: "vitest", range: "<4", severity: "high" as const }
+    const record: Parameters<typeof evaluateTimeFrame>[1] = {
+      id: "x",
+      version: 1,
+      justification: "j",
+      alternatives: "a",
+      remediation: "r",
+      method: "independent-human-review",
+      exceptionType: "accepted-risk",
+      package: "vitest",
+      range: "<4",
+      severity: "high",
+      published: "2026-01-01",
+    }
+    expect(evaluateTimeFrame(finding, record, REMEDIATION_DAYS, "2026-01-15")).toEqual({
+      verdict: "permitted",
+      due: "2026-01-15",
+    })
+    expect(evaluateTimeFrame(finding, record, REMEDIATION_DAYS, "2026-01-16")).toEqual({
+      verdict: "overdue",
+      due: "2026-01-15",
+    })
   })
 })
