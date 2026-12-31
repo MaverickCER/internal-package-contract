@@ -219,6 +219,20 @@ describe("the command", () => {
     )
   })
 
+  it("packs this package alone where an .npmrc turns workspaces on", () => {
+    putManifest({ name: "root-p", workspaces: ["packages/*"] })
+    writeFileSync(path.join(checkout, ".npmrc"), "workspaces=true\n")
+    for (const name of ["one", "two"]) {
+      const folder = path.join(checkout, "packages", name)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0" }))
+    }
+    const { status, out, err } = runWith("npm")
+    expect(err).toBe("")
+    expect(status).toBe(0)
+    expect(out).toContain(", with root-p-1.0.0.tgz")
+  })
+
   it("lists each consumer dependency with its version", () => {
     putManifest({
       "internal-package-contract": { nodeFloor: { consumerDependencies: ["a", "b"] } },

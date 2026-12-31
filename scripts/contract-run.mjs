@@ -88,11 +88,16 @@ export function cleanUp(cwd, created) {
 
 /**
  * @param {string} cwd
- * @returns {boolean} whether Stryker's sandbox is absent or empty, so no mutation run is working in it.
+ * @returns {boolean} whether Stryker's sandbox is absent or empty, so no mutation run is working in it. One that
+ *   cannot be read counts as in use, and is left alone.
  */
 function getIsSandboxFree(cwd) {
-  const sandbox = path.join(cwd, ".stryker-tmp")
-  return !existsSync(sandbox) || readdirSync(sandbox).length === 0
+  // Read without looking first: a mutation run that is ending can remove the folder in between.
+  try {
+    return readdirSync(path.join(cwd, ".stryker-tmp")).length === 0
+  } catch (error) {
+    return error.code === "ENOENT"
+  }
 }
 
 /** Where output goes when it is not wanted. */

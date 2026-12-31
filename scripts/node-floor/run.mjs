@@ -306,7 +306,10 @@ export function run({ argv, cwd, io, hooks = {} }) {
     )
   }
   const npm = hooks.npm ?? "npm"
-  const packed = spawnSync(npm, ["pack", "--pack-destination", folder], { cwd })
+  // `--workspaces=false` packs this package alone, even where an .npmrc turns workspaces on.
+  const packed = spawnSync(npm, ["pack", "--workspaces=false", "--pack-destination", folder], {
+    cwd,
+  })
   if (packed.status !== 0)
     return fail(
       `npm pack failed:\n${packed.error?.message ?? `${String(packed.stderr)}${String(packed.stdout)}`}`,

@@ -606,6 +606,17 @@ describe("runContract() beside a mutation run", () => {
     expect(existsSync(path.join(root, ".stryker-tmp/sandbox-a/x.ts"))).toBe(true)
   })
 
+  it("removes an empty sandbox, and leaves one it cannot read", async () => {
+    const empty = getRepo()
+    mkdirSync(path.join(empty, ".stryker-tmp"))
+    await run(empty, () => undefined)
+    expect(existsSync(path.join(empty, ".stryker-tmp"))).toBe(false)
+    const unreadable = getRepo()
+    writeFileSync(path.join(unreadable, ".stryker-tmp"), "not a folder")
+    await run(unreadable, () => undefined)
+    expect(existsSync(path.join(unreadable, ".stryker-tmp"))).toBe(true)
+  })
+
   it("removes a sandbox the run made", async () => {
     const root = getRepo()
     await run(root, () => {

@@ -57,6 +57,7 @@ describe("history words in documents", () => {
         `[it now reads](${address})\n(${address}) still\n${address} now`,
       ),
     ).toEqual([1, 2, 3])
+    expect(getProseHistoryLines("README.md", `no${address} longer`)).toEqual([])
   })
   it("reads Markdown documents, and not the changesets, the ASVS tables or code", () => {
     expect(getIsHistoryFile("README.md")).toBe(true)
@@ -97,6 +98,32 @@ describe("legal claims in prose", () => {
     expect(
       getProseLegalLines("README.md", `${address} is 'certified'\n${address} is certified`),
     ).toEqual([2])
+  })
+  it("ends an address at a table cell's edge, and keeps balanced parentheses in it", () => {
+    const address = "https://example.com"
+    expect(
+      getProseLegalLines(
+        "README.md",
+        [
+          `| ${address}/a|certified |`,
+          `${address}/a_(certified)`,
+          `${address}/a_(b)_certified`,
+          `(${address}/a) certified`,
+          `${address}/a(certified`,
+          `<${address}/a>certified`,
+          `[${address}/a]certified`,
+        ].join("\n"),
+      ),
+    ).toEqual([1, 4, 5, 6, 7])
+  })
+  it("takes no negation or quote from an address", () => {
+    const address = "https://example.com"
+    expect(
+      getProseLegalLines(
+        "README.md",
+        `${address}/not-this is certified\nIt is not, see ${address}/a.b, certified`,
+      ),
+    ).toEqual([1])
   })
   it("reads code comments too", () => {
     expect(

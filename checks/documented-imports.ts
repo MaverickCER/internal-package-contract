@@ -18,7 +18,8 @@
  * key exists but has no target for the form: `require` needs a `require` or `default` condition, every other form an
  * `import` or `default` one. Fails a `before` fence in any other Markdown file, where a reader would copy it. Each
  * failure names the file, the line, and the missing key or condition. Fails when it read 0 files. Passes a package
- * with no name, and a private one, naming why.
+ * with no name, and a private one, naming why. Leaves out an import with a placeholder in angle brackets, such as
+ * `your-package/<subpath>`: it stands for any subpath, and no export can carry that name.
  *
  * Exceptions: none. Add the export, or change the import to one the package exports.
  *
