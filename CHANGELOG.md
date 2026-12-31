@@ -418,7 +418,7 @@ import.meta.dirname })]`. The `./eslint` baseline stays untyped.
   alert or a forbidden dependency, and the ids in a code-scanning rule's `external/cwe/cwe-<n>` tags. A finding with no
   well-known class carries none.
 
-  To move: nothing. A tool that reads a finding line as text sees ` (CWE-<n>)` after the severity.
+  To move: nothing. A tool that reads a finding line as text sees `(CWE-<n>)`, after a space, following the severity.
 
 - bca3665: Breaking: `EngineMatrix` reads the exact minimum from `engines.node` with semver, so `>=22.12.0` needs Node.js 22.12.0,
   not any 22. A workflow tests the floor when a `node-version:` is exactly that version, or when it has the template's
@@ -878,7 +878,7 @@ import.meta.dirname })]`. The `./eslint` baseline stays untyped.
   run inside. So a template-literal type such as `` `custom:${string}` `` stays one span and passes DocsMarkdown
   (MD038). To move: run `skill` again.
 - bca3665: The agent skill manual writes its `name` and `description` front matter as quoted YAML strings, so a description
-  that starts with `@` or a quote, or holds `: `, ` #` or a line break, reads back exactly, and TypeDoc reads
+  that starts with `@` or a quote, or holds a colon and a space, a space and `#`, or a line break, reads back exactly, and TypeDoc reads
   `skills/**/SKILL.md` without "Plain value cannot start with reserved character @". Run
   `npx internal-package-contract skill` to write the manual again.
 - bca3665: Raises dependency floors to fixed versions; a Windows command-injection path through spawned npm/npx is closed.
