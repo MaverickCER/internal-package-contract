@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { npmScriptCheck } from "../checks/npm-script.js"
+import { createNpmScriptCheck } from "../checks/npm-script.js"
 import { makeContext, makeResult } from "./support.js"
 
 let cwd: string
@@ -21,10 +21,10 @@ function writePkgScripts(scripts: Record<string, string>): void {
   writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ scripts }), "utf8")
 }
 
-describe("npmScriptCheck", () => {
+describe("createNpmScriptCheck", () => {
   it("passes with a not-applicable note when the script is missing and whenMissing defaults to skip", async () => {
     writePkgScripts({})
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
@@ -34,7 +34,7 @@ describe("npmScriptCheck", () => {
 
   it("fails when the script is missing and whenMissing is fail", async () => {
     writePkgScripts({})
-    const check = npmScriptCheck({ script: "build", label: "Build", whenMissing: "fail" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build", whenMissing: "fail" })
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("defines no `build` npm script")
@@ -42,7 +42,7 @@ describe("npmScriptCheck", () => {
 
   it("fails, naming the exact npm-run command, when the process terminated abnormally", async () => {
     writePkgScripts({ build: "tsc" })
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     const result = await check.policy(makeContext(makeResult({ status: "timed_out" })))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("`npm run build` did not run to completion")
@@ -50,7 +50,7 @@ describe("npmScriptCheck", () => {
 
   it("fails, printing exactly the last 4000 characters of output, on a non-zero exit", async () => {
     writePkgScripts({ build: "tsc" })
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     const longOutput = "a".repeat(4500) + "END"
     const result = await check.policy(makeContext(makeResult({ exitCode: 1, stderr: longOutput })))
     expect(result.outcome).toBe("fail")
@@ -61,17 +61,18 @@ describe("npmScriptCheck", () => {
 
   it("fails with no trailing tail line at all when there is no output to print", async () => {
     writePkgScripts({ build: "tsc" })
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     const result = await check.policy(makeContext(makeResult({ exitCode: 1 })))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Build: `npm run build` exited 1.",
+      rationale:
+        "Build: `npm run build` exited 1. Fix what it printed, then run `npm run build` again.",
     })
   })
 
   it("passes on a zero exit", async () => {
     writePkgScripts({ build: "tsc" })
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     const result = await check.policy(makeContext(makeResult({ exitCode: 0 })))
     expect(result).toEqual({
       outcome: "pass",
@@ -80,19 +81,19 @@ describe("npmScriptCheck", () => {
   })
 
   it("wires run to the plain npm-run form when mustNotChange is absent", () => {
-    const check = npmScriptCheck({ script: "build", label: "Build" })
+    const check = createNpmScriptCheck({ script: "build", label: "Build" })
     expect(check.run).toEqual(["npm", "--loglevel=silent", "run", "build"])
   })
 
   it("wires run to the plain npm-run form (not the regeneration wrapper) when mustNotChange is an empty array", () => {
-    const check = npmScriptCheck({ script: "build", label: "Build", mustNotChange: [] })
+    const check = createNpmScriptCheck({ script: "build", label: "Build", mustNotChange: [] })
     expect(check.run).toEqual(["npm", "--loglevel=silent", "run", "build"])
   })
 
   describe("mustNotChange (regeneration wrapper)", () => {
     it("fails, printing exactly the last 3000 characters of output, when the regeneration result cannot be parsed", async () => {
       writePkgScripts({ schema: "gen-schema" })
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas"],
@@ -110,7 +111,7 @@ describe("npmScriptCheck", () => {
 
     it("trims trailing whitespace before taking the last line, so a trailing blank line doesn't shadow the real JSON line", async () => {
       writePkgScripts({ schema: "gen-schema" })
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas"],
@@ -128,7 +129,7 @@ describe("npmScriptCheck", () => {
 
     it("fails, naming the exit code and printing exactly the last 3000 characters, when the wrapped script itself exited non-zero", async () => {
       writePkgScripts({ schema: "gen-schema" })
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas"],
@@ -138,13 +139,13 @@ describe("npmScriptCheck", () => {
       const result = await check.policy(makeContext(makeResult({ exitCode: 0, stdout })))
       expect(result).toEqual({
         outcome: "fail",
-        rationale: `Schema: \`npm run schema\` exited 1.\n${stdout.slice(-3000)}`,
+        rationale: `Schema: \`npm run schema\` exited 1. Fix what it printed, then run \`npm run schema\` again.\n${stdout.slice(-3000)}`,
       })
     })
 
     it("fails, listing files with the exact heading and bullets, when regeneration produced changes", async () => {
       writePkgScripts({ schema: "gen-schema" })
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas"],
@@ -173,7 +174,7 @@ describe("npmScriptCheck", () => {
 
     it("passes when regeneration produced no changes", async () => {
       writePkgScripts({ schema: "gen-schema" })
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas"],
@@ -193,7 +194,7 @@ describe("npmScriptCheck", () => {
     })
 
     it("wires run to the run-generated.mjs wrapper with the script and watched paths", () => {
-      const check = npmScriptCheck({
+      const check = createNpmScriptCheck({
         script: "schema",
         label: "Schema",
         mustNotChange: ["schemas", "api-docs"],

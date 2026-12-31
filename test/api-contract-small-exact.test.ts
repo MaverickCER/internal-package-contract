@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { declaredLevelFromChangesets } from "../scripts/api-contract/changesets.js"
-import { maxLevel, rankAtLeast } from "../scripts/api-contract/levels.js"
+import { getDeclaredLevelFromChangesets } from "../scripts/api-contract/changesets.js"
+import { getMaxLevel, rankAtLeast } from "../scripts/api-contract/levels.js"
 import {
   compareVersions,
   computeMinimumRequiredVersion,
@@ -14,18 +14,19 @@ import {
   summarizeChanges,
   summarizeLowerTierChanges,
 } from "../scripts/api-contract/summarize-changes.js"
+import type { ApiContractChange } from "../scripts/api-contract/evidence-types.js"
 
 const LEVELS = ["none", "patch", "minor", "major"] as const
 
 describe("levels", () => {
-  it("maxLevel is the larger of any two, and a missing one is the identity", () => {
+  it("getMaxLevel is the larger of any two, and a missing one is the identity", () => {
     for (const [i, a] of LEVELS.entries())
-      for (const [j, b] of LEVELS.entries()) expect(maxLevel(a, b)).toBe(LEVELS[Math.max(i, j)])
+      for (const [j, b] of LEVELS.entries()) expect(getMaxLevel(a, b)).toBe(LEVELS[Math.max(i, j)])
     for (const level of LEVELS) {
-      expect(maxLevel(level, undefined)).toBe(level)
-      expect(maxLevel(undefined, level)).toBe(level)
+      expect(getMaxLevel(level, undefined)).toBe(level)
+      expect(getMaxLevel(undefined, level)).toBe(level)
     }
-    expect(maxLevel(undefined, undefined)).toBeUndefined()
+    expect(getMaxLevel(undefined, undefined)).toBeUndefined()
   })
 
   it("rankAtLeast holds exactly when declared is as large as required", () => {
@@ -46,15 +47,15 @@ describe("semver", () => {
   })
 
   it("orders by major, then minor, then patch, returning the difference", () => {
-    const v = (major: number, minor: number, patch: number) => ({ major, minor, patch })
-    expect(compareVersions(v(2, 0, 0), v(1, 9, 9))).toBe(1)
-    expect(compareVersions(v(1, 9, 9), v(2, 0, 0))).toBe(-1)
-    expect(compareVersions(v(5, 0, 0), v(2, 9, 9))).toBe(3)
-    expect(compareVersions(v(1, 3, 0), v(1, 1, 9))).toBe(2)
-    expect(compareVersions(v(1, 1, 0), v(1, 3, 9))).toBe(-2)
-    expect(compareVersions(v(1, 1, 7), v(1, 1, 2))).toBe(5)
-    expect(compareVersions(v(1, 1, 2), v(1, 1, 7))).toBe(-5)
-    expect(compareVersions(v(1, 1, 1), v(1, 1, 1))).toBe(0)
+    const getV = (major: number, minor: number, patch: number) => ({ major, minor, patch })
+    expect(compareVersions(getV(2, 0, 0), getV(1, 9, 9))).toBe(1)
+    expect(compareVersions(getV(1, 9, 9), getV(2, 0, 0))).toBe(-1)
+    expect(compareVersions(getV(5, 0, 0), getV(2, 9, 9))).toBe(3)
+    expect(compareVersions(getV(1, 3, 0), getV(1, 1, 9))).toBe(2)
+    expect(compareVersions(getV(1, 1, 0), getV(1, 3, 9))).toBe(-2)
+    expect(compareVersions(getV(1, 1, 7), getV(1, 1, 2))).toBe(5)
+    expect(compareVersions(getV(1, 1, 2), getV(1, 1, 7))).toBe(-5)
+    expect(compareVersions(getV(1, 1, 1), getV(1, 1, 1))).toBe(0)
   })
 
   it("formats a version", () => {
@@ -73,7 +74,14 @@ describe("semver", () => {
 })
 
 describe("summaries", () => {
-  const change = (explanation: string) => ({ explanation }) as never
+  // A complete change: the summaries read only its explanation.
+  const change = (explanation: string): ApiContractChange => ({
+    id: `change:${explanation}`,
+    path: explanation,
+    kind: "export-added",
+    compatibility: "compatible",
+    explanation,
+  })
 
   it("explains an initial baseline, no change, and a list of changes", () => {
     expect(summarizeChanges([], "unchanged", true)).toBe(
@@ -113,7 +121,7 @@ describe("changesets", () => {
     put("README.md", '---\n"pkg": major\n---\n')
     put("notes.txt", '---\n"pkg": major\n---\n')
     put("d.markdown", '---\n"pkg": major\n---\n')
-    expect(await declaredLevelFromChangesets(root, "pkg")).toEqual({
+    expect(await getDeclaredLevelFromChangesets(root, "pkg")).toEqual({
       changesetCount: 2,
       declaredLevel: "minor",
     })
@@ -122,9 +130,11 @@ describe("changesets", () => {
   it("needs frontmatter that opens on the first line and closes, reading CRLF files too", async () => {
     put("no-open.md", 'text\n---\n"pkg": major\n---\n')
     put("no-close.md", '---\n"pkg": major\n')
+    put("no-first-line.md", 'text\n"pkg": major\n---\n')
+    put("body.md", '---\n"other": patch\n---\n\n"pkg": major\n')
     put("crlf.md", '---\r\n"pkg": patch\r\n---\r\n')
     put("spaced.md", ' ---\n  "pkg" : minor  \n ---\n')
-    expect(await declaredLevelFromChangesets(root, "pkg")).toEqual({
+    expect(await getDeclaredLevelFromChangesets(root, "pkg")).toEqual({
       changesetCount: 2,
       declaredLevel: "minor",
     })
@@ -134,18 +144,18 @@ describe("changesets", () => {
     put("a.md", "---\n@scope/pkg: patch\n---\n")
     put("b.md", "---\n@scope/pkg2: major\n---\n")
     put("c.md", "---\n@scope/pkg: huge\n---\n")
-    expect(await declaredLevelFromChangesets(root, "@scope/pkg")).toEqual({
+    expect(await getDeclaredLevelFromChangesets(root, "@scope/pkg")).toEqual({
       changesetCount: 1,
       declaredLevel: "patch",
     })
   })
 
   it("is none for no pending changesets, or no changeset directory at all", async () => {
-    expect(await declaredLevelFromChangesets(root, "pkg")).toEqual({
+    expect(await getDeclaredLevelFromChangesets(root, "pkg")).toEqual({
       changesetCount: 0,
       declaredLevel: "none",
     })
-    expect(await declaredLevelFromChangesets(path.join(root, "absent"), "pkg")).toEqual({
+    expect(await getDeclaredLevelFromChangesets(path.join(root, "absent"), "pkg")).toEqual({
       changesetCount: 0,
       declaredLevel: "none",
     })
@@ -153,6 +163,6 @@ describe("changesets", () => {
 
   it("reads non-ASCII changeset text", async () => {
     put("a.md", '---\n"pkg": patch\n---\n\nfixé\n')
-    expect((await declaredLevelFromChangesets(root, "pkg")).changesetCount).toBe(1)
+    expect((await getDeclaredLevelFromChangesets(root, "pkg")).changesetCount).toBe(1)
   })
 })

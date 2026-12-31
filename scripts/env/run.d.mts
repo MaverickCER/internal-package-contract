@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const SCHEMA_PATH: string
 export const STANDARD_PACKAGE: string
 export const DOCS_PATH: string
@@ -21,7 +23,7 @@ export interface EnvCapModule {
     }
   }>
 }
-export function lintFriendly(text: string): string
+export function getLintFriendly(text: string): string
 export function loadEnvCap(): Promise<EnvCapModule>
 export function inspectEnv(input: {
   cwd: string
@@ -31,24 +33,24 @@ export function syncRotationIssue(
   report: { findings: { code: string; message: string }[] },
   gh: (args: string[]) => { status: number; stdout: string },
 ): string
-export function run(
-  argv: readonly string[],
-  cwd: string,
-  io: { out: (text: string) => void; err: (text: string) => void },
+export function run(options: {
+  argv: readonly string[]
+  cwd: string
+  io: { writeOut: (text: string) => void; writeError: (text: string) => void }
   hooks?: {
     load?: () => Promise<EnvCapModule>
     gh?: (args: string[]) => { status: number; stdout: string }
-  },
-): Promise<number>
+  }
+}): Promise<number>
 
-export function withoutMachine(
+export function getWithoutMachine(
   text: string,
   roots: string[],
   separator: string,
   caseless: boolean,
 ): string
 
-export function isCaseless(platform: string): boolean
+export function getIsCaseless(platform: string): boolean
 
 /** The patterns that leave out everything in a package but its `ci/` contract. */
-export function outsideContract(cwd: string): string[]
+export function getOutsideContract(cwd: string): string[]

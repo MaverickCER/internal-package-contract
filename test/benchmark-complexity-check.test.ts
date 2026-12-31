@@ -5,14 +5,14 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   BENCHMARK_COMPLEXITY_SCHEMA,
-  benchmarkComplexityCheck,
+  createBenchmarkComplexityCheck,
 } from "../checks/benchmark-complexity.js"
-import { scanComplexity, undeterminedGroups } from "../scripts/benchmark/complexity-scan.mjs"
+import { scanComplexity, getUndeterminedGroups } from "../scripts/benchmark/complexity-scan.mjs"
 import { REQUIRED_FIELDS } from "../scripts/benchmark/complexity-gain.mjs"
-import { makeContext, makeJsonResult, makeResult } from "./support.js"
+import { makeContext, makeJsonResult, makeResult, getEmptyHooksPath } from "./support.js"
 
 const SIZES = [10, 100, 1000, 10000]
-const results = (exponent: number) => ({
+const getResults = (exponent: number) => ({
   results: {
     parse: {
       tiers: Object.fromEntries(
@@ -30,7 +30,7 @@ const results = (exponent: number) => ({
 })
 
 let dir: string
-const git = (...args: string[]) =>
+const getGit = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
     cwd: dir,
     stdio: "ignore",
@@ -40,12 +40,13 @@ const put = (file: string, value: unknown) => {
   writeFileSync(path.join(dir, file), JSON.stringify(value))
 }
 const commit = (message: string) => {
-  git("add", "-A")
-  git("commit", "-q", "-m", message)
+  getGit("add", "-A")
+  getGit("commit", "-q", "-m", message)
 }
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-bench-complexity-"))
-  git("init", "-q")
+  getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+  getGit("config", "core.hooksPath", getEmptyHooksPath())
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -60,7 +61,7 @@ describe("scanComplexity", () => {
     })
   })
   it("has no baseline without a release tag", () => {
-    put("benchmarks/perf/results.json", results(1))
+    put("benchmarks/perf/results.json", getResults(1))
     commit("first")
     expect(scanComplexity(dir)).toEqual({
       state: "no-baseline",
@@ -71,25 +72,28 @@ describe("scanComplexity", () => {
     })
   })
   it("lists the groups whose big-O could not be determined, in every suite", () => {
-    const withAnalysis = (complexity: object) => ({ ...results(1), analysis: { complexity } })
+    const wrapWithAnalysis = (complexity: object) => ({
+      ...getResults(1),
+      analysis: { complexity },
+    })
     put(
       "benchmarks/b/results.json",
-      withAnalysis({
+      wrapWithAnalysis({
         g: { class: null, reason: "no-size-variation", size: 10, variable: "file" },
       }),
     )
     put(
       "benchmarks/a/results.json",
-      withAnalysis({ ok: { class: "linear" }, h: { class: null }, none: null }),
+      wrapWithAnalysis({ ok: { class: "linear" }, h: { class: null }, none: null }),
     )
-    put("benchmarks/c/results.json", results(1))
+    put("benchmarks/c/results.json", getResults(1))
     put("benchmarks/n/results.json", null)
-    expect(undeterminedGroups(dir, ["a", "b", "c", "n"])).toStrictEqual([
+    expect(getUndeterminedGroups(dir, ["a", "b", "c", "n"])).toStrictEqual([
       {
         suite: "a",
         group: "h",
         reason:
-          "the results record no reason (they were written before reasons were recorded); run the benchmark again to get one",
+          "the results record no reason, because they were written before reasons were recorded. Run the benchmark again to get one",
       },
       {
         suite: "b",
@@ -101,14 +105,14 @@ describe("scanComplexity", () => {
     ])
     commit("first")
     expect(scanComplexity(dir).undetermined).toHaveLength(2)
-    git("tag", "v0.1.0")
+    getGit("tag", "v0.1.0")
     expect(scanComplexity(dir).undetermined).toHaveLength(2)
   })
   it("reports a group that got worse since the last release tag", () => {
-    put("benchmarks/perf/results.json", results(1))
+    put("benchmarks/perf/results.json", getResults(1))
     commit("release")
-    git("tag", "v0.1.0")
-    put("benchmarks/perf/results.json", results(2))
+    getGit("tag", "v0.1.0")
+    put("benchmarks/perf/results.json", getResults(2))
     commit("regress")
     const scan = scanComplexity(dir)
     expect(scan.state).toBe("compared")
@@ -125,25 +129,25 @@ describe("scanComplexity", () => {
     ])
   })
   it("compares with the nearest release tag, not an older one", () => {
-    put("benchmarks/perf/results.json", results(1))
+    put("benchmarks/perf/results.json", getResults(1))
     commit("one")
-    git("tag", "v0.1.0")
-    put("benchmarks/perf/results.json", results(2))
+    getGit("tag", "v0.1.0")
+    put("benchmarks/perf/results.json", getResults(2))
     commit("two")
-    git("tag", "v0.2.0")
+    getGit("tag", "v0.2.0")
     expect(scanComplexity(dir).gains).toEqual([])
   })
   it("ignores tags that are not versions", () => {
-    put("benchmarks/perf/results.json", results(1))
+    put("benchmarks/perf/results.json", getResults(1))
     commit("one")
-    git("tag", "nightly")
+    getGit("tag", "nightly")
     expect(scanComplexity(dir).state).toBe("no-baseline")
   })
   it("skips a suite that did not exist or was unreadable at the release", () => {
-    put("benchmarks/old/results.json", results(1))
+    put("benchmarks/old/results.json", getResults(1))
     commit("release")
-    git("tag", "v0.1.0")
-    put("benchmarks/new/results.json", results(3))
+    getGit("tag", "v0.1.0")
+    put("benchmarks/new/results.json", getResults(3))
     commit("add suite")
     expect(scanComplexity(dir)).toMatchObject({ state: "compared", gains: [] })
   })
@@ -151,8 +155,8 @@ describe("scanComplexity", () => {
     mkdirSync(path.join(dir, "benchmarks", "perf"), { recursive: true })
     writeFileSync(path.join(dir, "benchmarks", "perf", "results.json"), "not json")
     commit("release")
-    git("tag", "v0.1.0")
-    put("benchmarks/perf/results.json", results(3))
+    getGit("tag", "v0.1.0")
+    put("benchmarks/perf/results.json", getResults(3))
     commit("fix file")
     expect(() => scanComplexity(dir)).toThrow(SyntaxError)
   })
@@ -168,11 +172,11 @@ const GAIN = {
   currentExponent: 2,
 }
 const judge = (value: unknown) =>
-  benchmarkComplexityCheck({ cwd: dir, now: NOW }).policy(makeContext(makeJsonResult(value)))
-const filled = Object.fromEntries(
+  createBenchmarkComplexityCheck({ cwd: dir, now: NOW }).policy(makeContext(makeJsonResult(value)))
+const FILLED = Object.fromEntries(
   REQUIRED_FIELDS.filter((key) => key !== "justification").map((key) => [key, `${key} written`]),
 )
-const registry = (records: unknown[]) =>
+const getRegistry = (records: unknown[]) =>
   put(".repo-contract/exceptions/benchmark-complexity.json", { exceptions: records })
 const complete = (extra: Record<string, unknown> = {}) => ({
   id: "benchmark-complexity:perf:parse:quadratic",
@@ -181,14 +185,14 @@ const complete = (extra: Record<string, unknown> = {}) => ({
   suite: "perf",
   group: "parse",
   to: "quadratic",
-  ...filled,
+  ...FILLED,
   expires: "",
   ...extra,
 })
 
-describe("benchmarkComplexityCheck (policy)", () => {
+describe("createBenchmarkComplexityCheck (policy)", () => {
   it("runs the bundled script and asks for JSON", () => {
-    const check = benchmarkComplexityCheck()
+    const check = createBenchmarkComplexityCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-benchmark-complexity\.mjs$/)
@@ -231,7 +235,7 @@ describe("benchmarkComplexityCheck (policy)", () => {
     )
   })
   it("fails a gain whose record is incomplete or expired", async () => {
-    registry([complete({ constraint: "" })])
+    getRegistry([complete({ constraint: "" })])
     const incomplete = await judge({
       ok: true,
       state: "compared",
@@ -243,7 +247,7 @@ describe("benchmarkComplexityCheck (policy)", () => {
     expect(incomplete.rationale).toContain(
       "(benchmark-complexity:perf:parse:quadratic is not complete (missing: constraint))",
     )
-    registry([complete({ expires: "2026-01-01" })])
+    getRegistry([complete({ expires: "2026-01-01" })])
     const expired = await judge({
       ok: true,
       state: "compared",
@@ -255,7 +259,7 @@ describe("benchmarkComplexityCheck (policy)", () => {
     expect(expired.rationale).toContain("expires (2026-01-01 has passed)")
   })
   it("passes a gain a complete record accepts, listing it", async () => {
-    registry([complete()])
+    getRegistry([complete()])
     expect(
       await judge({ ok: true, state: "compared", tag: "v0.1.0", suites: ["perf"], gains: [GAIN] }),
     ).toEqual({
@@ -267,7 +271,9 @@ describe("benchmarkComplexityCheck (policy)", () => {
     })
   })
   it("fails when the registry itself is malformed", async () => {
-    registry([complete({ to: "exponential", id: "benchmark-complexity:perf:parse:exponential" })])
+    getRegistry([
+      complete({ to: "exponential", id: "benchmark-complexity:perf:parse:exponential" }),
+    ])
     const result = await judge({
       ok: true,
       state: "compared",
@@ -277,24 +283,29 @@ describe("benchmarkComplexityCheck (policy)", () => {
     })
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(
-      "BenchmarkComplexity: .repo-contract/exceptions/benchmark-complexity.json failed to load, so a complexity increase cannot be judged:",
+      "BenchmarkComplexity: .repo-contract/exceptions/benchmark-complexity.json failed to load, so a complexity increase cannot be judged. Fix each error:",
     )
-    expect(result.rationale).toContain('exceptions[0].to "exponential" is not a complexity class.')
+    expect(result.rationale).toContain(
+      'exceptions[0].to "exponential" is not a complexity class. Set it to one of the classes the suite declares.',
+    )
   })
   it("fails closed on output that is not the envelope", async () => {
-    const result = await benchmarkComplexityCheck().policy(
+    const result = await createBenchmarkComplexityCheck().policy(
       makeContext(makeResult({ stdout: "oops" })),
     )
     expect(result.outcome).toBe("fail")
-    expect(result.rationale).toBe("BenchmarkComplexity: output could not be parsed as JSON.\noops")
+    expect(result.rationale).toBe(
+      "BenchmarkComplexity: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
   })
 })
 
-describe("benchmarkComplexityCheck (policy) -- undetermined big-O", () => {
+describe("createBenchmarkComplexityCheck (policy) -- undetermined big-O", () => {
   const UNKNOWN = [
     { suite: "perf", group: "fn:a", variable: "file", reason: "only 1 file size was usable" },
     { suite: "perf", group: "fn:b", reason: "every size is the same" },
   ]
+  const PLEASE = "Fix the groups listed below so their big-O can be determined."
   const LIST =
     "2 benchmark group(s) have a big-O that could not be determined, so they are not checked against their documentation:\n- perf / fn:a (varying file): only 1 file size was usable\n- perf / fn:b: every size is the same"
   it("warns instead of passing when nothing got worse but some big-O is unknown", async () => {
@@ -309,7 +320,7 @@ describe("benchmarkComplexityCheck (policy) -- undetermined big-O", () => {
       }),
     ).toEqual({
       outcome: "warn",
-      rationale: `BenchmarkComplexity: no release tag exists yet, so there is no released complexity to compare with.\n${LIST}`,
+      rationale: `BenchmarkComplexity: no release tag exists yet, so there is no released complexity to compare with.\n${PLEASE}\n${LIST}`,
     })
     expect(
       await judge({
@@ -322,11 +333,11 @@ describe("benchmarkComplexityCheck (policy) -- undetermined big-O", () => {
       }),
     ).toEqual({
       outcome: "warn",
-      rationale: `BenchmarkComplexity: no benchmark group got worse at big-O across 1 suite(s) since v1.\n${LIST}`,
+      rationale: `BenchmarkComplexity: no benchmark group got worse at big-O across 1 suite(s) since v1.\n${PLEASE}\n${LIST}`,
     })
   })
   it("warns when every increase is accepted but some big-O is unknown", async () => {
-    registry([complete()])
+    getRegistry([complete()])
     const result = await judge({
       ok: true,
       state: "compared",
@@ -371,18 +382,18 @@ describe("benchmarkComplexityCheck (policy) -- undetermined big-O", () => {
   })
 })
 
-describe("benchmarkComplexityCheck (policy) -- edges", () => {
+describe("createBenchmarkComplexityCheck (policy) -- edges", () => {
   it("names the tool when it did not run to completion or could not be spawned", async () => {
-    const check = benchmarkComplexityCheck()
+    const check = createBenchmarkComplexityCheck()
     expect(await check.policy(makeContext(makeResult({ status: "timed_out" })))).toEqual({
       outcome: "fail",
       rationale: "check-benchmark-complexity did not run to completion (status: timed_out).",
     })
   })
   it("judges against the supplied clock, not the real one", async () => {
-    registry([complete({ expires: "2099-10-12" })])
+    getRegistry([complete({ expires: "2099-10-12" })])
     const later = new Date("2100-10-13T12:00:00Z")
-    const result = await benchmarkComplexityCheck({ cwd: dir, now: later }).policy(
+    const result = await createBenchmarkComplexityCheck({ cwd: dir, now: later }).policy(
       makeContext(
         makeJsonResult({ ok: true, state: "compared", tag: "v1", suites: ["perf"], gains: [GAIN] }),
       ),
@@ -391,7 +402,7 @@ describe("benchmarkComplexityCheck (policy) -- edges", () => {
     expect(result.rationale).toContain("expires (2099-10-12 has passed)")
   })
   it("lists every problem when the registry is malformed in more than one way", async () => {
-    registry([
+    getRegistry([
       complete({ to: "slow", id: "benchmark-complexity:perf:parse:slow" }),
       complete({ suite: "", id: "benchmark-complexity::parse:quadratic" }),
     ])
@@ -404,9 +415,9 @@ describe("benchmarkComplexityCheck (policy) -- edges", () => {
     })
     expect(result.rationale).toBe(
       [
-        "BenchmarkComplexity: .repo-contract/exceptions/benchmark-complexity.json failed to load, so a complexity increase cannot be judged:",
-        '- exceptions[0].to "slow" is not a complexity class.',
-        "- exceptions[1].suite must be a non-empty string.",
+        "BenchmarkComplexity: .repo-contract/exceptions/benchmark-complexity.json failed to load, so a complexity increase cannot be judged. Fix each error:",
+        '- exceptions[0].to "slow" is not a complexity class. Set it to one of the classes the suite declares.',
+        "- exceptions[1].suite must be a non-empty string. Write one.",
       ].join("\n"),
     )
   })
@@ -442,20 +453,20 @@ describe("BENCHMARK_COMPLEXITY_SCHEMA", () => {
   })
   it("reports each missing field with its position", () => {
     expect(validate({}).errors).toEqual([
-      "exceptions[3].suite must be a non-empty string.",
-      "exceptions[3].group must be a non-empty string.",
-      "exceptions[3].to must be a non-empty string.",
+      "exceptions[3].suite must be a non-empty string. Write one.",
+      "exceptions[3].group must be a non-empty string. Write one.",
+      "exceptions[3].to must be a non-empty string. Write one.",
     ])
   })
   it("reports exactly the one invalid field, and accepts the cheapest class", () => {
     expect(validate({ group: "parse", to: "quadratic" }).errors).toEqual([
-      "exceptions[3].suite must be a non-empty string.",
+      "exceptions[3].suite must be a non-empty string. Write one.",
     ])
     expect(validate({ suite: "perf", to: "quadratic" }).errors).toEqual([
-      "exceptions[3].group must be a non-empty string.",
+      "exceptions[3].group must be a non-empty string. Write one.",
     ])
     expect(validate({ suite: "perf", group: "parse" }).errors).toEqual([
-      "exceptions[3].to must be a non-empty string.",
+      "exceptions[3].to must be a non-empty string. Write one.",
     ])
     const constant = BENCHMARK_COMPLEXITY_SCHEMA.validateRecord(
       { ...core, id: "benchmark-complexity:perf:parse:constant" },
@@ -467,20 +478,20 @@ describe("BENCHMARK_COMPLEXITY_SCHEMA", () => {
   })
   it("rejects an unknown class and an id that does not match its own fields", () => {
     expect(validate({ suite: "perf", group: "parse", to: "slow" }).errors).toEqual([
-      'exceptions[3].to "slow" is not a complexity class.',
+      'exceptions[3].to "slow" is not a complexity class. Set it to one of the classes the suite declares.',
     ])
     expect(validate({ suite: "perf", group: "emit", to: "quadratic" }).errors).toEqual([
-      'exceptions[3].id "benchmark-complexity:perf:parse:quadratic" does not match the id derived from its own suite, group and class ("benchmark-complexity:perf:emit:quadratic").',
+      'exceptions[3].id "benchmark-complexity:perf:parse:quadratic" does not match the id derived from its own suite, group and class ("benchmark-complexity:perf:emit:quadratic"). Set the id to the derived one.',
     ])
   })
 })
 
 describe("check-benchmark-complexity (script)", () => {
   it("prints the scan of the working directory as one JSON envelope", () => {
-    put("benchmarks/perf/results.json", results(1))
+    put("benchmarks/perf/results.json", getResults(1))
     commit("release")
-    git("tag", "v0.1.0")
-    put("benchmarks/perf/results.json", results(2))
+    getGit("tag", "v0.1.0")
+    put("benchmarks/perf/results.json", getResults(2))
     commit("regress")
     const script = path.resolve(import.meta.dirname, "../scripts/check-benchmark-complexity.mjs")
     const out = JSON.parse(

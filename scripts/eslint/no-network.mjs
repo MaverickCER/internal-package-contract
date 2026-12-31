@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The one ESLint rule the baseline (`eslint.config.mjs`) carries itself: a library's source opens no
 // network connection. Every capability a package needs is supplied by its caller, never taken from the
 // environment, and the network is the capability a reviewer most wants to see absent. This rule is the
@@ -9,17 +11,24 @@
 // that way; a consumer can only turn it off, which is visible.
 //
 // What it reports, in a file it applies to:
-// - importing, re-exporting, `require()`-ing or `import()`-ing a module whose purpose is a connection:
-//   Node's `http`, `https`, `http2`, `net`, `tls`, `dns` and `dgram` (with or without `node:`, any
-//   subpath), `undici` and `ws`. A type-only import or export brings no capability and is allowed.
-// - a reference to a network global (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator`),
-//   bare or through `globalThis`, `window`, `self` or `global`. A local binding of the same name is not
-//   the global and is not reported.
+// - loading a module whose purpose is a connection: Node's `http`, `https`, `http2`, `net`, `tls`, `dns`, `dgram` and
+//   `inspector` (with or without `node:`, any subpath), a module at an `http(s)://` address, or one of the HTTP and
+//   socket packages in NETWORK_PACKAGES. `scripts/eslint/specifiers.mjs` says which ways of loading are read. A
+//   type-only import or export brings no capability and is allowed.
+// - a reference to a network global (`fetch`, `WebSocket` and the others in NETWORK_GLOBALS), bare or through
+//   `globalThis`, `window`, `self` or `global`: as a member (`globalThis["fetch"]` too), through a cast, taken out by
+//   destructuring, or by way of a variable that holds the global object. A local binding of the same name is not the
+//   global and is not reported, nor is a type (`typeof fetch`).
+//
+// What it cannot see: a connection a dependency opens, a child process that opens one, `eval`, and a name worked out
+// at run time. `BundledDependencies`, `SecuritySocket` and `AmbientCapabilities` cover part of that.
 //
 // Where it applies is the baseline's decision (`src/**`), so a package's executable boundary (`bin/`, a
 // CLI) is outside it unless the package adds that path. A feature test such as `typeof fetch ===
 // "function"` is a reference too; a package that needs one says why in an `eslint-disable` comment,
 // which `Suppressions` then keeps visible.
+
+import { createReader, createSpecifierListeners } from "./specifiers.mjs"
 
 /** Modules whose purpose is a network connection, by the name a specifier starts with. */
 export const NETWORK_MODULES = Object.freeze([
@@ -30,7 +39,26 @@ export const NETWORK_MODULES = Object.freeze([
   "tls",
   "dns",
   "dgram",
+  "inspector",
+  "_http_client",
+  "_tls_wrap",
+])
+
+/** Packages whose purpose is a network connection. */
+export const NETWORK_PACKAGES = Object.freeze([
+  "axios",
+  "cross-fetch",
+  "follow-redirects",
+  "got",
+  "isomorphic-fetch",
+  "ky",
+  "needle",
+  "node-fetch",
+  "request",
+  "socket.io-client",
+  "superagent",
   "undici",
+  "websocket",
   "ws",
 ])
 
@@ -40,23 +68,35 @@ export const NETWORK_GLOBALS = Object.freeze([
   "XMLHttpRequest",
   "WebSocket",
   "EventSource",
+  "WebTransport",
+  "RTCPeerConnection",
+  "importScripts",
   "navigator",
 ])
 
 /** The objects a global can be reached through without naming it bare. */
-const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"])
+const GLOBAL_OBJECTS = ["globalThis", "window", "self", "global"]
+
+/** What can stand around an expression and leave its value as it is. */
+const WRAPPERS = new Set([
+  "ChainExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+])
 
 /**
  * @param {string} specifier - an import specifier.
  * @returns {string} the module it names, without the `node:` scheme or a subpath: `node:dns/promises` is `dns`.
  */
-export function moduleOf(specifier) {
+export function getModuleOf(specifier) {
   const bare = specifier.startsWith("node:") ? specifier.slice("node:".length) : specifier
   return bare.slice(0, bare.indexOf("/") === -1 ? bare.length : bare.indexOf("/"))
 }
 
 /** @type {import("eslint").Rule.RuleModule} */
-export const noNetwork = {
+export const NO_NETWORK = {
   meta: {
     type: "problem",
     docs: {
@@ -80,58 +120,67 @@ export const noNetwork = {
     const report = (node, messageId, name) => {
       context.report({ node, messageId, data: { name } })
     }
+    const { getKey } = createReader(context)
+    const { scopeManager } = context.sourceCode
     /**
-     * Reports the node when it is a string literal naming a network module; a dynamic specifier (an identifier,
-     * a template) has no `value` and is not judged.
-     * @param {import("eslint").Rule.Node & { value?: unknown }} node - a specifier node.
+     * The expressions that hold a global object, each with how it was reached, for the message. The walk below visits
+     * one added on the way too, and each one once: `var g = g` names itself.
+     * @type {Map<any, string>}
      */
-    const checkSpecifier = (node) => {
-      if (typeof node.value === "string" && NETWORK_MODULES.includes(moduleOf(node.value))) {
-        report(node, "module", node.value)
+    const holders = new Map()
+    /**
+     * Judges one name taken from a global object.
+     * @param {any} node - where it is taken.
+     * @param {string} from - how the global object was reached.
+     */
+    const judge = (node, from) => {
+      // A rest element has no key, and takes every global without naming one.
+      const key = getKey(node)
+      const name = `${from}.${key}`
+      if (NETWORK_GLOBALS.includes(key)) report(node, "global", name)
+      else if (GLOBAL_OBJECTS.includes(key)) holders.set(node, name)
+    }
+    /**
+     * Follows an expression that holds a global object to each name taken from it.
+     * @param {any} node - the expression.
+     * @param {string} from - how the global object was reached.
+     */
+    const follow = (node, from) => {
+      const { parent } = node
+      if (WRAPPERS.has(parent.type)) holders.set(parent, from)
+      else if (parent.object === node) judge(parent, from)
+      else if (parent.type === "VariableDeclarator") {
+        if (parent.id.type === "ObjectPattern")
+          for (const property of parent.id.properties) judge(property, from)
+        for (const variable of scopeManager.getDeclaredVariables(parent))
+          for (const { identifier, init } of variable.references)
+            if (parent.id.type === "Identifier" && !init) holders.set(identifier, identifier.name)
       }
     }
     return {
-      ImportDeclaration(node) {
-        if (node.importKind !== "type") checkSpecifier(node.source)
-      },
-      ExportNamedDeclaration(node) {
-        // ESLint's AST carries `source: null` for a local export list.
-        if (node.source !== null && node.exportKind !== "type") {
-          checkSpecifier(node.source)
-        }
-      },
-      ExportAllDeclaration(node) {
-        if (node.exportKind !== "type") checkSpecifier(node.source)
-      },
-      ImportExpression(node) {
-        checkSpecifier(node.source)
-      },
-      CallExpression(node) {
-        // Only an identifier has a `name`, so a member call (`x.require(...)`) is not `require`.
-        const [argument] = node.arguments
-        if (node.callee.name === "require" && argument !== undefined) checkSpecifier(argument)
-      },
-      MemberExpression(node) {
-        // A non-computed property is an identifier with a `name`; so is the object when it is bare.
-        if (node.computed) return
-        if (GLOBAL_OBJECTS.has(node.object.name) && NETWORK_GLOBALS.includes(node.property.name)) {
-          report(node, "global", `${node.object.name}.${node.property.name}`)
-        }
-      },
+      ...createSpecifierListeners(context, (node, specifier) => {
+        const name = getModuleOf(specifier)
+        if (
+          NETWORK_MODULES.includes(name) ||
+          NETWORK_PACKAGES.includes(name) ||
+          /^https?:/u.test(specifier)
+        )
+          report(node, "module", specifier)
+      }),
       "Program:exit"() {
         // A global declared to ESLint (`languageOptions.globals`) resolves to a variable of the
         // global scope. An undeclared one is left unresolved, in `through`. A library reaching for
         // either is the finding.
-        const scope = /** @type {import("eslint").Scope.Scope} */ (
-          context.sourceCode.scopeManager.globalScope
-        )
-        for (const name of NETWORK_GLOBALS) {
+        const scope = /** @type {import("eslint").Scope.Scope} */ (scopeManager.globalScope)
+        for (const name of [...NETWORK_GLOBALS, ...GLOBAL_OBJECTS]) {
           const declared = scope.set.get(name)?.references ?? []
           const undeclared = scope.through.filter((reference) => reference.identifier.name === name)
-          for (const reference of [...declared, ...undeclared]) {
-            report(reference.identifier, "global", name)
+          for (const { identifier } of [...declared, ...undeclared]) {
+            if (GLOBAL_OBJECTS.includes(name)) holders.set(identifier, name)
+            else if (identifier.parent.type !== "TSTypeQuery") report(identifier, "global", name)
           }
         }
+        for (const [node, from] of holders) follow(node, from)
       },
     }
   },

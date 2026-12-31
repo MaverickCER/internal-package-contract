@@ -6,7 +6,7 @@ import {
   runCoderabbitCli,
 } from "../../../scripts/coderabbitai/review.js"
 import type { CliDependencies, CliSpawnResult } from "../../../scripts/coderabbitai/review.js"
-import { unavailableReason } from "../../../scripts/coderabbitai/review.js"
+import { getUnavailableReason } from "../../../scripts/coderabbitai/review.js"
 
 /**
  * Fixtures are the real `coderabbit review --agent` event stream shapes repo-contract captured
@@ -25,7 +25,7 @@ const REVIEW_CONTEXT = JSON.stringify({
 const STATUS = JSON.stringify({ type: "status", phase: "analyzing", status: "reviewing" })
 const HEARTBEAT = JSON.stringify({ type: "heartbeat", status: "reviewing" })
 
-function finding(overrides: Record<string, unknown> = {}): string {
+function getFinding(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     type: "finding",
     severity: "major",
@@ -59,7 +59,7 @@ describe("parseAgentStream", () => {
 
   it("normalizes finding events, mapping fileName -> file and codegenInstructions -> summary", () => {
     const result = parseAgentStream(
-      [REVIEW_CONTEXT, finding(), complete({ findings: 1 })].join("\n"),
+      [REVIEW_CONTEXT, getFinding(), complete({ findings: 1 })].join("\n"),
     )
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("expected ok:true")
@@ -69,12 +69,12 @@ describe("parseAgentStream", () => {
       severity: "major",
       summary: "Do the thing at line 3.",
     })
-    expect(result.findings[0]?.id).toMatch(/^coderabbit:src\/example\.ts:major:[0-9a-f]{12}$/)
+    expect(result.findings[0]?.id).toMatch(/^coderabbit:src\/example\.ts:major:[0-9a-f]{64}$/)
   })
 
   it("lower-cases a recognized severity reported in mixed case", () => {
     const result = parseAgentStream(
-      [finding({ severity: "CRITICAL" }), complete({ findings: 1 })].join("\n"),
+      [getFinding({ severity: "CRITICAL" }), complete({ findings: 1 })].join("\n"),
     )
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("expected ok:true")
@@ -83,7 +83,7 @@ describe("parseAgentStream", () => {
 
   it("maps an unrecognized severity value to 'unknown' (not an error)", () => {
     const result = parseAgentStream(
-      [finding({ severity: "blocker" }), complete({ findings: 1 })].join("\n"),
+      [getFinding({ severity: "blocker" }), complete({ findings: 1 })].join("\n"),
     )
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("expected ok:true")
@@ -115,7 +115,7 @@ describe("parseAgentStream", () => {
 
   it("fails closed when the 'complete' count claims fewer findings than were streamed", () => {
     const result = parseAgentStream(
-      [finding(), complete({ findings: 0, status: "review_completed" })].join("\n"),
+      [getFinding(), complete({ findings: 0, status: "review_completed" })].join("\n"),
     )
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected ok:false")
@@ -189,8 +189,8 @@ describe("parseAgentStream", () => {
   it("keeps two findings in the same file+severity distinct when their summary text differs", () => {
     const result = parseAgentStream(
       [
-        finding({ codegenInstructions: "First problem." }),
-        finding({ codegenInstructions: "A different, second problem in the same file." }),
+        getFinding({ codegenInstructions: "First problem." }),
+        getFinding({ codegenInstructions: "A different, second problem in the same file." }),
         complete({ findings: 2 }),
       ].join("\n"),
     )
@@ -208,7 +208,9 @@ describe("parseAgentStream", () => {
   })
 
   it("fails closed on a 'complete' event whose status is neither 'review_completed' nor 'review_skipped'", () => {
-    const result = parseAgentStream([finding(), complete({ status: "review_failed" })].join("\n"))
+    const result = parseAgentStream(
+      [getFinding(), complete({ status: "review_failed" })].join("\n"),
+    )
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected ok:false")
     expect(result.error).toContain("unexpected status")
@@ -223,7 +225,7 @@ describe("parseAgentStream", () => {
 
   it("fails closed on any event after the terminal 'complete' event", () => {
     const result = parseAgentStream(
-      [REVIEW_CONTEXT, complete(), finding(), complete({ findings: 1 })].join("\n"),
+      [REVIEW_CONTEXT, complete(), getFinding(), complete({ findings: 1 })].join("\n"),
     )
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected ok:false")
@@ -232,7 +234,7 @@ describe("parseAgentStream", () => {
 
   it("fails closed on a 'review_skipped' complete event that also carries findings", () => {
     const result = parseAgentStream(
-      [finding(), complete({ status: "review_skipped", findings: 1 })].join("\n"),
+      [getFinding(), complete({ status: "review_skipped", findings: 1 })].join("\n"),
     )
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error("expected ok:false")
@@ -240,7 +242,7 @@ describe("parseAgentStream", () => {
   })
 
   it("reports completed: false when the stream ends without a 'complete' event", () => {
-    const result = parseAgentStream([REVIEW_CONTEXT, STATUS, finding()].join("\n"))
+    const result = parseAgentStream([REVIEW_CONTEXT, STATUS, getFinding()].join("\n"))
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("expected ok:true")
     expect(result.completed).toBe(false)
@@ -265,43 +267,45 @@ describe("reviewArguments()", () => {
 })
 
 const COMPLETE = JSON.stringify({ type: "complete", status: "review_completed", findings: 1 })
-const result = (over: Partial<CliSpawnResult> = {}): CliSpawnResult => ({
+const getResult = (over: Partial<CliSpawnResult> = {}): CliSpawnResult => ({
   stdout: "",
   stderr: "",
   status: 0,
   ...over,
 })
-const failure = (code: string, message = "boom") =>
-  result({ error: Object.assign(new Error(message), { code }) })
+const getFailure = (code: string, message = "boom") =>
+  getResult({ error: Object.assign(new Error(message), { code }) })
 
 describe("interpretCliResult()", () => {
   it("names each way the CLI can fail to run", () => {
-    expect(interpretCliResult(failure("ENOENT"))).toEqual({
+    expect(interpretCliResult(getFailure("ENOENT"))).toEqual({
       status: "unavailable",
       reason: "cli-not-installed",
     })
-    expect(interpretCliResult(failure("ETIMEDOUT"))).toEqual({
+    expect(interpretCliResult(getFailure("ETIMEDOUT"))).toEqual({
       status: "error",
       message: "The `coderabbit` CLI timed out (exceeded 10 minutes).",
     })
-    expect(interpretCliResult(failure("ENOBUFS"))).toEqual({
+    expect(interpretCliResult(getFailure("ENOBUFS"))).toEqual({
       status: "error",
       message: "The `coderabbit` CLI produced more output than its buffer limit.",
     })
-    expect(interpretCliResult(failure("EACCES", "denied"))).toEqual({
+    expect(interpretCliResult(getFailure("EACCES", "denied"))).toEqual({
       status: "error",
       message: "Failed to spawn the `coderabbit` CLI: denied",
     })
   })
 
   it("reports a stream it cannot parse, and one that never completed, with its exit code and stderr", () => {
-    expect(interpretCliResult(result({ stdout: "not json\n" })).status).toBe("error")
-    expect(interpretCliResult(result({ stdout: REVIEW_CONTEXT, status: 3 }))).toEqual({
+    expect(interpretCliResult(getResult({ stdout: "not json\n" })).status).toBe("error")
+    expect(interpretCliResult(getResult({ stdout: REVIEW_CONTEXT, status: 3 }))).toEqual({
       status: "error",
       message: 'coderabbit review --agent ended without a "complete" event (exit code 3).',
     })
     expect(
-      interpretCliResult(result({ stdout: REVIEW_CONTEXT, status: 2, stderr: " auth expired \n" })),
+      interpretCliResult(
+        getResult({ stdout: REVIEW_CONTEXT, status: 2, stderr: " auth expired \n" }),
+      ),
     ).toEqual({
       status: "error",
       message:
@@ -315,7 +319,7 @@ describe("interpretCliResult()", () => {
       ["You are not logged in. Run login first.", "not-signed-in"],
       ["getaddrinfo ENOTFOUND api.coderabbit.ai", "network-unreachable"],
     ] as const) {
-      expect(interpretCliResult(result({ stdout: REVIEW_CONTEXT, status: 1, stderr }))).toEqual({
+      expect(interpretCliResult(getResult({ stdout: REVIEW_CONTEXT, status: 1, stderr }))).toEqual({
         status: "unavailable",
         reason,
       })
@@ -325,14 +329,14 @@ describe("interpretCliResult()", () => {
   it("still reports an unrecognised failure as an error", () => {
     expect(
       interpretCliResult(
-        result({ stdout: REVIEW_CONTEXT, status: 1, stderr: "segmentation fault" }),
+        getResult({ stdout: REVIEW_CONTEXT, status: 1, stderr: "segmentation fault" }),
       ).status,
     ).toBe("error")
   })
 
   it("returns the findings of a completed review", () => {
     const out = interpretCliResult(
-      result({ stdout: [REVIEW_CONTEXT, finding(), COMPLETE].join("\n") }),
+      getResult({ stdout: [REVIEW_CONTEXT, getFinding(), COMPLETE].join("\n") }),
     )
     expect(out.status).toBe("reviewed")
     if (out.status === "reviewed") expect(out.findings).toHaveLength(1)
@@ -340,25 +344,25 @@ describe("interpretCliResult()", () => {
 })
 
 describe("runCoderabbitCli()", () => {
-  const deps = (over: Partial<CliDependencies> = {}): CliDependencies => ({
+  const getDeps = (over: Partial<CliDependencies> = {}): CliDependencies => ({
     env: {},
-    isDetachedHead: () => false,
-    hasUncommittedEdits: () => true,
-    defaultBaseRef: () => "origin/main",
+    getIsDetachedHead: () => false,
+    getHasUncommittedEdits: () => true,
+    getDefaultBaseRef: () => "origin/main",
     spawn: () =>
-      result({
+      getResult({
         stdout: [REVIEW_CONTEXT, COMPLETE.replace('"findings":1', '"findings":0')].join("\n"),
       }),
     ...over,
   })
 
   it("defers to the GitHub App in CI, and cannot review a detached HEAD", () => {
-    expect(runCoderabbitCli(deps({ env: { CI: "true" } }))).toEqual({
+    expect(runCoderabbitCli(getDeps({ env: { CI: "true" } }))).toEqual({
       status: "not-applicable",
       reason: "ci",
       expectedProvider: "coderabbit-github-app",
     })
-    expect(runCoderabbitCli(deps({ isDetachedHead: () => true }))).toEqual({
+    expect(runCoderabbitCli(getDeps({ getIsDetachedHead: () => true }))).toEqual({
       status: "unavailable",
       reason: "git-context-unavailable",
     })
@@ -368,14 +372,16 @@ describe("runCoderabbitCli()", () => {
     const calls: { command: string; args: string[]; options: Record<string, unknown> }[] = []
     const spawn = (command: string, args: string[], options: object) => {
       calls.push({ command, args, options: options as Record<string, unknown> })
-      return result({
+      return getResult({
         stdout: [REVIEW_CONTEXT, COMPLETE.replace('"findings":1', '"findings":0')].join("\n"),
       })
     }
-    expect(runCoderabbitCli(deps({ spawn })).status).toBe("reviewed")
-    expect(runCoderabbitCli(deps({ spawn, hasUncommittedEdits: () => false }))).toMatchObject({
-      status: "reviewed",
-    })
+    expect(runCoderabbitCli(getDeps({ spawn })).status).toBe("reviewed")
+    expect(runCoderabbitCli(getDeps({ spawn, getHasUncommittedEdits: () => false }))).toMatchObject(
+      {
+        status: "reviewed",
+      },
+    )
     expect(calls[0]).toMatchObject({
       command: "coderabbit",
       args: ["review", "--agent", "--uncommitted"],
@@ -385,14 +391,14 @@ describe("runCoderabbitCli()", () => {
   })
 
   it("normalizes a failing spawn", () => {
-    expect(runCoderabbitCli(deps({ spawn: () => failure("ENOENT") }))).toEqual({
+    expect(runCoderabbitCli(getDeps({ spawn: () => getFailure("ENOENT") }))).toEqual({
       status: "unavailable",
       reason: "cli-not-installed",
     })
   })
 })
 
-describe("unavailableReason", () => {
+describe("getUnavailableReason", () => {
   it("recognises each way the CLI cannot run on this machine", () => {
     for (const text of [
       "Failed to get git information",
@@ -400,7 +406,7 @@ describe("unavailableReason", () => {
       "unknown revision origin/x",
       "bad revision 'x'",
     ]) {
-      expect(unavailableReason(text)).toBe("git-context-unavailable")
+      expect(getUnavailableReason(text)).toBe("git-context-unavailable")
     }
     for (const text of [
       "not logged in",
@@ -419,10 +425,10 @@ describe("unavailableReason", () => {
       "code 401",
       "request failed with HTTP 401 Unauthorized",
     ]) {
-      expect(unavailableReason(text)).toBe("not-signed-in")
+      expect(getUnavailableReason(text)).toBe("not-signed-in")
     }
     for (const text of ["error at line 401", "port 4010", "http 4010"]) {
-      expect(unavailableReason(text)).toBeUndefined()
+      expect(getUnavailableReason(text)).toBeUndefined()
     }
     for (const text of [
       "ENOTFOUND",
@@ -433,12 +439,12 @@ describe("unavailableReason", () => {
       "network unreachable",
       "fetch failed",
     ]) {
-      expect(unavailableReason(text)).toBe("network-unreachable")
+      expect(getUnavailableReason(text)).toBe("network-unreachable")
     }
   })
   it("says nothing about output that is not about the environment", () => {
-    expect(unavailableReason("")).toBeUndefined()
-    expect(unavailableReason("a finding about line 401 of a file")).toBeUndefined()
-    expect(unavailableReason("segmentation fault")).toBeUndefined()
+    expect(getUnavailableReason("")).toBeUndefined()
+    expect(getUnavailableReason("a finding about line 401 of a file")).toBeUndefined()
+    expect(getUnavailableReason("segmentation fault")).toBeUndefined()
   })
 })

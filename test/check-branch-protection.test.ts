@@ -3,13 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { getEmptyHooksPath } from "./support.js"
 
 /**
  * The script behind the `BranchProtection` check, run for real against a fake `gh` on PATH, so the
  * JSON the policy reads is proven to carry what the policy judges: which rules a covering ruleset has,
  * which contexts it requires, and whether those checks are strict.
  */
-const script = path.resolve(__dirname, "../scripts/check-branch-protection.mjs")
+const SCRIPT = path.resolve(__dirname, "../scripts/check-branch-protection.mjs")
 
 let cwd: string
 let binDir: string
@@ -17,7 +18,9 @@ beforeEach(() => {
   cwd = mkdtempSync(path.join(tmpdir(), "ipc-check-branch-protection-"))
   binDir = path.join(cwd, "bin")
   mkdirSync(binDir)
-  spawnSync("git", ["init", "-q", "-b", "main"], { cwd })
+  spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main"], {
+    cwd,
+  })
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widget.git"], { cwd })
 })
 afterEach(() => rmSync(cwd, { recursive: true, force: true }))
@@ -38,7 +41,7 @@ process.stdout.write(typeof value === "string" ? value : JSON.stringify(value))
 }
 
 function run(): Record<string, unknown> {
-  const result = spawnSync(process.execPath, [script], {
+  const result = spawnSync(process.execPath, [SCRIPT], {
     cwd,
     encoding: "utf8",
     env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env["PATH"] ?? ""}` },
@@ -47,7 +50,7 @@ function run(): Record<string, unknown> {
   return JSON.parse(result.stdout) as Record<string, unknown>
 }
 
-const ruleset = (strict: boolean) => ({
+const getRuleset = (strict: boolean) => ({
   id: 7,
   conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
   rules: [
@@ -69,7 +72,7 @@ describe.skipIf(process.platform === "win32")("check-branch-protection.mjs", () 
     installGh({
       "repos/acme/widget": "main",
       "repos/acme/widget/rulesets": [{ id: 7, target: "branch", enforcement: "active" }],
-      "repos/acme/widget/rulesets/7": ruleset(true),
+      "repos/acme/widget/rulesets/7": getRuleset(true),
     })
     expect(run()).toEqual({
       ok: true,
@@ -84,14 +87,26 @@ describe.skipIf(process.platform === "win32")("check-branch-protection.mjs", () 
       strictStatusChecks: true,
       requiresThreadResolution: true,
       aggregateWorkflow: null,
+      hasCodeOwners: false,
     })
+  })
+
+  it("reports a CODEOWNERS file where GitHub reads one", () => {
+    installGh({
+      "repos/acme/widget": "main",
+      "repos/acme/widget/rulesets": [{ id: 7, target: "branch", enforcement: "active" }],
+      "repos/acme/widget/rulesets/7": getRuleset(true),
+    })
+    mkdirSync(path.join(cwd, ".github"), { recursive: true })
+    writeFileSync(path.join(cwd, ".github", "CODEOWNERS"), "* @acme\n")
+    expect(run()["hasCodeOwners"]).toBe(true)
   })
 
   it("names the workflow that defines both a contract and a required job, and only such a workflow", () => {
     installGh({
       "repos/acme/widget": "main",
       "repos/acme/widget/rulesets": [{ id: 7, target: "branch", enforcement: "active" }],
-      "repos/acme/widget/rulesets/7": ruleset(true),
+      "repos/acme/widget/rulesets/7": getRuleset(true),
     })
     const workflows = path.join(cwd, ".github", "workflows")
     mkdirSync(workflows, { recursive: true })
@@ -107,7 +122,7 @@ describe.skipIf(process.platform === "win32")("check-branch-protection.mjs", () 
     installGh({
       "repos/acme/widget": "main",
       "repos/acme/widget/rulesets": [{ id: 7, target: "branch", enforcement: "active" }],
-      "repos/acme/widget/rulesets/7": ruleset(false),
+      "repos/acme/widget/rulesets/7": getRuleset(false),
     })
     const out = run()
     expect(out["hasRequiredStatusChecks"]).toBe(true)
@@ -123,7 +138,7 @@ describe.skipIf(process.platform === "win32")("check-branch-protection.mjs", () 
         { id: 3, target: "branch", enforcement: "active" },
       ],
       "repos/acme/widget/rulesets/3": {
-        ...ruleset(true),
+        ...getRuleset(true),
         conditions: { ref_name: { include: ["refs/heads/release"], exclude: [] } },
       },
     })

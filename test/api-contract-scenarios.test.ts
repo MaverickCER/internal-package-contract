@@ -11,12 +11,13 @@ import {
   summarizeLowerTierChanges,
 } from "../scripts/api-contract/summarize-changes.js"
 import type { NormalizedMember } from "../scripts/api-contract/model-normalizer.js"
+import { getEmptyHooksPath } from "./support.js"
 
 /**
  * A table of source edits, each classified against a committed baseline by the real engine. Every row
  * names the kind of change the diff must contain and the impact it must have.
  */
-const tsc = path.join(
+const TSC = path.join(
   path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
   "bin/tsc",
 )
@@ -74,21 +75,22 @@ export interface Versioned {
 `
 
 let root: string
-const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" })
+const getGit = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" })
 const write = (rel: string, text: string) => {
   mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
   writeFileSync(path.join(root, rel), text)
 }
-const source = (text: string) => {
+const getSource = (text: string) => {
   write("src/index.ts", text)
-  execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
+  execFileSync(process.execPath, [TSC, "-p", "tsconfig.json"], { cwd: root, stdio: "ignore" })
 }
 
 beforeAll(async () => {
   root = mkdtempSync(path.join(tmpdir(), "ipc-api-scen-"))
-  git("init", "-q", "-b", "main")
-  git("config", "user.email", "t@example.com")
-  git("config", "user.name", "t")
+  getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+  getGit("config", "core.hooksPath", getEmptyHooksPath())
+  getGit("config", "user.email", "t@example.com")
+  getGit("config", "user.name", "t")
   write("package.json", JSON.stringify({ name: "fx", version: "1.2.0", type: "module" }))
   write(
     "tsconfig.json",
@@ -109,10 +111,10 @@ beforeAll(async () => {
   )
   write("typedoc.json", JSON.stringify({ entryPoints: ["src/index.ts"] }))
   write(".gitignore", "dist/\n.repo-contract/api-contract/*/current*\n")
-  source(BASE)
+  getSource(BASE)
   await runApiContractCheck(root, "public")
-  git("add", "-A")
-  git("commit", "-q", "-m", "baseline")
+  getGit("add", "-A")
+  getGit("commit", "-q", "-m", "baseline")
 }, 120_000)
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -124,7 +126,7 @@ interface Row {
   impact: "breaking" | "compatible" | "unknown" | "unchanged"
 }
 
-const rows: Row[] = [
+const ROWS: Row[] = [
   {
     name: "removing an overload",
     edit: (t) => t.replace("/** @public */\nexport function pick(value: number): number\n", ""),
@@ -276,14 +278,14 @@ const rows: Row[] = [
 
 describe("the API-contract engine classifies each kind of change", { timeout: 180_000 }, () => {
   it("sees no change in the unedited source", async () => {
-    source(BASE)
+    getSource(BASE)
     const evidence = await runApiContractCheck(root, "public")
     expect(evidence.targets[0]).toMatchObject({ impact: "unchanged", diff: [] })
   })
 
-  for (const row of rows) {
+  for (const row of ROWS) {
     it(row.name, async () => {
-      source(row.edit(BASE))
+      getSource(row.edit(BASE))
       const evidence = await runApiContractCheck(root, "public")
       const target = evidence.targets[0]
       expect(
@@ -299,7 +301,7 @@ describe("the API-contract engine classifies each kind of change", { timeout: 18
   }
 
   it("keeps changes to a beta export out of the public diff, and reports them as informational", async () => {
-    source(
+    getSource(
       BASE.replace(
         "export function experimental(): void {}",
         "export function experimental(extra: string): void { void extra }",
@@ -314,7 +316,7 @@ describe("the API-contract engine classifies each kind of change", { timeout: 18
 })
 
 describe("detectSchemaVersionDrift() and the summaries, directly", () => {
-  const member = (
+  const getMember = (
     over: Partial<NormalizedMember> & { canonicalReference: string },
   ): NormalizedMember => ({
     scopedName: over.name ?? "m",
@@ -324,21 +326,21 @@ describe("detectSchemaVersionDrift() and the summaries, directly", () => {
     isDeprecated: false,
     ...over,
   })
-  const iface = member({
+  const iface = getMember({
     canonicalReference: "p!S:interface",
     name: "S",
     kind: "Interface",
     isTopLevelExport: true,
   })
-  const version = (text: string) =>
-    member({
+  const getVersion = (text: string) =>
+    getMember({
       canonicalReference: "p!S#version:member",
       parentCanonicalReference: "p!S:interface",
       name: "version",
       propertyTypeExcerptText: text,
     })
-  const other = (name: string) =>
-    member({
+  const getOther = (name: string) =>
+    getMember({
       canonicalReference: `p!S#${name}:member`,
       parentCanonicalReference: "p!S:interface",
       name,
@@ -350,14 +352,14 @@ describe("detectSchemaVersionDrift() and the summaries, directly", () => {
   it("flags an interface that changed shape under an unchanged version literal, naming the file", () => {
     const base = mapOf(
       { ...iface, fileUrlPath: "src/s.ts" } as NormalizedMember,
-      version("1"),
-      other("a"),
+      getVersion("1"),
+      getOther("a"),
     )
     const cur = mapOf(
       { ...iface, fileUrlPath: "src/s.ts" } as NormalizedMember,
-      version("1"),
-      other("a"),
-      other("b"),
+      getVersion("1"),
+      getOther("a"),
+      getOther("b"),
     )
     const [change] = detectSchemaVersionDrift(base, cur)
     expect(change).toMatchObject({
@@ -368,13 +370,13 @@ describe("detectSchemaVersionDrift() and the summaries, directly", () => {
       "in src/s.ts changed shape (1 member(s) added/removed/changed)",
     )
     const removed = detectSchemaVersionDrift(
-      mapOf(iface, version("1"), other("a"), other("b")),
-      mapOf(iface, version("1"), other("a")),
+      mapOf(iface, getVersion("1"), getOther("a"), getOther("b")),
+      mapOf(iface, getVersion("1"), getOther("a")),
     )
     expect(removed).toHaveLength(1)
     const retyped = detectSchemaVersionDrift(
-      mapOf(iface, version("1"), other("a")),
-      mapOf(iface, version("1"), { ...other("a"), propertyTypeExcerptText: "number" }),
+      mapOf(iface, getVersion("1"), getOther("a")),
+      mapOf(iface, getVersion("1"), { ...getOther("a"), propertyTypeExcerptText: "number" }),
     )
     expect(retyped).toHaveLength(1)
   })
@@ -382,36 +384,39 @@ describe("detectSchemaVersionDrift() and the summaries, directly", () => {
   it("is silent when the literal moved, nothing else changed, only a file moved, or the shape is not a versioned interface", () => {
     expect(
       detectSchemaVersionDrift(
-        mapOf(iface, version("1"), other("a")),
-        mapOf(iface, version("2"), other("a"), other("b")),
+        mapOf(iface, getVersion("1"), getOther("a")),
+        mapOf(iface, getVersion("2"), getOther("a"), getOther("b")),
       ),
     ).toEqual([])
     expect(
       detectSchemaVersionDrift(
-        mapOf(iface, version("1"), other("a")),
-        mapOf(iface, version("1"), other("a")),
+        mapOf(iface, getVersion("1"), getOther("a")),
+        mapOf(iface, getVersion("1"), getOther("a")),
       ),
     ).toEqual([])
     expect(
       detectSchemaVersionDrift(
-        mapOf(iface, version("1"), { ...other("a"), fileUrlPath: "x.ts" }),
-        mapOf(iface, version("1"), { ...other("a"), fileUrlPath: "y.ts" }),
+        mapOf(iface, getVersion("1"), { ...getOther("a"), fileUrlPath: "x.ts" }),
+        mapOf(iface, getVersion("1"), { ...getOther("a"), fileUrlPath: "y.ts" }),
       ),
     ).toEqual([])
     expect(
-      detectSchemaVersionDrift(mapOf(iface, other("a")), mapOf(iface, other("a"), other("b"))),
+      detectSchemaVersionDrift(
+        mapOf(iface, getOther("a")),
+        mapOf(iface, getOther("a"), getOther("b")),
+      ),
     ).toEqual([])
     expect(
       detectSchemaVersionDrift(
-        mapOf(iface, version("string"), other("a")),
-        mapOf(iface, version("string"), other("a"), other("b")),
+        mapOf(iface, getVersion("string"), getOther("a")),
+        mapOf(iface, getVersion("string"), getOther("a"), getOther("b")),
       ),
     ).toEqual([])
     const notInterface = { ...iface, kind: "Class" }
     expect(
       detectSchemaVersionDrift(
-        mapOf(notInterface, version("1")),
-        mapOf(notInterface, version("1"), other("a")),
+        mapOf(notInterface, getVersion("1")),
+        mapOf(notInterface, getVersion("1"), getOther("a")),
       ),
     ).toEqual([])
     expect(detectSchemaVersionDrift(mapOf(), mapOf(iface))).toEqual([])

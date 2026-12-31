@@ -4,7 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { evaluateApiContractPolicy } from "../checks/api-contract.js"
-import { requiredLevelFor } from "../scripts/api-contract/levels.js"
+import { getRequiredLevelFor } from "../scripts/api-contract/levels.js"
 import type {
   ApiContractEvidence,
   ApiContractTargetResult,
@@ -12,7 +12,7 @@ import type {
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
 /** A minimal, otherwise-unchanged target result: each test overrides only what it needs. */
-function baseTarget(overrides: Partial<ApiContractTargetResult> = {}): ApiContractTargetResult {
+function getBaseTarget(overrides: Partial<ApiContractTargetResult> = {}): ApiContractTargetResult {
   return {
     target: "index",
     initialBaseline: false,
@@ -33,10 +33,10 @@ function baseTarget(overrides: Partial<ApiContractTargetResult> = {}): ApiContra
   }
 }
 
-function baseEvidence(overrides: Partial<ApiContractEvidence> = {}): ApiContractEvidence {
+function getBaseEvidence(overrides: Partial<ApiContractEvidence> = {}): ApiContractEvidence {
   return {
     currentVersion: "1.0.0",
-    targets: [baseTarget()],
+    targets: [getBaseTarget()],
     requiredLevel: "none",
     minimumRequiredVersion: "1.0.0",
     summary: "[index] No public API changes detected.",
@@ -49,13 +49,13 @@ function baseEvidence(overrides: Partial<ApiContractEvidence> = {}): ApiContract
 
 describe("evaluateApiContractPolicy", () => {
   it("passes when nothing changed and the branch declares no changeset", () => {
-    const result = evaluateApiContractPolicy({ evidence: baseEvidence() })
+    const result = evaluateApiContractPolicy({ evidence: getBaseEvidence() })
     expect(result.outcome).toBe("pass")
   })
 
   it("fails when the branch rewrote a baseline without a release, naming it", () => {
     const result = evaluateApiContractPolicy({
-      evidence: baseEvidence({
+      evidence: getBaseEvidence({
         currentVersion: "1.0.0",
         editedBaselines: [".repo-contract/api-contract/index/baseline.api.json"],
       }),
@@ -72,7 +72,7 @@ describe("evaluateApiContractPolicy", () => {
 
   it("names every rewritten baseline, separated by a comma", () => {
     const result = evaluateApiContractPolicy({
-      evidence: baseEvidence({
+      evidence: getBaseEvidence({
         editedBaselines: [
           ".repo-contract/api-contract/index/baseline.api.json",
           ".repo-contract/api-contract/extra/baseline.api.json",
@@ -86,7 +86,7 @@ describe("evaluateApiContractPolicy", () => {
 
   it("fails on a baseline the last release did not refresh, even when nothing changed", () => {
     const result = evaluateApiContractPolicy({
-      evidence: baseEvidence({ currentVersion: "0.7.5", staleBaselines: ["index@0.6.0"] }),
+      evidence: getBaseEvidence({ currentVersion: "0.7.5", staleBaselines: ["index@0.6.0"] }),
     })
     expect(result).toEqual({
       outcome: "fail",
@@ -100,7 +100,7 @@ describe("evaluateApiContractPolicy", () => {
 
   it("names every stale baseline, separated by a comma", () => {
     const result = evaluateApiContractPolicy({
-      evidence: baseEvidence({
+      evidence: getBaseEvidence({
         currentVersion: "0.7.5",
         staleBaselines: ["index@0.6.0", "extra@0.5.0"],
       }),
@@ -111,9 +111,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("passes on the initial baseline run", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       targets: [
-        baseTarget({
+        getBaseTarget({
           initialBaseline: true,
           baseline: undefined,
           diff: [],
@@ -131,9 +131,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("fails a breaking change with no changeset, naming the target and the breaking path", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       targets: [
-        baseTarget({
+        getBaseTarget({
           diff: [
             {
               id: "ref#export-removed",
@@ -160,8 +160,8 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("fails when a changeset under-declares the required bump", () => {
-    const evidence = baseEvidence({
-      targets: [baseTarget({ impact: "breaking", requiredLevel: "major", diff: [] })],
+    const evidence = getBaseEvidence({
+      targets: [getBaseTarget({ impact: "breaking", requiredLevel: "major", diff: [] })],
       requiredLevel: "major",
       changesets: { changesetCount: 1, declaredLevel: "patch", satisfied: false },
     })
@@ -171,8 +171,8 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("passes when a changeset declares at least the required bump", () => {
-    const evidence = baseEvidence({
-      targets: [baseTarget({ impact: "breaking", requiredLevel: "major" })],
+    const evidence = getBaseEvidence({
+      targets: [getBaseTarget({ impact: "breaking", requiredLevel: "major" })],
       requiredLevel: "major",
       minimumRequiredVersion: "2.0.0",
       changesets: { changesetCount: 1, declaredLevel: "major", satisfied: true },
@@ -183,9 +183,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("warns, never fails, when a target's impact is unknown", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       targets: [
-        baseTarget({
+        getBaseTarget({
           impact: "unknown",
           requiredLevel: undefined,
           minimumRequiredVersion: undefined,
@@ -200,9 +200,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("fails on a stale schema-version literal even when the changeset would otherwise satisfy the requirement", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       targets: [
-        baseTarget({
+        getBaseTarget({
           diff: [
             {
               id: "ref#schema-version-literal",
@@ -225,9 +225,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("aggregates required level across several targets, naming each in the breaking-paths list", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       targets: [
-        baseTarget({
+        getBaseTarget({
           target: "runtime",
           diff: [
             {
@@ -241,7 +241,7 @@ describe("evaluateApiContractPolicy", () => {
           impact: "breaking",
           requiredLevel: "major",
         }),
-        baseTarget({ target: "build" }),
+        getBaseTarget({ target: "build" }),
       ],
       requiredLevel: "major",
       changesets: { changesetCount: 0, declaredLevel: "none", satisfied: false },
@@ -252,10 +252,10 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("fail: joins several breaking paths with a comma, excludes non-breaking diff items, pluralizes changesets, and appends the lower-tier line", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           target: "index",
           diff: [
             {
@@ -285,7 +285,7 @@ describe("evaluateApiContractPolicy", () => {
           impact: "breaking",
           requiredLevel: "major",
         }),
-        baseTarget({
+        getBaseTarget({
           target: "runtime",
           diff: [
             {
@@ -327,7 +327,7 @@ describe("evaluateApiContractPolicy", () => {
         "",
         "Breaking public-API change(s): `[index] removedFn`, `[runtime] otherRemoved`.",
         "",
-        "The changesets on this branch do not declare a `major` release. Run `npx changeset add` and declare a `major` bump for this change, so Changesets bumps the version correctly.",
+        "The changesets on this branch do not declare a `major` release. Run `npx changeset add` and declare a `major` bump for this change, so Changesets bumps the version correctly. Add that changeset, then run the check again.",
         "",
         "3 non-public change(s) also detected across 2 target(s) (informational only).",
       ].join("\n"),
@@ -335,10 +335,10 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("fail: omits the breaking-changes line entirely when no diff item is compatibility 'breaking', uses 'minor' remediation, and has no lower-tier line", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           diff: [
             {
               id: "c1#export-added",
@@ -363,15 +363,15 @@ describe("evaluateApiContractPolicy", () => {
         "",
         "Release level: 0 changeset(s) declare `none`; the API diff requires `minor`.",
         "",
-        "The changesets on this branch do not declare a `minor` release. Run `npx changeset add` and declare a `minor` bump for this change, so Changesets bumps the version correctly.",
+        "The changesets on this branch do not declare a `minor` release. Run `npx changeset add` and declare a `minor` bump for this change, so Changesets bumps the version correctly. Add that changeset, then run the check again.",
       ].join("\n"),
     })
   })
 
   it("fail: singular changeset wording ('1 changeset declares') and 'patch' remediation text", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
-      targets: [baseTarget({ diff: [], impact: "compatible", requiredLevel: "patch" })],
+      targets: [getBaseTarget({ diff: [], impact: "compatible", requiredLevel: "patch" })],
       requiredLevel: "patch",
       changesets: { changesetCount: 1, declaredLevel: "none", satisfied: false },
     })
@@ -383,16 +383,16 @@ describe("evaluateApiContractPolicy", () => {
         "",
         "Release level: 1 changeset declares `none`; the API diff requires `patch`.",
         "",
-        "The changesets on this branch do not declare a `patch` release. Run `npx changeset add` and declare a `patch` bump for this change, so Changesets bumps the version correctly.",
+        "The changesets on this branch do not declare a `patch` release. Run `npx changeset add` and declare a `patch` bump for this change, so Changesets bumps the version correctly. Add that changeset, then run the check again.",
       ].join("\n"),
     })
   })
 
   it("fail: falls back to a `?` required level and the generic remediation sentence when the required level is unknown but changesets are unsatisfied", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           diff: [],
           impact: "unknown",
           requiredLevel: undefined,
@@ -411,16 +411,16 @@ describe("evaluateApiContractPolicy", () => {
         "",
         "Release level: 3 changeset(s) declare `none`; the API diff requires `unknown`.",
         "",
-        "The changesets on this branch do not declare a `?` release. Run `npx changeset add` and declare the required bump for this change, so Changesets bumps the version correctly.",
+        "The changesets on this branch do not declare a `?` release. Run `npx changeset add` and declare the required bump for this change, so Changesets bumps the version correctly. Add that changeset, then run the check again.",
       ].join("\n"),
     })
   })
 
   it("stale-literal fail: bullets every violation with its target prefix, and has no lower-tier line when nothing else changed", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           target: "index",
           diff: [
             {
@@ -434,7 +434,7 @@ describe("evaluateApiContractPolicy", () => {
           impact: "breaking",
           requiredLevel: "major",
         }),
-        baseTarget({
+        getBaseTarget({
           target: "runtime",
           diff: [
             {
@@ -456,7 +456,7 @@ describe("evaluateApiContractPolicy", () => {
       rationale: [
         "Contract impact: TEST SUMMARY",
         "",
-        "Internal schema-version consistency violation(s):",
+        "Internal schema-version consistency violation(s). Fix each one:",
         "- [index] SchemaA changed shape but its `version` literal is still 1.",
         "- [runtime] SchemaB changed shape but its `version` literal is still 1.",
       ].join("\n"),
@@ -464,10 +464,10 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("stale-literal fail: includes the lower-tier line when non-public changes also exist", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           diff: [
             {
               id: "s1#schema-version-literal",
@@ -499,7 +499,7 @@ describe("evaluateApiContractPolicy", () => {
       rationale: [
         "Contract impact: TEST SUMMARY",
         "",
-        "Internal schema-version consistency violation(s):",
+        "Internal schema-version consistency violation(s). Fix each one:",
         "- [index] SchemaA changed shape.",
         "",
         "1 non-public change(s) also detected across 1 target(s) (informational only).",
@@ -508,10 +508,10 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("warn: exact rationale with no lower-tier line", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           impact: "unknown",
           requiredLevel: undefined,
           minimumRequiredVersion: undefined,
@@ -527,16 +527,16 @@ describe("evaluateApiContractPolicy", () => {
       rationale: [
         "Contract impact: TEST SUMMARY",
         "",
-        "The public contract could not be deterministically classified, so no minimum required level can be established. The branch's changesets declare `none`. Manually confirm that is an appropriate bump for this change.",
+        "The public contract could not be deterministically classified, so no minimum required level can be established. The branch's changesets declare `none`. Manually confirm that is an appropriate bump for this change. Run `internal-package-contract report` to read the change.",
       ].join("\n"),
     })
   })
 
   it("warn: exact rationale including the lower-tier line when non-public changes exist", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           impact: "unknown",
           requiredLevel: undefined,
           minimumRequiredVersion: undefined,
@@ -550,7 +550,7 @@ describe("evaluateApiContractPolicy", () => {
             },
           ],
         }),
-        baseTarget({ target: "runtime" }),
+        getBaseTarget({ target: "runtime" }),
       ],
       requiredLevel: undefined,
       minimumRequiredVersion: undefined,
@@ -562,7 +562,7 @@ describe("evaluateApiContractPolicy", () => {
       rationale: [
         "Contract impact: TEST SUMMARY",
         "",
-        "The public contract could not be deterministically classified, so no minimum required level can be established. The branch's changesets declare `patch`. Manually confirm that is an appropriate bump for this change.",
+        "The public contract could not be deterministically classified, so no minimum required level can be established. The branch's changesets declare `patch`. Manually confirm that is an appropriate bump for this change. Run `internal-package-contract report` to read the change.",
         "",
         "1 non-public change(s) also detected across 2 target(s) (informational only).",
       ].join("\n"),
@@ -570,9 +570,9 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("pass: exact rationale with the minimum-version line, singular changeset wording, and no lower-tier line", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
-      targets: [baseTarget({ requiredLevel: "none", minimumRequiredVersion: "1.2.0" })],
+      targets: [getBaseTarget({ requiredLevel: "none", minimumRequiredVersion: "1.2.0" })],
       requiredLevel: "none",
       minimumRequiredVersion: "1.2.0",
       changesets: { changesetCount: 1, declaredLevel: "none", satisfied: true },
@@ -590,10 +590,10 @@ describe("evaluateApiContractPolicy", () => {
   })
 
   it("pass: omits the minimum-version line entirely when absent, pluralizes changesets, and includes the lower-tier line", () => {
-    const evidence = baseEvidence({
+    const evidence = getBaseEvidence({
       summary: "TEST SUMMARY",
       targets: [
-        baseTarget({
+        getBaseTarget({
           requiredLevel: "none",
           minimumRequiredVersion: undefined,
           lowerTierDiff: [
@@ -627,18 +627,18 @@ describe("evaluateApiContractPolicy", () => {
 
 /**
  * This package's own `scripts/api-contract/check.ts` (the same absolute path
- * `checks/api-contract.ts`'s own `checkScript` constant resolves to (computed there from
+ * `checks/api-contract.ts`'s own `CHECK_SCRIPT` constant resolves to (computed there from
  * `import.meta.url` one level up, in `checks/`; computed here from this test file's own
  * `import.meta.url` one level up, in `test/`) both siblings of the repo root). Asserted as an
  * exact value (not a suffix match) so a mutant that drops the `".."` segment (which would
  * resolve to a nonexistent `checks/scripts/api-contract/check.ts` instead) still fails: a suffix
  * match alone can't tell the two apart.
  */
-const expectedCheckScript = fileURLToPath(
+const EXPECTED_CHECK_SCRIPT = fileURLToPath(
   new URL("../scripts/api-contract/check.ts", import.meta.url),
 )
 
-describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConfig` branch)", () => {
+describe("API_CONTRACT_CHECK (module export -- checks/api-contract.ts's `HAS_TYPEDOC_CONFIG` branch)", () => {
   let dir: string | undefined
   let cacheBust = 0
 
@@ -651,12 +651,12 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
   })
 
   /**
-   * Imports a fresh module instance with `process.cwd()` mocked to `cwd`: `hasTypedocConfig` is
+   * Imports a fresh module instance with `process.cwd()` mocked to `cwd`: `HAS_TYPEDOC_CONFIG` is
    * computed once, at import time, from `process.cwd()`, so exercising both branches requires a
    * fresh module per `cwd`. Uses a cache-busting query string (Vite/Vitest's own documented
    * re-import technique) rather than `vi.resetModules()`, which clears the *entire* shared module
    * registry and was observed to disturb unrelated static-mutant coverage attribution elsewhere
-   * (`checks/shared.ts`'s `packageRoot`) when run under Stryker.
+   * (`checks/shared.ts`'s `PACKAGE_ROOT`) when run under Stryker.
    */
   async function importFresh(cwd: string): Promise<typeof import("../checks/api-contract.js")> {
     vi.spyOn(process, "cwd").mockReturnValue(cwd)
@@ -672,8 +672,12 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     writeFileSync(path.join(dir, "typedoc.json"), "{}")
     const mod = await importFresh(dir)
 
-    expect(mod.apiContract.run).toEqual(["tsx", expectedCheckScript, "--release-tag=public"])
-    expect(mod.apiContract.output).toEqual({ format: "json" })
+    expect(mod.API_CONTRACT_CHECK.run).toEqual([
+      "tsx",
+      EXPECTED_CHECK_SCRIPT,
+      "--release-tag=public",
+    ])
+    expect(mod.API_CONTRACT_CHECK.output).toEqual({ format: "json" })
   })
 
   it("with typedoc.json: policy fails, naming the api-contract check, when the process terminated abnormally", async () => {
@@ -681,7 +685,9 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     writeFileSync(path.join(dir, "typedoc.json"), "{}")
     const mod = await importFresh(dir)
 
-    const result = await mod.apiContract.policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await mod.API_CONTRACT_CHECK.policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale: "the api-contract check did not run to completion (status: timed_out).",
@@ -693,10 +699,11 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     writeFileSync(path.join(dir, "typedoc.json"), "{}")
     const mod = await importFresh(dir)
 
-    const result = await mod.apiContract.policy(makeContext(makeResult()))
+    const result = await mod.API_CONTRACT_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "ApiContract: check output could not be parsed as JSON.",
+      rationale:
+        "ApiContract: check output could not be parsed as JSON. Run `npx tsx scripts/api-contract/check.ts --release-tag=public` by hand to see its output. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.",
     })
   })
 
@@ -705,7 +712,7 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     writeFileSync(path.join(dir, "typedoc.json"), "{}")
     const mod = await importFresh(dir)
 
-    const result = await mod.apiContract.policy(
+    const result = await mod.API_CONTRACT_CHECK.policy(
       makeContext(
         makeResult({
           output: { format: "json", success: false, error: "bad" },
@@ -715,7 +722,8 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     )
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "ApiContract: check output could not be parsed as JSON.\nraw check output",
+      rationale:
+        "ApiContract: check output could not be parsed as JSON. Run `npx tsx scripts/api-contract/check.ts --release-tag=public` by hand to see its output. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\nraw check output",
     })
   })
 
@@ -724,18 +732,31 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
     writeFileSync(path.join(dir, "typedoc.json"), "{}")
     const mod = await importFresh(dir)
 
-    const evidence = baseEvidence()
-    const result = await mod.apiContract.policy(makeContext(makeJsonResult(evidence)))
+    const evidence = getBaseEvidence()
+    const result = await mod.API_CONTRACT_CHECK.policy(makeContext(makeJsonResult(evidence)))
     expect(result.outcome).toBe("pass")
     expect(result.rationale).toContain("Contract impact:")
+  })
+
+  it("holds a removal to its deprecation unless the package turned the rule off", async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "ipc-api-contract-test-"))
+    writeFileSync(path.join(dir, "typedoc.json"), "{}")
+    const { createApiContract } = await importFresh(dir)
+    const evidence = { ...getBaseEvidence(), removedWithoutDeprecation: ["[index] old"] }
+    const context = makeContext(makeJsonResult(evidence))
+    const getOutcome = async (options?: { requireDeprecation: boolean }) =>
+      (await createApiContract(options).policy(context)).outcome
+    expect(await getOutcome()).toBe("fail")
+    expect(await getOutcome({ requireDeprecation: true })).toBe("fail")
+    expect(await getOutcome({ requireDeprecation: false })).toBe("pass")
   })
 
   it("without typedoc.json: stub check runs a no-op and always passes with a fixed rationale", async () => {
     dir = mkdtempSync(path.join(tmpdir(), "ipc-api-contract-test-no-typedoc-"))
     const mod = await importFresh(dir)
 
-    expect(mod.apiContract.run).toEqual(["node", "-e", ""])
-    const result = await mod.apiContract.policy(makeContext(makeResult()))
+    expect(mod.API_CONTRACT_CHECK.run).toEqual(["node", "-e", ""])
+    const result = await mod.API_CONTRACT_CHECK.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
       rationale:
@@ -744,20 +765,20 @@ describe("apiContract (module export -- checks/api-contract.ts's `hasTypedocConf
   })
 })
 
-describe("requiredLevelFor()", () => {
+describe("getRequiredLevelFor()", () => {
   it("requires major for a breaking change, minor for a widening, patch for the rest, at 1.0.0 and above", () => {
-    expect(requiredLevelFor("breaking", false, false)).toBe("major")
-    expect(requiredLevelFor("compatible", true, false)).toBe("minor")
-    expect(requiredLevelFor("compatible", false, false)).toBe("patch")
-    expect(requiredLevelFor("unchanged", false, false)).toBe("none")
-    expect(requiredLevelFor("unknown", false, false)).toBeUndefined()
+    expect(getRequiredLevelFor("breaking", false, false)).toBe("major")
+    expect(getRequiredLevelFor("compatible", true, false)).toBe("minor")
+    expect(getRequiredLevelFor("compatible", false, false)).toBe("patch")
+    expect(getRequiredLevelFor("unchanged", false, false)).toBe("none")
+    expect(getRequiredLevelFor("unknown", false, false)).toBeUndefined()
   })
 
   it("deflates one level below 1.0.0, so no API diff can require a major (and publish 1.0.0) by itself", () => {
-    expect(requiredLevelFor("breaking", false, true)).toBe("minor")
-    expect(requiredLevelFor("compatible", true, true)).toBe("patch")
-    expect(requiredLevelFor("compatible", false, true)).toBe("patch")
-    expect(requiredLevelFor("unchanged", false, true)).toBe("none")
-    expect(requiredLevelFor("unknown", true, true)).toBeUndefined()
+    expect(getRequiredLevelFor("breaking", false, true)).toBe("minor")
+    expect(getRequiredLevelFor("compatible", true, true)).toBe("patch")
+    expect(getRequiredLevelFor("compatible", false, true)).toBe("patch")
+    expect(getRequiredLevelFor("unchanged", false, true)).toBe("none")
+    expect(getRequiredLevelFor("unknown", true, true)).toBeUndefined()
   })
 })

@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // A first draft of `docs/surface.json` for a package that has none. It has one entry per published
 // entry point, with the source folder guessed from where the code is. Everything a person must say
 // is left as a `TODO:` that the `PromptBlocks` check reports until it is answered. A hand-written
 // API table in AGENTS.md seeds the draft, so adopting loses none of it.
 
-import { publishedEntries } from "../generate/entry-points.mjs"
+import { getPublishedEntries } from "../generate/entry-points.mjs"
 
 const TODO_ENVIRONMENT = "TODO: say where this entry point can run."
 const TODO_PURPOSE = "TODO: say what a reader gets from this entry point."
@@ -32,7 +34,7 @@ export function draftSurface(pkg, exists) {
   const tier = pkg.version === undefined || pkg.version === "0.0.0" ? "Experimental" : "Stable"
   return {
     entries: Object.fromEntries(
-      publishedEntries(pkg.exports ?? {}).map((key) => [
+      getPublishedEntries(pkg.exports ?? {}).map((key) => [
         key,
         {
           source: guessSource(key, exists),
@@ -48,7 +50,7 @@ export function draftSurface(pkg, exists) {
 /** The line under a table's header: pipes around dashes, colons and spaces. */
 const SEPARATOR = /^\s*\|[\s:|-]+\|\s*$/
 
-const cells = (line) =>
+const getCells = (line) =>
   line
     .trim()
     .replace(/^\||\|$/g, "")
@@ -66,17 +68,17 @@ export function findApiTable(text) {
   const lines = text.split("\n")
   for (const [index, line] of lines.entries()) {
     if (!line.trimStart().startsWith("|") || !SEPARATOR.test(lines[index + 1])) continue
-    const headers = cells(line).map((header) => header.toLowerCase())
+    const headers = getCells(line).map((header) => header.toLowerCase())
     if (!headers.includes("export")) continue
     let end = index + 2
     while (end < lines.length && lines[end].trimStart().startsWith("|")) end += 1
-    return { start: index, end, headers, rows: lines.slice(index + 2, end).map(cells) }
+    return { start: index, end, headers, rows: lines.slice(index + 2, end).map(getCells) }
   }
   return undefined
 }
 
 /** @param {string} cell @returns {string} the cell without the backticks around a code span. */
-const unquote = (cell) => cell.replace(/^`+|`+$/g, "")
+const getUnquote = (cell) => cell.replace(/^`+|`+$/g, "")
 
 /**
  * Copies what a hand-written API map already says into a drafted surface, so adopting a package that has one
@@ -88,19 +90,19 @@ const unquote = (cell) => cell.replace(/^`+|`+$/g, "")
  * @returns {number} how many entry points were filled in from the table.
  */
 export function seedFromTable(surface, table, packageName) {
-  const column = (names) => table.headers.findIndex((header) => names.includes(header))
+  const getColumn = (names) => table.headers.findIndex((header) => names.includes(header))
   const columns = {
-    export: column(["export"]),
-    source: column(["source"]),
-    environment: column(["environment", "runtime"]),
-    tier: column(["tier", "stability"]),
-    purpose: column(["purpose", "what it is for", "description"]),
+    export: getColumn(["export"]),
+    source: getColumn(["source"]),
+    environment: getColumn(["environment", "runtime"]),
+    tier: getColumn(["tier", "stability"]),
+    purpose: getColumn(["purpose", "what it is for", "description"]),
   }
   let seeded = 0
   for (const row of table.rows) {
     const cell = row[columns.export]
     if (cell === undefined) continue
-    const specifier = unquote(cell)
+    const specifier = getUnquote(cell)
     const key =
       specifier === packageName
         ? "."
@@ -113,7 +115,7 @@ export function seedFromTable(surface, table, packageName) {
     for (const field of ["source", "environment", "tier", "purpose"]) {
       // A column the table lacks has index -1, which no row has.
       const value = row[columns[field]] ?? ""
-      if (value !== "") entry[field] = field === "source" ? unquote(value) : value
+      if (value !== "") entry[field] = field === "source" ? getUnquote(value) : value
     }
     seeded += 1
   }

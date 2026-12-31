@@ -6,7 +6,24 @@
  * shape `repo-contract`'s own `CheckEvidence`/`PolicyContext` require;
  * override only the fields a given test cares about.
  */
+import { mkdtempSync, realpathSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import type { CheckEvidence, Evidence, PolicyContext } from "repo-contract"
+import type { ScopeDocument } from "../scripts/affected-scope.mjs"
+
+/** Throws unless a folder is a scratch folder a test may run writing git commands in: see test/git-write-guard.ts. */
+export { assertScratchDir } from "./git-write-guard.ts"
+
+let emptyHooksPath: string | undefined
+/**
+ * An empty folder to set as a fixture repository's `core.hooksPath` right after `git init`, so no hook from the global
+ * or system git config runs inside a test. A repository's own setting wins over those. Made once per test file.
+ */
+export function getEmptyHooksPath(): string {
+  emptyHooksPath ??= mkdtempSync(path.join(realpathSync(tmpdir()), "ipc-no-hooks-"))
+  return emptyHooksPath
+}
 
 /** A `CheckEvidence` for a process that completed with `exitCode` (default 0) and the given output. */
 export function makeResult(overrides: Partial<CheckEvidence> = {}): CheckEvidence {
@@ -73,6 +90,17 @@ export function makeContext(
   }
 }
 
+/**
+ * A `PolicyContext` carrying the scope document as the run hands it (`wrapWithScope` in scripts/affected-scope.mjs).
+ * repo-contract's `PolicyContext` has no `scope`; IPC's run adds it, and `checks/scope.ts` reads it.
+ */
+export function makeScopedContext(
+  result: CheckEvidence,
+  scope: ScopeDocument,
+): PolicyContext & { readonly scope: ScopeDocument } {
+  return { ...makeContext(result), scope }
+}
+
 /** Every `version: 2` exception-record field blank: what a freshly scaffolded stub carries. */
 export const BLANK_V2 = {
   ruleBroken: "",
@@ -96,6 +124,6 @@ export const COMPLETE_V2 = {
 } as const
 
 /** The rationale a check gives for a degradation no exception record covers (see `checks/environment-exceptions.ts`). */
-export function unexcepted(id: string, rationale: string): string {
+export function getUnexcepted(id: string, rationale: string): string {
   return `Not evaluated (no exception recorded; add or complete in .repo-contract/exceptions/environment.json: ${id} (no record)): ${rationale}`
 }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The code behind `internal-package-contract update-baseline` (bin/update-baseline.mjs). It is the one normal
 // way a target's `.repo-contract/api-contract/<target>/baseline.*` changes once it exists; the `ApiContract`
 // check writes only a target's first baseline (check.ts). The surface baseline `SurfaceContract` compares
@@ -31,19 +33,19 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 
 import {
   readBaseline,
   readPackageJson,
   readSchemaVersion,
-  sha256,
+  getSha256,
   writeBaselineFiles,
 } from "./baseline-store.js"
 import { getApiExtractorVersion, runApiExtractorForTarget } from "./extractor-adapter.js"
 import { compareVersions, parseVersion } from "./semver.js"
 import { type ApiContractTarget, readTargets } from "./targets.js"
 import { runSurfaceUpdate } from "../surface-contract/run.js"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 export interface TargetUpdateOutcome {
   readonly target: string
@@ -74,7 +76,8 @@ async function updateOneTarget(
 
   const existingBaseline = await readBaseline(root, target.name)
 
-  let sameVersion = false
+  /** The committed baseline, when it records this same version. */
+  let sameVersion: typeof existingBaseline
   if (existingBaseline) {
     const baselineVersion = parseVersion(existingBaseline.meta.packageVersion)
     if (!baselineVersion) {
@@ -93,7 +96,7 @@ async function updateOneTarget(
         message: `Refusing to update: package.json declares version ${packageJson.version}, older than the committed baseline's ${existingBaseline.meta.packageVersion}; regenerating now would roll the baseline backwards. Bump package.json (normally via the Version Packages PR) first.`,
       }
     }
-    sameVersion = versionDelta === 0
+    if (versionDelta === 0) sameVersion = existingBaseline
   }
 
   const extractResult = runApiExtractorForTarget(root, target)
@@ -113,8 +116,8 @@ async function updateOneTarget(
 
   if (
     sameVersion &&
-    sha256(apiJsonText) === existingBaseline?.meta.apiJsonHash &&
-    sha256(dtsText) === existingBaseline.meta.dtsHash
+    getSha256(apiJsonText) === sameVersion.meta.apiJsonHash &&
+    getSha256(dtsText) === sameVersion.meta.dtsHash
   ) {
     return {
       target: target.name,
@@ -151,7 +154,7 @@ async function updateOneTarget(
  * @param root - Absolute path to the consumer's project root.
  * @returns The API-contract targets to update, possibly none.
  */
-async function apiTargets(root: string): Promise<readonly ApiContractTarget[]> {
+async function getApiTargets(root: string): Promise<readonly ApiContractTarget[]> {
   return existsSync(path.join(root, "typedoc.json")) ? readTargets(root) : []
 }
 
@@ -162,7 +165,7 @@ async function apiTargets(root: string): Promise<readonly ApiContractTarget[]> {
  * @returns Every target's outcome: see the file header for the full matrix.
  */
 export async function runUpdateBaseline(root: string): Promise<readonly TargetUpdateOutcome[]> {
-  const [packageJson, targets] = await Promise.all([readPackageJson(root), apiTargets(root)])
+  const [packageJson, targets] = await Promise.all([readPackageJson(root), getApiTargets(root)])
 
   const outcomes: TargetUpdateOutcome[] = []
   for (const target of targets) {
@@ -183,24 +186,27 @@ export async function runUpdateBaseline(root: string): Promise<readonly TargetUp
  * @param io.stderr - Receives the line for each target that was refused or failed.
  * @returns The process exit code: non-zero iff any target was refused or failed.
  */
-export async function main(
+export async function runMain(
   root: string,
-  io: { readonly stdout: (text: string) => void; readonly stderr: (text: string) => void },
+  io: {
+    readonly writeStdout: (text: string) => void
+    readonly writeStderr: (text: string) => void
+  },
 ): Promise<number> {
   const outcomes = await runUpdateBaseline(root)
   const lines = outcomes.map((outcome) => ({
     ok: outcome.status === "updated" || outcome.status === "current",
     text: `[${outcome.target}] ${outcome.message}\n`,
   }))
-  for (const line of lines) (line.ok ? io.stdout : io.stderr)(line.text)
+  for (const line of lines) (line.ok ? io.writeStdout : io.writeStderr)(line.text)
   return lines.every((line) => line.ok) ? 0 : 1
 }
 
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, LogicalOperator, MethodExpression, ObjectLiteral: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = await main(process.cwd(), {
-    stdout: (text) => process.stdout.write(text),
-    stderr: (text) => process.stderr.write(text),
+if (getIsEntryPoint(import.meta.url)) {
+  process.exitCode = await runMain(process.cwd(), {
+    writeStdout: (text) => process.stdout.write(text),
+    writeStderr: (text) => process.stderr.write(text),
   })
 }
 // Stryker restore BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, LogicalOperator, MethodExpression, ObjectLiteral

@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+title: "{{name}}"
+version: "0.0.0"
+authors:
+  - name: "{{owner}}"
+repository-code: "https://github.com/{{owner}}/{{repo}}"
+license: "MIT"

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   SKIPPED_TESTS_SCHEMA,
   deriveSkippedTestsId,
-  skippedByFile,
-  tests,
+  countSkippedByFile,
+  createTestsCheck,
   VITEST_RESULTS_PATH,
 } from "../checks/tests.js"
 import { validateExceptionRegistry } from "../checks/exception-record.js"
@@ -44,23 +44,23 @@ function writeResults(value: unknown): void {
 
 describe("tests", () => {
   it("fails, naming Vitest specifically, when it terminated abnormally", async () => {
-    const check = tests()
+    const check = createTestsCheck()
     const result = await check.policy(makeContext(makeResult({ status: "timed_out" })))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("Vitest did not run to completion")
   })
 
   it("fails with the exact stock message and no tail when Vitest did not produce its results file, with no output at all", async () => {
-    const check = tests()
+    const check = createTestsCheck()
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: `Tests: Vitest did not produce ${VITEST_RESULTS_PATH}.`,
+      rationale: `Tests: Vitest did not produce ${VITEST_RESULTS_PATH}. Run \`npm test\` by hand and fix what it prints.`,
     })
   })
 
   it("truncates a long Vitest output tail to exactly the last 3000 characters when the results file is missing", async () => {
-    const check = tests()
+    const check = createTestsCheck()
     const longOutput = "a".repeat(3500) + "END"
     const result = await check.policy(makeContext(makeResult({ stdout: longOutput })))
     const tail = result.rationale.split("\n").at(-1) ?? ""
@@ -71,7 +71,7 @@ describe("tests", () => {
   it("fails when the results file is not valid JSON", async () => {
     mkdirSync(path.dirname(path.join(cwd, VITEST_RESULTS_PATH)), { recursive: true })
     writeFileSync(path.join(cwd, VITEST_RESULTS_PATH), "not json", "utf8")
-    const check = tests()
+    const check = createTestsCheck()
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(`did not produce ${VITEST_RESULTS_PATH}`)
@@ -86,7 +86,7 @@ describe("tests", () => {
       numTotalTestSuites: 6,
       testResults: [],
     })
-    const check = tests()
+    const check = createTestsCheck()
     const result = await check.policy(makeContext(makeResult()))
     expect(result).toEqual({
       outcome: "pass",
@@ -109,7 +109,7 @@ describe("tests", () => {
         },
       ],
     })
-    const check = tests()
+    const check = createTestsCheck()
     const result = await check.policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("example works")
@@ -117,10 +117,11 @@ describe("tests", () => {
   })
 
   it("wires the run command to instrument coverage and write the JSON results file, exactly", () => {
-    const check = tests()
+    const check = createTestsCheck()
     expect(check.run).toEqual([
       "vitest",
       "run",
+      "--allowOnly=false",
       "--coverage",
       "--coverage.provider=v8",
       "--coverage.reporter=json-summary",
@@ -133,11 +134,11 @@ describe("tests", () => {
 })
 
 describe("tests -- skipped tests are findings, not silence", () => {
-  const file = (name: string, statuses: string[]) => ({
+  const getFile = (name: string, statuses: string[]) => ({
     name: path.join(cwd, name),
     assertionResults: statuses.map((status) => ({ status, fullName: `${name} ${status}` })),
   })
-  const results = (testResults: unknown[], total = 10) => ({
+  const getResults = (testResults: unknown[], total = 10) => ({
     numFailedTests: 0,
     numFailedTestSuites: 0,
     numPassedTests: total,
@@ -145,7 +146,7 @@ describe("tests -- skipped tests are findings, not silence", () => {
     numTotalTestSuites: 3,
     testResults,
   })
-  const run = () => tests().policy(makeContext(makeResult()))
+  const run = () => createTestsCheck().policy(makeContext(makeResult()))
   const writeSkipRegistry = (records: unknown[]) => {
     mkdirSync(path.join(cwd, ".repo-contract/exceptions"), { recursive: true })
     writeFileSync(
@@ -163,7 +164,7 @@ describe("tests -- skipped tests are findings, not silence", () => {
   })
 
   it("fails a run in which no test ran at all", async () => {
-    writeResults(results([], 0))
+    writeResults(getResults([], 0))
     const result = await run()
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain("ran 0 tests")
@@ -171,9 +172,9 @@ describe("tests -- skipped tests are findings, not silence", () => {
 
   it("fails, naming each file and the id to record, when tests were skipped without a reason", async () => {
     writeResults(
-      results([
-        file("test/a.test.ts", ["passed", "pending", "skipped"]),
-        file("test/b.test.ts", ["todo"]),
+      getResults([
+        getFile("test/a.test.ts", ["passed", "pending", "skipped"]),
+        getFile("test/b.test.ts", ["todo"]),
       ]),
     )
     const result = await run()
@@ -188,7 +189,7 @@ describe("tests -- skipped tests are findings, not silence", () => {
   })
 
   it("passes, saying how many were skipped and why that is explained, when every file has a complete record", async () => {
-    writeResults(results([file("test/a.test.ts", ["pending", "pending"])]))
+    writeResults(getResults([getFile("test/a.test.ts", ["pending", "pending"])]))
     writeSkipRegistry([record("test/a.test.ts")])
     const result = await run()
     expect(result.outcome).toBe("pass")
@@ -198,7 +199,7 @@ describe("tests -- skipped tests are findings, not silence", () => {
   })
 
   it("fails a file whose record is incomplete or expired, and ignores a record for a file that no longer skips", async () => {
-    writeResults(results([file("test/a.test.ts", ["pending"])]))
+    writeResults(getResults([getFile("test/a.test.ts", ["pending"])]))
     writeSkipRegistry([record("test/a.test.ts", { constraint: "" }), record("test/old.test.ts")])
     expect((await run()).rationale).toContain(
       "skipped-test:test/a.test.ts is incomplete (missing: constraint)",
@@ -209,20 +210,21 @@ describe("tests -- skipped tests are findings, not silence", () => {
     expect((await run()).outcome).toBe("pass")
   })
 
-  it("caps the list of unexplained files", async () => {
+  it("lists every unexplained file, past any count a summary might cap", async () => {
     writeResults(
-      results(
+      getResults(
         Array.from({ length: 22 }, (_, i) =>
-          file(`test/f${String(i).padStart(2, "0")}.test.ts`, ["pending"]),
+          getFile(`test/f${String(i).padStart(2, "0")}.test.ts`, ["pending"]),
         ),
       ),
     )
     const result = await run()
-    expect(result.rationale).toContain("...and 2 more.")
+    expect(result.rationale).toContain("- test/f21.test.ts: ")
+    expect(result.rationale).not.toContain("more.")
   })
 
   it("fails when the skipped-tests registry is malformed", async () => {
-    writeResults(results([file("test/a.test.ts", ["pending"])]))
+    writeResults(getResults([getFile("test/a.test.ts", ["pending"])]))
     writeSkipRegistry([{ id: "bad" }])
     const result = await run()
     expect(result.outcome).toBe("fail")
@@ -230,15 +232,15 @@ describe("tests -- skipped tests are findings, not silence", () => {
   })
 
   it("does not look for a registry when nothing was skipped", async () => {
-    writeResults(results([file("test/a.test.ts", ["passed"])]))
+    writeResults(getResults([getFile("test/a.test.ts", ["passed"])]))
     expect((await run()).outcome).toBe("pass")
   })
 })
 
-describe("skippedByFile()", () => {
+describe("countSkippedByFile()", () => {
   it("groups pending, skipped and todo tests per repo-relative file, ignoring the rest", () => {
     const root = "/repo"
-    const map = skippedByFile(
+    const map = countSkippedByFile(
       {
         testResults: [
           {
@@ -253,12 +255,12 @@ describe("skippedByFile()", () => {
       root,
     )
     expect([...map.entries()]).toEqual([["test/a.test.ts", { skipped: 1, todo: 1 }]])
-    expect(skippedByFile({}, root).size).toBe(0)
+    expect(countSkippedByFile({}, root).size).toBe(0)
   })
 })
 
 describe("SKIPPED_TESTS_SCHEMA", () => {
-  const rec = (over: Record<string, unknown> = {}) => ({
+  const getRec = (over: Record<string, unknown> = {}) => ({
     id: "skipped-test:test/a.test.ts",
     version: 1,
     justification: "j",
@@ -266,11 +268,11 @@ describe("SKIPPED_TESTS_SCHEMA", () => {
     ...over,
   })
   it("accepts a record whose id derives from its file, and rejects an empty file or a mismatched id", () => {
-    expect(validateExceptionRegistry([rec()], SKIPPED_TESTS_SCHEMA).ok).toBe(true)
-    const empty = validateExceptionRegistry([rec({ file: "" })], SKIPPED_TESTS_SCHEMA)
+    expect(validateExceptionRegistry([getRec()], SKIPPED_TESTS_SCHEMA).ok).toBe(true)
+    const empty = validateExceptionRegistry([getRec({ file: "" })], SKIPPED_TESTS_SCHEMA)
     expect(empty.ok).toBe(false)
     const mismatch = validateExceptionRegistry(
-      [rec({ file: "test/b.test.ts" })],
+      [getRec({ file: "test/b.test.ts" })],
       SKIPPED_TESTS_SCHEMA,
     )
     expect(mismatch.ok).toBe(false)
@@ -279,7 +281,7 @@ describe("SKIPPED_TESTS_SCHEMA", () => {
 })
 
 describe("tests -- a narrowed run", () => {
-  const narrowed = (tests: string[]) => ({
+  const getNarrowed = (tests: string[]) => ({
     scope: {
       schemaVersion: 1 as const,
       scope: "affected" as const,
@@ -292,7 +294,10 @@ describe("tests -- a narrowed run", () => {
   })
 
   it("passes, saying no test is affected, when there is nothing to run and no results", async () => {
-    const result = await tests().policy({ ...makeContext(makeResult()), ...narrowed([]) } as never)
+    const result = await createTestsCheck().policy({
+      ...makeContext(makeResult()),
+      ...getNarrowed([]),
+    })
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Tests: no test file is affected by this change.",
@@ -300,21 +305,21 @@ describe("tests -- a narrowed run", () => {
   })
 
   it("judges the results of the tests it did run exactly as a full run is judged", async () => {
-    const noResults = await tests().policy({
+    const noResults = await createTestsCheck().policy({
       ...makeContext(makeResult()),
-      ...narrowed(["t"]),
-    } as never)
+      ...getNarrowed(["t"]),
+    })
     expect(noResults.outcome).toBe("fail")
     expect(noResults.rationale).toContain(`Vitest did not produce ${VITEST_RESULTS_PATH}`)
-    const terminated = await tests().policy({
+    const terminated = await createTestsCheck().policy({
       ...makeContext(makeResult({ status: "timed_out" })),
-      ...narrowed(["t"]),
-    } as never)
+      ...getNarrowed(["t"]),
+    })
     expect(terminated.outcome).toBe("fail")
   })
 
   it("still wants results from a full run that has no test file at all named", async () => {
-    const result = await tests().policy(makeContext(makeResult()))
+    const result = await createTestsCheck().policy(makeContext(makeResult()))
     expect(result.outcome).toBe("fail")
   })
 })

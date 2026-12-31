@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `ReadmeStructure`: a published package's README answers the same questions, in the same order, as
  * every other package's. A developer can then decide whether to adopt it.
@@ -5,7 +7,8 @@
  * Reads: package.json and README.md, through `scripts/check-readme.mjs` and
  * `scripts/readme/validate.mjs`: the section layout, the trust badges and the length limit.
  *
- * Fails when README.md is missing, breaks the layout, lacks a badge, or is too long. Never warns.
+ * Fails when README.md is missing, breaks the layout, lacks a badge, or is too long. Fails when the first sentence
+ * of the npm `description` or of the README's bold lead is over 25 words. Never warns.
  * Passes for a private package, which has no adopters to convert.
  *
  * Exceptions: none.
@@ -15,9 +18,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-readme.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-readme.mjs")
 
 interface ReadmeReport {
   readonly ok: boolean
@@ -26,9 +29,9 @@ interface ReadmeReport {
 }
 
 /** @returns the `ReadmeStructure` check. */
-export function readmeStructureCheck(): CheckDefinitionConfig {
+export function createReadmeStructureCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<ReadmeReport>(result, "check-readme", "ReadmeStructure:")
@@ -49,7 +52,7 @@ export function readmeStructureCheck(): CheckDefinitionConfig {
         default:
           return {
             outcome: "fail",
-            rationale: `ReadmeStructure: ${envelope.value.message ?? "the README could not be checked."}`,
+            rationale: `ReadmeStructure: ${envelope.value.message ?? "the README could not be checked. Run `node node_modules/internal-package-contract/scripts/check-readme.mjs` to see why."}`,
           }
       }
     },

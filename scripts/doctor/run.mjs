@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // `internal-package-contract doctor`: what is set up in this package, and what is left to do.
 //
 // Read-only. It looks at the files and git settings that adopting this standard puts in place. It runs the
@@ -8,24 +10,28 @@
 // checks misbehave: a symlinked install of the standard, and a linked git worktree. It changes nothing and never
 // calls the network. The exit code is 1 while anything is left to run; the manual steps never change it.
 
+import { COMMAND, PACKAGE_NAME, getStandardDependency } from "../package-name.mjs"
 import { existsSync, lstatSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { repositoryOwner } from "../repository-owner.mjs"
+import { getRepositoryOwner } from "../repository-owner.mjs"
 import { readAdoption } from "../adoption/mode.mjs"
 import { run as generate } from "../generate/run.mjs"
-import { inspectManaged, enrolledCopies } from "../managed-files/inspect.mjs"
-import { gitIn } from "../changed.mjs"
+import { inspectManaged, getEnrolledCopies } from "../managed-files/inspect.mjs"
+import { getGitIn } from "../changed.mjs"
 import { inspectEnv, SCHEMA_PATH } from "../env/run.mjs"
 import { scanPackage } from "../prompts/scan.mjs"
 import { run as renderSite } from "../site/render-site.mjs"
 
-const DEPENDENCY = "internal-package-contract"
 // A pin is only wording as far as the meaning of a managed file goes, and only the state of each file is read here.
 // Stryker disable next-line ObjectLiteral,StringLiteral: equivalent -- no pin can change a file's state.
 const NO_PIN = { ipcRef: "", ipcSha: "" }
 const WORKFLOWS = [
   ["release.yml", "publishes the package"],
   ["scorecard.yml", "publishes the OpenSSF Scorecard result"],
+  [
+    "dependency-advisories.yml",
+    "runs SecurityDeps every day, so no time frame passes between pull requests",
+  ],
   ["sync-internal-package-contract.yml", "keeps the pin current"],
 ]
 
@@ -58,7 +64,7 @@ function readManifest(cwd) {
  * @param {(args: string[]) => string | undefined} [input.git] - runs git in `cwd`, returning trimmed stdout or undefined; a test seam.
  * @returns {Promise<Item[]>} everything the standard expects, in the order a person would fix it.
  */
-export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
+export async function diagnose({ cwd, packageRoot, git = getGitIn(cwd) }) {
   /** @type {Item[]} */
   const items = []
   const manifest = readManifest(cwd)
@@ -68,24 +74,28 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
         id: "package",
         state: "todo",
         what: "There is no readable package.json here.",
-        fix: "Run `npx github:MaverickCER/internal-package-contract init --name <package>` in an empty directory to start a package, or run this in an existing package.",
+        fix: "Run `npx @maverickcer/internal-package-contract init --name <package>` in an empty directory to start a package, or run this in an existing package.",
       },
     ]
   }
 
-  const dependency = manifest.devDependencies?.[DEPENDENCY] ?? manifest.dependencies?.[DEPENDENCY]
+  const dependency = getStandardDependency(manifest)?.spec
   items.push(
     dependency === undefined
       ? {
           id: "dependency",
           state: "todo",
-          what: `${DEPENDENCY} is not a dependency of this package.`,
+          what: `${PACKAGE_NAME} is not a dependency of this package.`,
           fix: "Run `internal-package-contract init`.",
         }
-      : { id: "dependency", state: "ok", what: `${DEPENDENCY} is pinned: ${String(dependency)}.` },
+      : {
+          id: "dependency",
+          state: "ok",
+          what: `${PACKAGE_NAME} is pinned: ${String(dependency)}.`,
+        },
   )
   items.push(
-    manifest.scripts?.contract === DEPENDENCY
+    manifest.scripts?.contract === COMMAND
       ? { id: "script", state: "ok", what: 'The "contract" script runs the standard.' }
       : {
           id: "script",
@@ -115,13 +125,17 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
 
   // A symlinked install makes the standard resolve its own tools from the wrong node_modules. The
   // failures look like bugs in the package: a missing typedoc, a duplicated ESLint plugin.
-  const installedPath = path.join(cwd, "node_modules", DEPENDENCY)
+  const installedPath = path.join(
+    cwd,
+    "node_modules",
+    getStandardDependency(manifest)?.name ?? PACKAGE_NAME,
+  )
   if (existsSync(installedPath) && lstatSync(installedPath).isSymbolicLink()) {
     items.push({
       id: "install",
       state: "todo",
-      what: `${DEPENDENCY} is installed as a symlink, so it resolves its own tools from its own node_modules and checks can fail for reasons that are not in this package.`,
-      fix: `Install a copy instead: \`npm install --install-links --save-dev file:<path to ${DEPENDENCY}>\`.`,
+      what: `${PACKAGE_NAME} is installed as a symlink, so it resolves its own tools from its own node_modules and checks can fail for reasons that are not in this package.`,
+      fix: `Install a copy instead: \`npm install --install-links --save-dev file:<path to ${PACKAGE_NAME}>\`.`,
     })
   }
 
@@ -145,7 +159,7 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
 
   const hooksPath = git(["config", "core.hooksPath"])
   items.push(
-    hooksPath !== undefined && hooksPath.includes(DEPENDENCY)
+    hooksPath !== undefined && hooksPath.includes(COMMAND)
       ? { id: "hooks", state: "ok", what: "git runs the standard's hooks." }
       : {
           id: "hooks",
@@ -164,7 +178,7 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
         ? {
             id: "managed",
             state: "ok",
-            what: `Every file the standard owns here (${String(enrolledCopies(cwd).length)} copies and documents) is current.`,
+            what: `Every file the standard owns here (${String(getEnrolledCopies(cwd).length)} copies and documents) is current.`,
           }
         : {
             id: "managed",
@@ -176,9 +190,13 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
   }
 
   const regionMessages = []
-  const regionCode = await generate(["--check"], cwd, {
-    out: (text) => regionMessages.push(text.trim()),
-    err: (text) => regionMessages.push(text.trim()),
+  const regionCode = await generate({
+    argv: ["--check"],
+    cwd,
+    io: {
+      writeOut: (text) => regionMessages.push(text.trim()),
+      writeError: (text) => regionMessages.push(text.trim()),
+    },
   })
   items.push(
     regionCode === 0
@@ -194,7 +212,7 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
   if (existsSync(path.join(cwd, "docs", "site.json"))) {
     const messages = []
     const collect = (/** @type {string} */ text) => messages.push(text.trim())
-    const code = await renderSite(["--check"], cwd, { out: collect, err: collect })
+    const code = await renderSite(["--check"], cwd, { writeOut: collect, writeError: collect })
     items.push(
       code === 0
         ? { id: "site", state: "ok", what: "The landing page matches docs/site.json." }
@@ -280,7 +298,7 @@ export async function diagnose({ cwd, packageRoot, git = gitIn(cwd) }) {
 
   const name = typeof manifest.name === "string" ? manifest.name : "<package>"
   const repo = name.slice(name.indexOf("/") + 1)
-  const owner = repositoryOwner(manifest.repository)
+  const owner = getRepositoryOwner(manifest.repository)
   items.push(
     {
       id: "trusted-publisher",
@@ -325,18 +343,21 @@ export function renderReport(items) {
 }
 
 /**
- * @param {readonly string[]} argv
- * @param {string} cwd
- * @param {string} packageRoot
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {object} options
+ * @param {readonly string[]} options.argv
+ * @param {string} options.cwd
+ * @param {string} options.packageRoot
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} options.io
  * @returns {Promise<number>} 0 when nothing is left to run, 1 otherwise; the manual steps never change it.
  */
-export async function run(argv, cwd, packageRoot, io) {
+export async function run({ argv, cwd, packageRoot, io }) {
   if (argv.length > 0) {
-    io.err(`[doctor] unknown argument: ${argv[0]}\nUsage: internal-package-contract doctor\n`)
+    io.writeError(
+      `[doctor] unknown argument: ${argv[0]}\nUsage: internal-package-contract doctor\n`,
+    )
     return 2
   }
   const items = await diagnose({ cwd, packageRoot })
-  io.out(renderReport(items))
+  io.writeOut(renderReport(items))
   return items.some((item) => item.state === "todo") ? 1 : 0
 }

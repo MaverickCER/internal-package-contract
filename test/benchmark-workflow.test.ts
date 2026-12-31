@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-const workflow = (name: string) =>
+const getWorkflow = (name: string) =>
   readFileSync(path.resolve(__dirname, "../.github/workflows", name), "utf8")
 
 describe("benchmark-pr.yml", () => {
-  const text = workflow("benchmark-pr.yml")
+  const text = getWorkflow("benchmark-pr.yml")
 
   it("reads every variable it later uses to build a --example argument (the history path was once dropped)", () => {
     const loop =

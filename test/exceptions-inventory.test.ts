@@ -11,14 +11,14 @@ import {
 import { COMPLETE_V2 } from "./support.js"
 
 const NOW = new Date("2026-10-02T00:00:00Z")
-const v2 = (over: Record<string, unknown> = {}) => ({
+const getV2 = (over: Record<string, unknown> = {}) => ({
   version: 2,
   justification: "j",
   exceptionType: "accepted-risk",
   ...COMPLETE_V2,
   ...over,
 })
-const v1 = (over: Record<string, unknown> = {}) => ({
+const getV1 = (over: Record<string, unknown> = {}) => ({
   version: 1,
   justification: "j",
   exceptionType: "validated-false-positive",
@@ -29,13 +29,16 @@ describe("summarizeRegistries()", () => {
   it("counts records by type, and flags legacy, expired and incomplete ones", () => {
     const summary = summarizeRegistries(
       [
-        { name: "socket", records: [v2(), v2({ exceptionType: "tooling-limitation" }), v1()] },
+        {
+          name: "socket",
+          records: [getV2(), getV2({ exceptionType: "tooling-limitation" }), getV1()],
+        },
         {
           name: "mutation",
           records: [
-            v1({ exceptionType: undefined }),
-            v2({ expires: "2026-01-01" }),
-            v2({ revisitWhen: "" }),
+            getV1({ exceptionType: undefined }),
+            getV2({ expires: "2026-01-01" }),
+            getV2({ revisitWhen: "" }),
           ],
         },
         { name: "empty", records: [] },
@@ -62,7 +65,7 @@ describe("summarizeRegistries()", () => {
       [
         {
           name: "r",
-          records: [v2({ justification: " " }), "nonsense", v2({ expires: "soon" }), null],
+          records: [getV2({ justification: " " }), "nonsense", getV2({ expires: "soon" }), null],
         },
       ],
       NOW,
@@ -74,7 +77,7 @@ describe("summarizeRegistries()", () => {
 
   it("defaults the clock", () => {
     expect(
-      summarizeRegistries([{ name: "r", records: [v2({ expires: "2000-01-01" })] }]).expired,
+      summarizeRegistries([{ name: "r", records: [getV2({ expires: "2000-01-01" })] }]).expired,
     ).toBe(1)
   })
 })
@@ -98,7 +101,7 @@ describe("collectInventory() / renderInventory() / runInventory()", () => {
   })
 
   it("reads every registry in name order, and reports an unreadable one instead of throwing", () => {
-    write("socket.json", JSON.stringify({ exceptions: [v2(), v1()] }))
+    write("socket.json", JSON.stringify({ exceptions: [getV2(), getV1()] }))
     write("broken.json", "{ nope")
     write("shapeless.json", JSON.stringify({ other: [] }))
     const inventory = collectInventory(cwd, NOW)
@@ -116,7 +119,7 @@ describe("collectInventory() / renderInventory() / runInventory()", () => {
   it("renders expired and incomplete counts, pluralising registries", () => {
     write(
       "a.json",
-      JSON.stringify({ exceptions: [v2({ expires: "2020-01-01" }), v2({ constraint: "" })] }),
+      JSON.stringify({ exceptions: [getV2({ expires: "2020-01-01" }), getV2({ constraint: "" })] }),
     )
     write("b.json", JSON.stringify({ exceptions: [] }))
     const text = renderInventory(collectInventory(cwd, NOW))
@@ -126,7 +129,7 @@ describe("collectInventory() / renderInventory() / runInventory()", () => {
   })
 
   it("prints text by default and JSON on request", () => {
-    write("a.json", JSON.stringify({ exceptions: [v2()] }))
+    write("a.json", JSON.stringify({ exceptions: [getV2()] }))
     let out = ""
     runInventory([], cwd, { write: (t) => (out += t) })
     expect(out).toContain("1 exception(s)")

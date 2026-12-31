@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The usage text of `internal-package-contract`. It lives outside the dispatcher so the public surface
 // `SurfaceContract` snapshots (this text) is tested, and so `--help` never reaches code that runs the contract.
 //
@@ -26,7 +28,7 @@ export const COMMANDS = [
     usage: "init [--name <package>] [options]",
     summary: "bring this package under the standard, or start a new one with --name <package>",
     details:
-      "In an existing package: adds the pin and the scripts and tools the checks need, installs, writes every config,\nworkflow, document and template the package lacks (never overwriting one it has), drafts docs/surface.json,\nstarts adoption mode and generates the API map. With --name, in an empty directory: scaffolds a complete new\npackage. It refuses to start over uncommitted changes and ends with `doctor`. Running it again finishes what is\nmissing.",
+      "In an existing package: adds the pin and the scripts and tools the checks need, installs, writes every config,\nworkflow, document and template the package lacks (never overwriting one it has), drafts docs/surface.json,\nstarts adoption mode and generates the API map. With --name, in an empty directory: scaffolds a complete new\npackage. It refuses to start over uncommitted changes, reads the package manager from the lockfile (npm only; another\nmanager is refused with the next step) and ends with `doctor` and three next steps. Running it again finishes what is\nmissing.",
     options: [
       ["--name <package>", "start a new package in this empty directory"],
       ["--owner <owner>", "the GitHub owner of the repository (default: its remote)"],
@@ -36,8 +38,12 @@ export const COMMANDS = [
       ["--strict", "skip adoption mode: every check can fail the run from the start"],
       ["--github", "also apply branch protection through the gh CLI"],
       ["--docs", "replace a shared document the package has with the standard's"],
-      ["--force", "overwrite scaffolded files that already exist"],
-      ["--dry-run", "print the plan and change nothing"],
+      ["--root", "in a workspace root, bring the root itself under the standard as one package"],
+      [
+        "--dry-run",
+        "print every file it would write and every setting it would change, and change nothing; with --github, also the ruleset request it would send",
+      ],
+      ["--json", "with --dry-run, print that plan as one JSON document"],
     ],
   },
   {
@@ -52,10 +58,10 @@ export const COMMANDS = [
     name: "(none)",
     group: "Daily",
     usage:
-      "[--checks a,b] [--skip a,b] [--strict | --no-strict] [--changed] [--json] [--logs <mode>]",
+      "[--checks a,b] [--skip a,b] [--strict | --no-strict] [--changed] [--json | --format <name>] [--logs <mode>] [--lock-wait <minutes>] [--explain <Check>] [--workspaces | --workspace <name>]",
     summary: "run the whole contract",
     details:
-      "Runs every check, prints the verdict, and writes reports/contract/. While a package is adopting the standard\nonly promoted checks can fail the run.",
+      "Runs every check, prints the verdict, and writes reports/contract/: report.json, report.sarif (SARIF 2.1.0),\njunit.xml (JUnit XML), evidence.json and summary.md. While a package is adopting the standard only promoted checks\ncan fail the run. In a repository whose package.json (npm, yarn, bun) or pnpm-workspace.yaml declares workspaces,\n--workspaces runs each package and --workspace <name> runs one.",
     options: [
       ["--checks a,b", "run only checks a and b (and what they depend on)"],
       ["--skip a,b", "run every check except a and b"],
@@ -66,7 +72,27 @@ export const COMMANDS = [
       ],
       ["--base <ref>", "the ref an affected or auto scope compares against"],
       ["--json", "print the report as JSON on stdout and nothing else"],
+      [
+        "--format <name>",
+        "print the report as json, sarif or junit on stdout and nothing else (--json is --format json)",
+      ],
+      [
+        "--workspaces",
+        "in a repository of several packages: the repository checks once at the root, then each package in its own folder; one merged report",
+      ],
+      [
+        "--workspace <name>",
+        "run one workspace package, by its name or folder, in its own folder (the repository checks are left to the root run)",
+      ],
+      [
+        "--explain <Check>",
+        "print what a check reads, when it fails and where it runs, from its doc comment, and exit",
+      ],
       ["--logs <mode>", "write a log per check: all, failing or off (default: failing)"],
+      [
+        "--lock-wait <minutes>",
+        "how long to wait for another contract run in this checkout to finish (default: 30; also IPC_LOCK_WAIT_MINUTES)",
+      ],
       [
         "--strict",
         'also fail on a "not evaluated" result no exception covers (the default under CI)',
@@ -108,13 +134,45 @@ export const COMMANDS = [
   {
     name: "report",
     group: "Daily",
-    usage: "report [--base <ref>] [--out <file>]",
+    usage:
+      "report [--base <ref>] [--out <file>] [--comment --pr <number> [--repo <owner/repo>] [--dry-run]]",
     summary: "what this change does to the package, as Markdown to paste into a pull request",
     details:
-      "Reads git, the pending changesets, the exception registries, the decision records, the manifest and the contract's\nlast report, and says what changed, what it means for a release, and what the checks said. Nothing is written by hand.\nRun the contract first so the report can say what the checks found.",
+      "Reads git, the pending changesets, the exception registries, the decision records, the manifest and the contract's\nlast report, and says what changed, what it means for a release, what the public API and command-line surface did,\nhow benchmarks and bundle sizes moved, and what the checks said. Nothing is written by hand.\nRun the contract first so the report can say what the checks found. With --comment it is one comment on the pull\nrequest, which the next run updates in place.",
     options: [
       ["--base <ref>", "what to measure against (default: origin/main, else main)"],
       ["--out <file>", "write the report to a file instead of printing it"],
+      [
+        "--comment",
+        "post the report on a pull request, or update the comment it already made (needs gh)",
+      ],
+      ["--pr <number>", "the pull request to comment on"],
+      [
+        "--repo <owner/repo>",
+        "the repository of that pull request (default: the one origin names)",
+      ],
+      ["--dry-run", "with --comment: print the request it would send and send nothing"],
+    ],
+  },
+  {
+    name: "commit-stage",
+    group: "Daily",
+    usage: "commit-stage [--budget-ms <milliseconds>]",
+    summary: "check the staged files and time it: format, lint, secrets",
+    details:
+      "Runs Prettier's check, ESLint and secretlint on the staged files alone, prints each step's time, and fails when a step\nfails or the total passes the budget (10 seconds unless given). The commit message is checked by the commit-msg hook.\nThe pre-commit hook runs the wider, affected-scope contract; this is the quick loop before it.",
+    options: [["--budget-ms <n>", "the most the steps may take together (default: 10000)"]],
+  },
+  {
+    name: "verify-release",
+    group: "Maintain",
+    usage: "verify-release [--tag vX.Y.Z] [--built <prefix>]...",
+    summary: "after a release, check that the published tarball matches the tagged tree",
+    details:
+      "Downloads the version the npm registry serves, and compares each file with the same file at the release tag, byte\nfor byte. Files under a built prefix (dist/ unless given) are build output and are counted, not compared. package.json is\ncompared on the fields a consumer gets. Exits 1 on a difference and 2 when the registry or the tag cannot be read.\nNothing is written.",
+    options: [
+      ["--tag vX.Y.Z", "the release tag (default: v plus the version in package.json)"],
+      ["--built <prefix>", "a folder of build output the tag does not hold; repeat for more"],
     ],
   },
   {
@@ -128,6 +186,21 @@ export const COMMANDS = [
     options: [
       ["--skip a,b", "also leave these checks out"],
       ["--keep", "keep the throwaway copies, to look at what ran"],
+    ],
+  },
+  {
+    name: "node-floor",
+    group: "Maintain",
+    usage: "node-floor --output <file>",
+    summary:
+      "prepare the CI job that runs the packed package on exactly the lowest Node.js engines.node allows",
+    details:
+      "Run from the package checkout after the build. Reads the exact minimum from engines.node, packs the package into a new\nfolder under the OS temp folder (refusing one with a node_modules in a folder above it), and writes a consumer there that\ndepends on the tarball and on each nodeFloor.consumerDependencies entry at its package-lock.json version. Writes\nexports.mjs, which loads every export but those nodeFloor.skipExports names. Appends version= and consumer= lines to the\noutput file. Fails when scripts/smoke-floor.mjs is missing, and prints the call the job makes:\nnode scripts/smoke-floor.mjs <consumer>, from the checkout, on that version.",
+    options: [
+      [
+        "--output <file>",
+        'where to append version= and consumer=; in GitHub Actions, "$GITHUB_OUTPUT"',
+      ],
     ],
   },
   {
@@ -162,7 +235,7 @@ export const COMMANDS = [
     summary:
       "wire a new subpath export into every place that lists one, or turn on an optional check",
     details:
-      "`add export` edits package.json exports, the bundler entry, the declaration shim, the documentation entry points, the\ndead-code entry and docs/surface.json, and creates the module, its test and a draft changeset.\n`add check <Name>` turns on AgentSkill, AmbientCapabilities or QuickStart.\nIt names the check in package.json, with its settings written out to change.",
+      "`add export` edits package.json exports, the bundler entry, the declaration shim, the documentation entry points, the\ndead-code entry and docs/surface.json, and creates the module, its test and a draft changeset.\n`add check <Name>` turns on AgentSkill, AmbientCapabilities, QuickStart or UpdateFrames.\nIt names the check in package.json, with its settings written out to change.",
     options: [["--dry-run", "print what would be written and change nothing"]],
   },
   {
@@ -218,6 +291,14 @@ export const COMMANDS = [
     details: "Read-only inventory of the records in .repo-contract/exceptions.",
   },
   {
+    name: "release-files",
+    group: "Maintain",
+    usage: "release-files",
+    summary: "write every file that carries the version, after changeset version",
+    details:
+      "Runs update-baseline, then generate, then skill when docs/skill.json exists and site when docs/site.json exists,\nstopping at the first that fails. The template's version script runs it after the build.",
+  },
+  {
     name: "update-baseline",
     group: "Maintain",
     usage: "update-baseline",
@@ -245,7 +326,7 @@ export const COMMANDS = [
  * @param {readonly string[]} argv - the arguments after the script name.
  * @returns {boolean} whether help was asked for; the value of an `init` option never counts.
  */
-export function wantsHelp(argv) {
+export function getWantsHelp(argv) {
   const isInit = argv[0] === "init"
   return argv.some(
     (arg, index) =>
@@ -257,7 +338,7 @@ export function wantsHelp(argv) {
 const pad = (text, width) => text.padEnd(width)
 
 /** @returns {string} the overview: every command, grouped by what a person is doing, then the run options. */
-export function helpText() {
+export function getHelpText() {
   const width = 26
   const lines = [
     "Usage: internal-package-contract [command] [options]",
@@ -282,6 +363,9 @@ export function helpText() {
     ),
     `  ${pad("-h, --help", width)} print this text and exit`,
     "",
+    "Every run writes reports/contract/: report.json, report.sarif (SARIF 2.1.0), junit.xml (JUnit XML), evidence.json and summary.md.",
+    "JSON Schema 2020-12 files for the files the standard reads: @maverickcer/internal-package-contract/schemas/<name>.schema.json.",
+    "",
   )
   return lines.join("\n")
 }
@@ -290,7 +374,7 @@ export function helpText() {
  * @param {string | undefined} name - a command name as typed.
  * @returns {string | undefined} that command's own page, or `undefined` when there is no such command.
  */
-export function commandHelp(name) {
+export function getCommandHelp(name) {
   const command = COMMANDS.find((item) => item.name === name)
   if (command === undefined) return undefined
   const lines = [`Usage: internal-package-contract ${command.usage}`, "", command.details]
@@ -310,7 +394,7 @@ export function commandHelp(name) {
  * @param {string} b - another.
  * @returns {number} how many single-character edits turn one into the other.
  */
-function distance(a, b) {
+function getDistance(a, b) {
   let previous = Array.from({ length: b.length + 1 }, (_, i) => i)
   for (const [i, left] of [...a].entries()) {
     const row = [i + 1]
@@ -325,11 +409,25 @@ function distance(a, b) {
 /**
  * @param {string} word - what was typed.
  * @param {readonly string[]} names - what it could have been.
+ * @param {number} count - how many to return.
+ * @returns {string[]} the `count` names nearest to the word, closest first.
+ */
+export function getRankedNames(word, names, count) {
+  return names
+    .map((name) => ({ name, away: getDistance(word.toLowerCase(), name.toLowerCase()) }))
+    .sort((a, b) => a.away - b.away || a.name.localeCompare(b.name))
+    .slice(0, count)
+    .map((item) => item.name)
+}
+
+/**
+ * @param {string} word - what was typed.
+ * @param {readonly string[]} names - what it could have been.
  * @returns {string | undefined} the closest name, when it is close enough to be a likely typo.
  */
-export function nearest(word, names) {
+export function getNearest(word, names) {
   const [closest] = names
-    .map((name) => ({ name, away: distance(word.toLowerCase(), name.toLowerCase()) }))
+    .map((name) => ({ name, away: getDistance(word.toLowerCase(), name.toLowerCase()) }))
     .sort((a, b) => a.away - b.away)
   return closest !== undefined && closest.away <= 3 ? closest.name : undefined
 }
@@ -340,12 +438,12 @@ export function nearest(word, names) {
  * @param {readonly string[]} argv - the arguments after the script name.
  * @returns {string | undefined} what to tell the person, or `undefined` when the arguments name a command or an option.
  */
-export function unknownCommand(argv) {
+export function getUnknownCommand(argv) {
   const word = argv[0]
   if (word === undefined || word.startsWith("-")) return undefined
   const names = COMMANDS.map((item) => item.name).filter((name) => name !== "(none)")
   if (names.includes(word)) return undefined
-  const closest = nearest(word, names)
+  const closest = getNearest(word, names)
   const hint = closest === undefined ? "" : ` Did you mean \`${closest}\`?`
   return `internal-package-contract: "${word}" is not a command.${hint} Run \`internal-package-contract --help\` to see them.\n`
 }

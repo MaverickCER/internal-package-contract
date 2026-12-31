@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `BenchmarkGuides`: the package's `benchmarks/WRITING-BENCHMARKS.md` and `READING-BENCHMARKS.md`
- * are identical to the canonical copies in this package's `template/benchmarks/`.
+ * are the canonical copies in this package's `template/benchmarks/`, each under the managed marker, byte for byte.
  *
  * Reads: those two files under `benchmarks/`, through `scripts/benchmark-guides.mjs --check`.
  *
@@ -10,13 +12,13 @@
  * Exceptions: none. `npx internal-package-contract sync-benchmark-guides` rewrites both; commit the
  * result.
  *
- * Runs in the consumer `contract` job and in both git hooks. IPC's own self-contract leaves it out.
+ * Runs in the consumer `contract` job, in both git hooks and in IPC's own self-contract.
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "benchmark-guides.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "benchmark-guides.mjs")
 
 type ToolResult = {
   readonly ok: true
@@ -26,9 +28,9 @@ type ToolResult = {
 }
 
 /** @returns the `BenchmarkGuides` check. */
-export function benchmarkGuides(): CheckDefinitionConfig {
+export function createBenchmarkGuidesCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath, "--check"],
+    run: ["node", SCRIPT_PATH, "--check"],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<ToolResult>(result, "node", "Benchmark guides:")

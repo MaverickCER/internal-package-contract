@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a checkout holds that is not ignored: the files a copy, a hash or a comparison of it has to
 // consider. Git answers when the directory is a repository; otherwise everything but node_modules and
 // .git is walked. The mutation memo and `verify-consumers` both read checkouts through this, so they agree
@@ -12,11 +14,11 @@ import path from "node:path"
  * @returns {string[]} what is in it that is not ignored, relative to it: git's answer when it is a repository, else
  *   everything but node_modules and .git.
  */
-export function filesOf(dir) {
+export function getFilesOf(dir) {
   const listed = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
     cwd: dir,
     encoding: "utf8",
-    maxBuffer: 1 << 28,
+    maxBuffer: Infinity,
   })
   if (listed.status === 0) return listed.stdout.split("\0").filter((name) => name !== "")
   /** @param {string} at @returns {string[]} */

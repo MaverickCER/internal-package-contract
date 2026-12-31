@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The two phases of a run: every selected check except SecuritySocket first, then SecuritySocket only when all
 // of them passed. A Socket scan spends API quota from a small daily budget, so it never runs for a change that is
 // already failing something cheaper. SecuritySocket selected on its own runs at once; there is nothing to wait for.

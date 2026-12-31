@@ -1,4 +1,6 @@
-export function hooksPathFor(input: {
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
+export function getHooksPathFor(input: {
   installed: boolean
   packageHooks: string
   prefix?: string

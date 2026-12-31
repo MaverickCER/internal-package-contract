@@ -1,0 +1,1030 @@
+{
+  "source": "GitHub advisory database, severity high and critical, ecosystem npm",
+  "refreshed": "2026-12-23",
+  "packages": {
+    "cross-spawn": [
+      {
+        "id": "GHSA-3xgq-45jj-v275",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.0.0, < 7.0.5",
+            "firstPatched": "7.0.5"
+          },
+          {
+            "range": "< 6.0.6",
+            "firstPatched": "6.0.6"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-ghv9-86vm-4v8m",
+        "severity": "critical",
+        "ranges": [
+          {
+            "range": ">= 7.0.0, < 7.1.0",
+            "firstPatched": "7.1.0"
+          },
+          {
+            "range": "< 6.0.7",
+            "firstPatched": "6.0.7"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-m6qr-m48x-3xhh",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.0.4, < 7.1.0",
+            "firstPatched": "7.1.0"
+          },
+          {
+            "range": "= 6.0.6",
+            "firstPatched": "6.0.7"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-w3gc-668g-rf8f",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.0.0, < 7.1.1",
+            "firstPatched": "7.1.1"
+          },
+          {
+            "range": "< 6.0.8",
+            "firstPatched": "6.0.8"
+          }
+        ]
+      }
+    ],
+    "domutils": [
+      {
+        "id": "GHSA-42h4-gpjh-8xhf",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 1.3.0, <= 4.0.2",
+            "firstPatched": "4.1.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-67qx-9g9r-35qr",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.8.0, <= 4.0.2",
+            "firstPatched": "4.1.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-7qxh-jj2g-65rc",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 1.3.0, < 4.1.0",
+            "firstPatched": null
+          }
+        ]
+      },
+      {
+        "id": "GHSA-fxr6-p9fv-8hh3",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.8.0, < 4.1.0",
+            "firstPatched": null
+          }
+        ]
+      }
+    ],
+    "esbuild": [
+      {
+        "id": "GHSA-gv7w-rqvm-qjhr",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 0.17.0, < 0.28.1",
+            "firstPatched": "0.28.1"
+          }
+        ]
+      }
+    ],
+    "eslint-config-prettier": [
+      {
+        "id": "GHSA-f29h-pxvx-f335",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "= 8.10.1",
+            "firstPatched": "8.10.2"
+          },
+          {
+            "range": "= 9.1.1",
+            "firstPatched": "9.1.2"
+          },
+          {
+            "range": ">= 10.1.6, <= 10.1.7",
+            "firstPatched": "10.1.8"
+          }
+        ]
+      }
+    ],
+    "glob": [
+      {
+        "id": "GHSA-5j98-mcp5-4vw2",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 11.0.0, < 11.1.0",
+            "firstPatched": "11.1.0"
+          },
+          {
+            "range": ">= 10.2.0, < 10.5.0",
+            "firstPatched": "10.5.0"
+          }
+        ]
+      }
+    ],
+    "minimatch": [
+      {
+        "id": "GHSA-23c5-xmqv-rm74",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 10.0.0, < 10.2.3",
+            "firstPatched": "10.2.3"
+          },
+          {
+            "range": ">= 9.0.0, < 9.0.7",
+            "firstPatched": "9.0.7"
+          },
+          {
+            "range": ">= 8.0.0, < 8.0.6",
+            "firstPatched": "8.0.6"
+          },
+          {
+            "range": ">= 7.0.0, < 7.4.8",
+            "firstPatched": "7.4.8"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.2",
+            "firstPatched": "6.2.2"
+          },
+          {
+            "range": ">= 5.0.0, < 5.1.8",
+            "firstPatched": "5.1.8"
+          },
+          {
+            "range": ">= 4.0.0, < 4.2.5",
+            "firstPatched": "4.2.5"
+          },
+          {
+            "range": "< 3.1.4",
+            "firstPatched": "3.1.4"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-3ppc-4f35-3m26",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 10.0.0, < 10.2.1",
+            "firstPatched": "10.2.1"
+          },
+          {
+            "range": ">= 9.0.0, < 9.0.6",
+            "firstPatched": "9.0.6"
+          },
+          {
+            "range": ">= 8.0.0, < 8.0.5",
+            "firstPatched": "8.0.5"
+          },
+          {
+            "range": ">= 7.0.0, < 7.4.7",
+            "firstPatched": "7.4.7"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.1",
+            "firstPatched": "6.2.1"
+          },
+          {
+            "range": ">= 5.0.0, < 5.1.7",
+            "firstPatched": "5.1.7"
+          },
+          {
+            "range": ">= 4.0.0, < 4.2.4",
+            "firstPatched": "4.2.4"
+          },
+          {
+            "range": "< 3.1.3",
+            "firstPatched": "3.1.3"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-7r86-cg39-jmmj",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 10.0.0, < 10.2.3",
+            "firstPatched": "10.2.3"
+          },
+          {
+            "range": ">= 9.0.0, < 9.0.7",
+            "firstPatched": "9.0.7"
+          },
+          {
+            "range": ">= 8.0.0, < 8.0.6",
+            "firstPatched": "8.0.6"
+          },
+          {
+            "range": ">= 7.0.0, < 7.4.8",
+            "firstPatched": "7.4.8"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.2",
+            "firstPatched": "6.2.2"
+          },
+          {
+            "range": ">= 5.0.0, < 5.1.8",
+            "firstPatched": "5.1.8"
+          },
+          {
+            "range": ">= 4.0.0, < 4.2.5",
+            "firstPatched": "4.2.5"
+          },
+          {
+            "range": "< 3.1.3",
+            "firstPatched": "3.1.3"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-cf2h-pxjq-68xw",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 11.0.0, <= 11.0.6",
+            "firstPatched": "11.0.7"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-f8q6-p94x-37v3",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 3.0.5",
+            "firstPatched": "3.0.5"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-hxm2-r34f-qmc5",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 3.0.2",
+            "firstPatched": "3.0.2"
+          }
+        ]
+      }
+    ],
+    "semver": [
+      {
+        "id": "GHSA-c2qf-rxjj-qqgw",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.0.0, < 7.5.2",
+            "firstPatched": "7.5.2"
+          },
+          {
+            "range": ">= 6.0.0, < 6.3.1",
+            "firstPatched": "6.3.1"
+          },
+          {
+            "range": ">= 2.0.0-alpha, < 5.7.2",
+            "firstPatched": "5.7.2"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-x6fg-f45m-jf5q",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 1.0.4, < 4.3.2",
+            "firstPatched": "4.3.2"
+          }
+        ]
+      }
+    ],
+    "tar": [
+      {
+        "id": "GHSA-23hp-3jrh-7fpw",
+        "severity": "critical",
+        "ranges": [
+          {
+            "range": "<= 7.5.18",
+            "firstPatched": "7.5.19"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-25mm-r35j-6hgm",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.22, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-343g-5v7x-x325",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-34x7-hfp2-rc4v",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 7.5.7",
+            "firstPatched": "7.5.7"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-3jfq-g458-7qm9",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 3.2.2",
+            "firstPatched": "3.2.2"
+          },
+          {
+            "range": ">= 4.0.0, < 4.4.14",
+            "firstPatched": "4.4.14"
+          },
+          {
+            "range": ">= 5.0.0, < 5.0.6",
+            "firstPatched": "5.0.6"
+          },
+          {
+            "range": ">= 6.0.0, < 6.1.1",
+            "firstPatched": "6.1.1"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-3wwj-8j6r-q339",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.5, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-4pf9-5fpx-xmr6",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.5, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-5955-9wpr-37jh",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 4.4.18",
+            "firstPatched": "4.4.18"
+          },
+          {
+            "range": ">= 5.0.0, < 5.0.10",
+            "firstPatched": "5.0.10"
+          },
+          {
+            "range": ">= 6.0.0, < 6.1.9",
+            "firstPatched": "6.1.9"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-5qxq-cgm8-6j7r",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-6wwr-g865-f46r",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.22, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-72fp-85cc-g945",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.22, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-7c32-79xj-j3jp",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.2",
+            "firstPatched": "8.0.2"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-83g3-92jg-28cx",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 7.5.8",
+            "firstPatched": "7.5.8"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-8qq5-rm4j-mr97",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.2",
+            "firstPatched": "7.5.3"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-8x88-c5mf-7j5w",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.17",
+            "firstPatched": "7.5.18"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-9239-v992-p74f",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-98v3-7xjr-fg83",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.22, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-9hmx-4f52-v64x",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-9ppj-qmqm-q256",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.10",
+            "firstPatched": "7.5.11"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-9r2w-394v-53qc",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 5.0.0, < 5.0.8",
+            "firstPatched": "5.0.8"
+          },
+          {
+            "range": ">= 6.0.0, < 6.1.7",
+            "firstPatched": "6.1.7"
+          },
+          {
+            "range": ">= 3.0.0, < 4.4.16",
+            "firstPatched": "4.4.16"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-ffhw-4r4q-5cwv",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-gfjr-3jmm-4g9v",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 2.0.0",
+            "firstPatched": "2.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-gvrf-jx37-rjv5",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-hqgx-p3r3-2cfg",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-j44m-qm6p-hp7m",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 2.2.2",
+            "firstPatched": "2.2.2"
+          },
+          {
+            "range": ">= 3.0.0, < 4.4.2",
+            "firstPatched": "4.4.2"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-jmj2-9c5q-vw73",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.5, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-mhqm-9wj8-w7r4",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-mpg7-vg3p-wc3m",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-ph3c-p786-j4rp",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.0.0, < 7.5.24",
+            "firstPatched": "7.5.24"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-qffp-2rhf-9h96",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.9",
+            "firstPatched": "7.5.10"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-qq89-hq3f-393p",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 5.0.0, < 5.0.10",
+            "firstPatched": "5.0.10"
+          },
+          {
+            "range": ">= 6.0.0, < 6.1.9",
+            "firstPatched": "6.1.9"
+          },
+          {
+            "range": ">= 3.0.0, < 4.4.18",
+            "firstPatched": "4.4.18"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-qv2w-fc3h-pm27",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-r292-9mhp-454m",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.20",
+            "firstPatched": "7.5.21"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-r628-mhmh-qjhw",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 4.0.0, < 4.4.15",
+            "firstPatched": "4.4.15"
+          },
+          {
+            "range": ">= 5.0.0, < 5.0.7",
+            "firstPatched": "5.0.7"
+          },
+          {
+            "range": ">= 6.0.0, < 6.1.2",
+            "firstPatched": "6.1.2"
+          },
+          {
+            "range": ">= 3.0.0, < 3.2.3",
+            "firstPatched": "3.2.3"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-r6q2-hw4h-h46w",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 7.5.3",
+            "firstPatched": "7.5.4"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-rgjp-p5j7-w36x",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 7.5.0, < 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-wpwg-r92p-fjjh",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-xm6h-2993-3ch9",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 8.0.0",
+            "firstPatched": "8.0.0"
+          }
+        ]
+      }
+    ],
+    "vite": [
+      {
+        "id": "GHSA-353f-5xf4-qw67",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 2.9.16",
+            "firstPatched": "2.9.16"
+          },
+          {
+            "range": ">= 3.0.2, < 3.2.7",
+            "firstPatched": "3.2.7"
+          },
+          {
+            "range": ">= 4.0.0, < 4.0.5",
+            "firstPatched": "4.0.5"
+          },
+          {
+            "range": ">= 4.1.0, < 4.1.5",
+            "firstPatched": "4.1.5"
+          },
+          {
+            "range": ">= 4.2.0, < 4.2.3",
+            "firstPatched": "4.2.3"
+          },
+          {
+            "range": ">= 4.3.0, < 4.3.9",
+            "firstPatched": "4.3.9"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-587h-7wmj-h5pm",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 8.3.0, <= 8.3.2",
+            "firstPatched": "8.3.3"
+          },
+          {
+            "range": ">= 8.2.0, <= 8.2.3",
+            "firstPatched": "8.2.4"
+          },
+          {
+            "range": ">= 8.0.0, <= 8.1.5",
+            "firstPatched": "8.1.6"
+          },
+          {
+            "range": ">= 7.0.0, <= 7.3.6",
+            "firstPatched": "7.3.7"
+          },
+          {
+            "range": "<= 6.4.3",
+            "firstPatched": "6.4.4"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-c24v-8rfc-w8vw",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.7.0, <= 2.9.16",
+            "firstPatched": "2.9.17"
+          },
+          {
+            "range": ">= 3.0.0, <= 3.2.7",
+            "firstPatched": "3.2.8"
+          },
+          {
+            "range": ">= 4.0.0, <= 4.5.1",
+            "firstPatched": "4.5.2"
+          },
+          {
+            "range": ">= 5.0.0, <= 5.0.11",
+            "firstPatched": "5.0.12"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-c27g-q93r-2cwf",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "<= 5.4.8",
+            "firstPatched": "5.4.9"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-mv48-hcvh-8jj8",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 2.9.13",
+            "firstPatched": "2.9.13"
+          },
+          {
+            "range": ">= 3.0.0-alpha.0, < 3.0.0-beta.4",
+            "firstPatched": "3.0.0-beta.4"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-p4f5-76q4-ffq7",
+        "severity": "critical",
+        "ranges": [
+          {
+            "range": ">= 8.3.0, < 8.3.7",
+            "firstPatched": "8.3.7"
+          },
+          {
+            "range": ">= 8.2.0, < 8.2.5",
+            "firstPatched": "8.2.5"
+          },
+          {
+            "range": ">= 8.0.0, < 8.1.7",
+            "firstPatched": "8.1.7"
+          },
+          {
+            "range": ">= 7.0.0, < 7.3.8",
+            "firstPatched": "7.3.8"
+          },
+          {
+            "range": ">= 4.0.0, < 6.4.6",
+            "firstPatched": "6.4.6"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-p9ff-h696-f583",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 8.0.0, <= 8.0.4",
+            "firstPatched": "8.0.5"
+          },
+          {
+            "range": ">= 7.0.0, <= 7.3.1",
+            "firstPatched": "7.3.2"
+          },
+          {
+            "range": ">= 6.0.0, <= 6.4.1",
+            "firstPatched": "6.4.2"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-v2wj-q39q-566r",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 8.0.0, <= 8.0.4",
+            "firstPatched": "8.0.5"
+          },
+          {
+            "range": ">= 7.1.0, <= 7.3.1",
+            "firstPatched": "7.3.2"
+          }
+        ]
+      }
+    ],
+    "ws": [
+      {
+        "id": "GHSA-37g9-w4hg-h9qr",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 5.2.8",
+            "firstPatched": "5.2.8"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.7",
+            "firstPatched": "6.2.7"
+          },
+          {
+            "range": ">= 7.0.0, < 7.5.14",
+            "firstPatched": "7.5.14"
+          },
+          {
+            "range": ">= 8.0.0, < 8.23.0",
+            "firstPatched": "8.23.0"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-3h5v-q93c-6h6q",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.1.0, < 5.2.4",
+            "firstPatched": "5.2.4"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.3",
+            "firstPatched": "6.2.3"
+          },
+          {
+            "range": ">= 7.0.0, < 7.5.10",
+            "firstPatched": "7.5.10"
+          },
+          {
+            "range": ">= 8.0.0, < 8.17.1",
+            "firstPatched": "8.17.1"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-5v72-xg48-5rpm",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.0.0, < 3.3.1",
+            "firstPatched": "3.3.1"
+          },
+          {
+            "range": ">= 0.6.0, < 1.1.5",
+            "firstPatched": "1.1.5"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-6663-c963-2gqg",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": "< 1.1.1",
+            "firstPatched": "1.1.1"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-96hv-2xvq-fx4p",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 1.1.0, < 5.2.5",
+            "firstPatched": "5.2.5"
+          },
+          {
+            "range": ">= 6.0.0, < 6.2.4",
+            "firstPatched": "6.2.4"
+          },
+          {
+            "range": ">= 7.0.0, < 7.5.11",
+            "firstPatched": "7.5.11"
+          },
+          {
+            "range": ">= 8.0.0, < 8.21.0",
+            "firstPatched": "8.21.0"
+          }
+        ]
+      }
+    ],
+    "yaml": [
+      {
+        "id": "GHSA-f9xv-q969-pqx4",
+        "severity": "high",
+        "ranges": [
+          {
+            "range": ">= 2.0.0-5, < 2.2.2",
+            "firstPatched": "2.2.2"
+          }
+        ]
+      }
+    ]
+  }
+}

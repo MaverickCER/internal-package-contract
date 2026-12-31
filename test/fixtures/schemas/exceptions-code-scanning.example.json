@@ -1,0 +1,22 @@
+{
+  "exceptions": [
+    {
+      "id": "code-scanning:js/rule@test/a.ts",
+      "version": 2,
+      "justification": "Test code only.",
+      "alternatives": "None fit.",
+      "remediation": "Remove it when upstream fixes it.",
+      "method": "policy-rule",
+      "exceptionType": "dev-only-not-shipped",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "rule": "js/rule",
+      "path": "test/a.ts"
+    }
+  ]
+}

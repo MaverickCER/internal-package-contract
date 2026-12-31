@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function resolveOwnerRepo(cwd?: string): { owner: string; repo: string } | undefined
-export function rulesetCoversBranch(
+export function getRulesetCoversBranch(
   ruleset: { conditions?: { ref_name?: { include?: string[] } } },
   branch: string,
 ): boolean
@@ -20,3 +22,4 @@ export function mergeRequiredRules(existing: readonly RulesetRule[]): {
   rules: RulesetRule[]
   changes: string[]
 }
+export function getHasCodeOwners(cwd: string): boolean

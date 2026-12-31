@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Finds every suppression comment in a repository: each place a source file tells a tool not to
 // enforce one of its rules. The tools are ESLint, TypeScript, Stryker, V8/c8/Istanbul coverage,
 // jscpd, Prettier, markdownlint and secretlint.
@@ -23,6 +25,7 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { STRYKER_SANDBOX } from "./stryker-sandbox.mjs"
 
 /** The tools whose suppressions are governed. */
 export const DOMAINS = [
@@ -46,7 +49,6 @@ const EXCLUDED_PREFIXES = [
   "build/",
   "coverage/",
   "reports/",
-  ".stryker-tmp/",
   "docs/api/",
   "docs/api-report/",
   "template/",
@@ -60,7 +62,7 @@ export const MIN_BLOCK_REASON_LENGTH = 30
 
 /**
  * @typedef {object} Suppression
- * @property {string} id - `suppression:<domain>:<rule>:<file>:<12-hex anchor>`, anchored to the directive and the code it covers, not to a line number.
+ * @property {string} id - `suppression:<domain>:<rule>:<file>:<anchor: the SHA-256 of the directive and the code it covers, all 64 hex characters>`, anchored to the directive and the code it covers, not to a line number.
  * @property {string} domain
  * @property {string} rule - what is silenced; `*` for a blanket suppression with no rule named.
  * @property {string} directive - the comment's directive keyword, e.g. `eslint-disable-next-line`.
@@ -229,7 +231,7 @@ function parseText(text) {
  * @param {string} text
  * @returns {{ line: number, body: string }[]}
  */
-function markdownComments(text) {
+function getMarkdownComments(text) {
   const found = []
   const pattern = /<!--([\s\S]*?)-->/g
   let m
@@ -272,7 +274,7 @@ function parseMarkdownDirective(body) {
  * @param {string} body - the comment text, delimiters removed.
  * @returns {string}
  */
-function linesAfterDirective(body) {
+function getLinesAfterDirective(body) {
   const lead = body.slice(0, body.search(/[^\s*]/))
   const directiveLine = lead.split("\n").length - 1
   return body
@@ -283,7 +285,16 @@ function linesAfterDirective(body) {
 
 /** @param {string} value @returns {string} */
 function hash(value) {
-  return createHash("sha256").update(value).digest("hex").slice(0, 12)
+  return createHash("sha256").update(value).digest("hex")
+}
+
+/**
+ * @param {string} rest - a trimmed comment line after its opening mark.
+ * @returns {string} its text: a closing `*\/` or `-->` cut.
+ */
+function getCommentText(rest) {
+  if (rest.endsWith("*/")) return rest.slice(0, -2)
+  return rest.endsWith("-->") ? rest.slice(0, -3) : rest
 }
 
 /**
@@ -298,9 +309,10 @@ function blockReasonAbove(lines, index) {
   const collected = []
   for (let i = index - 1; i >= 0; i -= 1) {
     const trimmed = lines[i].trim()
-    const comment = /^(?:\/\/+|\/\*+|\*+\/?|<!--)\s?([\s\S]*?)(?:\*\/|-->)?$/.exec(trimmed)
-    if (comment === null) break
-    const content = comment[1]
+    // The comment mark is matched alone and the rest cut in code, so each line is read in linear time.
+    const mark = /^(?:\/\/+|\/\*+|\*+\/?|<!--)/.exec(trimmed)
+    if (mark === null) break
+    const content = getCommentText(trimmed.slice(mark[0].length))
     if (parseText(content.trimStart()).length > 0) break
     collected.unshift(content)
   }
@@ -351,7 +363,7 @@ export function scanSource(file, text, ts) {
         : (raw.endsWith("*/") ? raw.slice(2, -2) : raw.slice(2)).replace(/\*+$/, "")
     const line = sourceFile.getLineAndCharacterOfPosition(range.pos).line
     for (const directive of parseDirective(body, range.kind)) {
-      found.push(toSuppression(file, lines, line, directive, linesAfterDirective(body)))
+      found.push(getToSuppression(file, lines, line, directive, getLinesAfterDirective(body)))
     }
   }
   return found
@@ -365,9 +377,11 @@ export function scanSource(file, text, ts) {
 export function scanMarkdown(file, text) {
   const lines = text.split("\n")
   const found = []
-  for (const { line, body } of markdownComments(text)) {
+  for (const { line, body } of getMarkdownComments(text)) {
     for (const directive of parseMarkdownDirective(body)) {
-      found.push(toSuppression(file, lines, line - 1, directive, linesAfterDirective(body), false))
+      found.push(
+        getToSuppression(file, lines, line - 1, directive, getLinesAfterDirective(body), false),
+      )
     }
   }
   return found
@@ -382,7 +396,7 @@ export function scanMarkdown(file, text) {
  * @param {boolean} [allowBlockReason] - whether the comment block above may supply the reason (not in Markdown, where the only comments are HTML directives).
  * @returns {Suppression}
  */
-function toSuppression(file, lines, line, directive, blockBody, allowBlockReason = true) {
+function getToSuppression(file, lines, line, directive, blockBody, allowBlockReason = true) {
   const rule = directive.rules.length > 0 ? directive.rules.join(",") : "*"
   // A multi-line block comment can put its reason on the lines after the directive.
   let reason = directive.reason
@@ -425,7 +439,7 @@ export function listScannableFiles(cwd) {
     files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
       cwd,
       encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: Infinity,
       // Stryker disable next-line ArrayDeclaration, StringLiteral: only keeps git's "not a repository" message off the terminal; nothing observable changes
       stdio: ["ignore", "pipe", "ignore"],
     }).split("\n")
@@ -437,7 +451,7 @@ export function listScannableFiles(cwd) {
     .filter((f) => {
       const ext = path.extname(f)
       if (!SOURCE_EXTENSIONS.has(ext) && !MARKDOWN_EXTENSIONS.has(ext)) return false
-      if (EXCLUDED_PREFIXES.some((p) => f.startsWith(p))) return false
+      if (EXCLUDED_PREFIXES.some((p) => f.startsWith(p)) || STRYKER_SANDBOX.test(f)) return false
       if (EXCLUDED_SEGMENTS.some((s) => `/${f}`.includes(s))) return false
       return existsSync(path.join(cwd, f))
     })

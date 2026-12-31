@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -11,7 +12,7 @@ import {
 } from "../scripts/benchmark/render-page.mjs"
 
 let dir: string
-const scriptPath = path.resolve(import.meta.dirname, "../scripts/benchmark/render-page.mjs")
+const SCRIPT_PATH = path.resolve(import.meta.dirname, "../scripts/benchmark/render-page.mjs")
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-benchmark-render-page-"))
@@ -27,7 +28,7 @@ function writeHistory(name: string, entries: unknown[]): string {
   return file
 }
 
-function entry(medianMs: { baseline: number; stress: number }) {
+function getEntry(medianMs: { baseline: number; stress: number }) {
   return {
     timestamp: "2026-01-01T00:00:00.000Z",
     measurements: {
@@ -41,10 +42,10 @@ function entry(medianMs: { baseline: number; stress: number }) {
 
 describe("link to the package's benchmarks guide", () => {
   const render = (extra: string[]): string => {
-    const historyPath = writeHistory("runtime.json", [entry({ baseline: 1, stress: 10 })])
+    const historyPath = writeHistory("runtime.json", [getEntry({ baseline: 1, stress: 10 })])
     const out = path.join(dir, "index.html")
     execFileSync(process.execPath, [
-      scriptPath,
+      SCRIPT_PATH,
       "--out",
       out,
       "--history",
@@ -62,11 +63,24 @@ describe("link to the package's benchmarks guide", () => {
       '<a href="https://example.test/blob/main/benchmarks/README.md?a=1&amp;b=&quot;2&quot;">Read this package\'s benchmarks guide</a>',
     )
   })
+  it("adds no link for a readme URL that is not https or relative", () => {
+    expect(render(["--readme", "javascript:alert(1)"])).not.toContain("benchmarks guide")
+  })
+  it("sets a referrer policy and a Content-Security-Policy that allows only the page's own inline style, by hash", () => {
+    const html = render([])
+    expect(html).toContain('<meta name="referrer" content="no-referrer" />')
+    const css = /<style>([\s\S]*?)<\/style>/u.exec(html)?.[1] ?? ""
+    const hash = createHash("sha256").update(css).digest("base64")
+    expect(html).toContain(
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-${hash}'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />`,
+    )
+    expect(html).not.toMatch(/<script|<(?:object|embed|applet)\b|\sstyle="/iu)
+  })
   it("adds no link when no readme is given", () => {
     expect(render([])).not.toContain("benchmarks guide")
   })
   it("carries the readme url through the page model", async () => {
-    const historyPath = writeHistory("runtime.json", [entry({ baseline: 1, stress: 10 })])
+    const historyPath = writeHistory("runtime.json", [getEntry({ baseline: 1, stress: 10 })])
     const model = await buildPageModel({
       histories: [`Runtime|${historyPath}`],
       maxEntries: 200,
@@ -79,8 +93,8 @@ describe("link to the package's benchmarks guide", () => {
 describe("buildPageModel", () => {
   it("builds an index-aligned series per tier, per group, across a bounded window", async () => {
     const historyPath = writeHistory("runtime.json", [
-      entry({ baseline: 1, stress: 10 }),
-      entry({ baseline: 1, stress: 20 }),
+      getEntry({ baseline: 1, stress: 10 }),
+      getEntry({ baseline: 1, stress: 20 }),
     ])
 
     const model = await buildPageModel({ histories: [`Runtime|${historyPath}`], maxEntries: 200 })
@@ -102,7 +116,7 @@ describe("buildPageModel", () => {
   })
 
   it("bounds to the most recent N entries per history file", async () => {
-    const entries = Array.from({ length: 250 }, (_, i) => entry({ baseline: 1, stress: i }))
+    const entries = Array.from({ length: 250 }, (_, i) => getEntry({ baseline: 1, stress: i }))
     const historyPath = writeHistory("runtime.json", entries)
 
     const model = await buildPageModel({ histories: [`Runtime|${historyPath}`], maxEntries: 200 })
@@ -121,8 +135,8 @@ describe("buildPageModel", () => {
     // size ratio baseline(n=10) -> stress(n=100) is 10x; medianMs also grows
     // 10x (1 -> 10), which is exactly linear (exponent 1).
     const historyPath = writeHistory("runtime.json", [
-      entry({ baseline: 1, stress: 10 }),
-      entry({ baseline: 1, stress: 10 }), // still linear; this is the "latest" one used for the badge
+      getEntry({ baseline: 1, stress: 10 }),
+      getEntry({ baseline: 1, stress: 10 }), // still linear; this is the "latest" one used for the badge
     ])
     const model = await buildPageModel({ histories: [`Runtime|${historyPath}`], maxEntries: 200 })
     const group = model.categories[0]!.groups.find((g) => g.group === "cold-start")!
@@ -140,8 +154,8 @@ describe("buildPageModel", () => {
   })
 
   it("combines multiple history files (categories) into one model", async () => {
-    const runtimePath = writeHistory("runtime.json", [entry({ baseline: 1, stress: 2 })])
-    const buildtimePath = writeHistory("buildtime.json", [entry({ baseline: 3, stress: 4 })])
+    const runtimePath = writeHistory("runtime.json", [getEntry({ baseline: 1, stress: 2 })])
+    const buildtimePath = writeHistory("buildtime.json", [getEntry({ baseline: 3, stress: 4 })])
     const model = await buildPageModel({
       histories: [`Runtime|${runtimePath}`, `Build-time|${buildtimePath}`],
       maxEntries: 200,
@@ -155,7 +169,7 @@ describe("buildPageModel", () => {
         timestamp: "t1",
         measurements: { "cold-start": { baseline: { medianMs: 1, inputs: { n: 10 } } } },
       },
-      entry({ baseline: 1, stress: 2 }),
+      getEntry({ baseline: 1, stress: 2 }),
     ])
     const model = await buildPageModel({ histories: [`Runtime|${historyPath}`], maxEntries: 200 })
     const group = model.categories[0]!.groups.find((g) => g.group === "cold-start")!
@@ -168,14 +182,22 @@ describe("buildPageModel", () => {
 describe("render-page.mjs CLI", () => {
   it("writes a self-contained HTML file containing the required methodology text and complexity annotations", () => {
     const historyPath = writeHistory("runtime.json", [
-      entry({ baseline: 1, stress: 2 }),
-      entry({ baseline: 1, stress: 4 }), // shifts toward quadratic
+      getEntry({ baseline: 1, stress: 2 }),
+      getEntry({ baseline: 1, stress: 4 }), // shifts toward quadratic
     ])
     const outPath = path.join(dir, "docs", "benchmarks", "index.html")
 
     execFileSync(
       "node",
-      [scriptPath, "--out", outPath, "--history", `Runtime|${historyPath}`, "--max-entries", "200"],
+      [
+        SCRIPT_PATH,
+        "--out",
+        outPath,
+        "--history",
+        `Runtime|${historyPath}`,
+        "--max-entries",
+        "200",
+      ],
       { encoding: "utf8" },
     )
 
@@ -189,7 +211,7 @@ describe("render-page.mjs CLI", () => {
   })
 
   it("prints usage and exits non-zero when called without required arguments", () => {
-    expect(() => execFileSync("node", [scriptPath], { encoding: "utf8" })).toThrow()
+    expect(() => execFileSync("node", [SCRIPT_PATH], { encoding: "utf8" })).toThrow()
   })
 })
 
@@ -321,21 +343,25 @@ describe("the rendered page is accessible without a script", () => {
 })
 
 describe("chart text contrast (axe cannot verify text inside an svg, so the pairs are checked here)", () => {
-  const luminance = (hex: string): number => {
+  const getLuminance = (hex: string): number => {
     const channels = [1, 3, 5].map((index) => {
       const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255
       return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
     })
     return 0.2126 * (channels[0] ?? 0) + 0.7152 * (channels[1] ?? 0) + 0.0722 * (channels[2] ?? 0)
   }
-  const contrast = (a: string, b: string): number => {
-    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  const getContrast = (a: string, b: string): number => {
+    const [hi, lo] = [getLuminance(a), getLuminance(b)].sort((x, y) => y - x)
     return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05)
   }
-  const html = renderHtml({ categories: [], generatedAt: "2030-01-01T00:00:00.000Z" } as never)
+  const html = renderHtml({
+    categories: [],
+    generatedAt: "2030-01-01T00:00:00.000Z",
+    maxEntries: 200,
+  })
 
   /** The token declarations in the first block that follows `marker`. */
-  function tokens(marker: string): Record<string, string> {
+  function getTokens(marker: string): Record<string, string> {
     const block = html.slice(html.indexOf(marker)).split("}")[0] ?? ""
     return Object.fromEntries(
       [...block.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)].map((m) => [m[1], m[2]]),
@@ -347,8 +373,8 @@ describe("chart text contrast (axe cannot verify text inside an svg, so the pair
     ["dark (prefers-color-scheme)", ':root:not([data-theme="light"]) {'],
     ["dark (data-theme)", ':root[data-theme="dark"] {'],
   ])("axis and series labels meet 4.5:1 on the chart surface in the %s theme", (_name, marker) => {
-    const t = tokens(marker)
-    expect(contrast(t["text-secondary"] ?? "", t["surface-1"] ?? "")).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(t["text-primary"] ?? "", t["surface-1"] ?? "")).toBeGreaterThanOrEqual(4.5)
+    const t = getTokens(marker)
+    expect(getContrast(t["text-secondary"] ?? "", t["surface-1"] ?? "")).toBeGreaterThanOrEqual(4.5)
+    expect(getContrast(t["text-primary"] ?? "", t["surface-1"] ?? "")).toBeGreaterThanOrEqual(4.5)
   })
 })

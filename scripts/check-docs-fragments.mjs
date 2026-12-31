@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `DocsFragments` check (see checks/docs-fragments.ts). Checks that every local
 // `#fragment` link in the hand-written Markdown names a heading that exists, and prints one JSON envelope:
 // `{ ok: true, broken }` or `{ ok: false, error }`. The policy decides the verdict.
@@ -19,6 +21,8 @@ import { readFile, glob } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import GithubSlugger from "github-slugger"
+
+import { getIsSpaceOrTab, getWithoutClosingHashes } from "./markdown-heading.mjs"
 
 const EXCLUDED_DIR_PREFIXES = ["docs/api-report/"]
 
@@ -55,7 +59,7 @@ function stripFencedCodeBlocks(content) {
  * `[Link text](url)` must become `Link text` *before* slugging, or the URL's characters pollute the
  * slug.
  */
-function toPlainHeadingText(raw) {
+function getToPlainHeadingText(raw) {
   const text = raw.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
   // One pass can leave a tag behind (`<<b>b>` -> `<b>`), so strip until nothing changes.
   let stripped = text
@@ -90,11 +94,12 @@ function extractHeadingSlugs(content) {
   const slugger = new GithubSlugger()
   const slugs = new Set()
   const lines = stripFencedCodeBlocks(content).split("\n")
-  const headingPattern = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/
+  // The heading text starts after the spaces and tabs, and its closing `#`s are cut in code, so each line is read in linear time.
+  const headingPattern = /^ {0,3}(#{1,6})[ \t]+([^ \t].*)$/
   for (const line of lines) {
     const match = headingPattern.exec(line)
     if (!match) continue
-    const text = toPlainHeadingText(match[2]).trim()
+    const text = getToPlainHeadingText(getWithoutClosingHashes(match[2], getIsSpaceOrTab)).trim()
     if (text.length === 0) continue
     slugs.add(slugger.slug(text))
   }
@@ -128,24 +133,24 @@ function extractFragmentLinks(content) {
   return links
 }
 
-function isExcluded(relPath) {
+function getIsExcluded(relPath) {
   const normalized = relPath.replace(/\\/g, "/")
   return EXCLUDED_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix))
 }
 
-async function main() {
+async function runMain() {
   const root = process.cwd()
   const found = new Set()
   for await (const entry of glob("*.md", { cwd: root })) found.add(entry)
   for await (const entry of glob("docs/**/*.md", { cwd: root })) {
-    if (!isExcluded(entry)) found.add(entry)
+    if (!getIsExcluded(entry)) found.add(entry)
   }
 
   const files = [...found].sort()
   const slugCache = new Map()
   const contentCache = new Map()
 
-  async function slugsFor(relPath) {
+  async function getSlugsFor(relPath) {
     const cached = slugCache.get(relPath)
     if (cached) return cached
     const absolute = path.join(root, relPath)
@@ -172,7 +177,7 @@ async function main() {
     for (const link of links) {
       const targetRelPath =
         link.target.length === 0 ? relPath : path.normalize(path.join(sourceDir, link.target))
-      const slugs = await slugsFor(targetRelPath)
+      const slugs = await getSlugsFor(targetRelPath)
       if (slugs === undefined) continue // target file doesn't exist: DocsLinks' job, not this check's.
       if (slugs.has(link.fragment.toLowerCase())) continue
 
@@ -189,7 +194,7 @@ async function main() {
   process.stdout.write(JSON.stringify({ ok: true, broken }))
 }
 
-main().catch((error) => {
+runMain().catch((error) => {
   process.stdout.write(JSON.stringify({ ok: false, error: error.message }))
   process.exitCode = 1
 })

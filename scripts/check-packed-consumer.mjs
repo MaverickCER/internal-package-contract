@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `PackedConsumer` check (see checks/packed-consumer.ts). Takes the packed
 // tarball and installs it into an empty project under the temporary directory. Then it imports
 // every entry point the way a consumer would, `require`-ing the ones whose export map promises
@@ -16,61 +18,77 @@
 // workflow runs it that way on the tarball it is about to publish, so a broken package stops there.
 
 import { sync as spawnSync } from "cross-spawn"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { getIsTarballName } from "./spawn-guards.mjs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
   classifyFailure,
-  entryPoints,
-  missingFromTarball,
-  promisedFiles,
-  tarballFiles,
+  getEntryPoints,
+  getMissingFromTarball,
+  getPromisedFiles,
+  getTarballFiles,
 } from "./packed-consumer/plan.mjs"
+import { writeFileAtomic } from "./write-file-atomic.mjs"
 
-const argv = process.argv.slice(2)
-const strict = argv.includes("--strict")
-const tarballFlag = argv.indexOf("--tarball")
-const given = tarballFlag === -1 ? undefined : argv[tarballFlag + 1]
+const ARGV = process.argv.slice(2)
+const STRICT = ARGV.includes("--strict")
+const TARBALL_FLAG = ARGV.indexOf("--tarball")
+const GIVEN = TARBALL_FLAG === -1 ? undefined : ARGV[TARBALL_FLAG + 1]
 
-const cwd = process.cwd()
-const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json")).toString())
-const work = mkdtempSync(path.join(tmpdir(), "ipc-packed-consumer-"))
+const CWD = process.cwd()
+const MANIFEST = JSON.parse(readFileSync(path.join(CWD, "package.json")).toString())
+const WORK = mkdtempSync(path.join(tmpdir(), "ipc-packed-consumer-"))
 
 function finish(report) {
-  rmSync(work, { recursive: true, force: true })
+  rmSync(WORK, { recursive: true, force: true })
   process.stdout.write(JSON.stringify({ ok: true, ...report }))
   // Under --strict (the release build job), a tarball that cannot be installed fails like one whose
   // entry points break. Only `exempt`, `none` and a clean `ok` exit 0.
   process.exitCode =
-    strict && (report.state === "problem" || report.state === "install-failed") ? 1 : 0
+    STRICT && (report.state === "problem" || report.state === "install-failed") ? 1 : 0
 }
 
 function run(command, args, options = {}) {
   return spawnSync(command, args, { encoding: "utf8", ...options })
 }
 
-if (manifest.private === true) {
+if (MANIFEST.private === true) {
   finish({ state: "exempt" })
-} else if (entryPoints(manifest).length === 0) {
+} else if (getEntryPoints(MANIFEST).length === 0) {
   finish({ state: "none" })
 } else {
-  let tarball = given === undefined ? undefined : path.resolve(cwd, given)
+  let tarball = GIVEN === undefined ? undefined : path.resolve(CWD, GIVEN)
+  /** @type {string | undefined} */
+  let refused
   if (tarball === undefined) {
-    const packed = run("npm", ["pack", "--ignore-scripts", "--pack-destination", work], { cwd })
+    const packed = run("npm", ["pack", "--ignore-scripts", "--pack-destination", WORK], {
+      cwd: CWD,
+    })
     const name = packed.stdout.trim().split("\n").at(-1) ?? ""
-    tarball = path.join(work, name)
+    // The file name is built from package.json's name and version; only a plain `.tgz` name is installed.
+    refused = name === "" || getIsTarballName(name) ? undefined : name
+    tarball = path.join(WORK, getIsTarballName(name) ? name : "no-such-tarball.tgz")
   }
-  if (!existsSync(tarball)) {
+  if (refused !== undefined) {
+    finish({
+      state: "problem",
+      problems: [
+        `npm pack printed ${JSON.stringify(refused.slice(0, 80))}, which is not a plain .tgz file name, so it was not installed. Give package.json a name and version made of letters, digits and \`._-\`.`,
+      ],
+      skipped: [],
+    })
+  } else if (!existsSync(tarball)) {
     finish({ state: "problem", problems: [`no tarball to check at ${tarball}.`], skipped: [] })
   } else {
-    const packedFiles = tarballFiles(readFileSync(tarball))
-    const problems = missingFromTarball(promisedFiles(manifest), packedFiles).map(
+    const packedFiles = getTarballFiles(readFileSync(tarball))
+    const problems = getMissingFromTarball(getPromisedFiles(MANIFEST), packedFiles).map(
       (file) => `${file} is promised by package.json but is not in the tarball.`,
     )
 
-    const consumer = path.join(work, "consumer")
+    const consumer = path.join(WORK, "consumer")
     mkdirSync(consumer)
-    writeFileSync(
+    writeFileAtomic(
       path.join(consumer, "package.json"),
       JSON.stringify({ name: "consumer", private: true, type: "module" }),
     )
@@ -91,14 +109,16 @@ if (manifest.private === true) {
       const attempt = (specifier, mode, code) => {
         const result = run(process.execPath, code, { cwd: consumer })
         if (result.status === 0) return
-        const verdict = classifyFailure(`${result.stderr}\n${result.stdout}`, manifest)
+        const verdict = classifyFailure(`${result.stderr}\n${result.stdout}`, MANIFEST)
         if (verdict.kind === "peer") {
           skipped.push(`${specifier} (${mode}) needs the peer dependency ${verdict.peer}.`)
         } else {
-          problems.push(`${specifier} (${mode}) failed: ${verdict.reason}`)
+          problems.push(
+            `${specifier} (${mode}) failed: ${verdict.reason}. Fix the entry point or its export condition, then pack again.`,
+          )
         }
       }
-      for (const { specifier, require, json } of entryPoints(manifest)) {
+      for (const { specifier, require, json } of getEntryPoints(MANIFEST)) {
         const load = json
           ? 'await import(process.argv.at(-1), { with: { type: "json" } })'
           : "await import(process.argv.at(-1))"
@@ -109,7 +129,7 @@ if (manifest.private === true) {
       }
       finish({
         state: problems.length === 0 ? "verified" : "problem",
-        checked: entryPoints(manifest).length,
+        checked: getEntryPoints(MANIFEST).length,
         problems,
         skipped,
       })

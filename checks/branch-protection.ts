@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `BranchProtection`: a merge into the default branch of `origin`'s repository needs a green
  * `contract` job. Where the package's CI has a `required` job, the merge needs that green too.
@@ -11,7 +13,7 @@
  * rule. Fails when it lacks a required-status-checks rule, or that rule lacks the `contract`
  * context. Fails when such a workflow exists and the rule lacks the `required` context. Fails when
  * that rule is not strict (the branch must be up to date before it merges). Fails when review
- * threads need not be resolved. Never warns on a finding.
+ * threads need not be resolved. Fails when there is no CODEOWNERS file in the root, `.github/` or `docs/`. Never warns on a finding.
  *
  * Exceptions: none for a finding; `internal-package-contract init --github` writes the ruleset. One
  * degradation, `BranchProtection:gh-unavailable`: `gh` missing or signed out, an `origin` that is
@@ -30,10 +32,10 @@ import {
   REQUIRED_AGGREGATE_CONTEXT,
   REQUIRED_STATUS_CHECK_CONTEXT,
 } from "../scripts/github-repo.mjs"
-import { degraded } from "./environment-exceptions.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { judgeDegradation } from "./environment-exceptions.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const branchProtectionScript = path.join(packageRoot, "scripts", "check-branch-protection.mjs")
+const BRANCH_PROTECTION_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "check-branch-protection.mjs")
 
 interface BranchProtectionStatus {
   readonly owner: string
@@ -49,6 +51,8 @@ interface BranchProtectionStatus {
   readonly requiresThreadResolution: boolean
   /** The workflow that defines both `contract` and the aggregate `required` job, or null when none does. */
   readonly aggregateWorkflow?: string | null
+  /** Whether a CODEOWNERS file exists where GitHub reads one; absent in a report from an older script. */
+  readonly hasCodeOwners?: boolean
 }
 
 type ToolResult =
@@ -63,7 +67,7 @@ export function createBranchProtection(
   requiredCheck: string = REQUIRED_STATUS_CHECK_CONTEXT,
 ): CheckDefinitionConfig {
   return {
-    run: ["node", branchProtectionScript],
+    run: ["node", BRANCH_PROTECTION_SCRIPT],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<ToolResult>(result, "gh", "Branch protection: gh")
@@ -71,7 +75,7 @@ export function createBranchProtection(
 
       const status = envelope.value
       if (!status.ok) {
-        return degraded({
+        return judgeDegradation({
           check: "BranchProtection",
           code: "gh-unavailable",
           rationale: `Branch protection: ${status.error}`,
@@ -101,6 +105,7 @@ export function createBranchProtection(
         }
       }
       if (!status.requiresThreadResolution) missing.push("required review-thread resolution")
+      if (status.hasCodeOwners === false) missing.push("a CODEOWNERS file")
 
       if (missing.length > 0) {
         return {
@@ -120,4 +125,4 @@ export function createBranchProtection(
   }
 }
 
-export const branchProtection: CheckDefinitionConfig = createBranchProtection()
+export const BRANCH_PROTECTION_CHECK: CheckDefinitionConfig = createBranchProtection()

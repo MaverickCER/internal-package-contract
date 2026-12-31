@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `AgentSkill`: the skill files an AI agent loads for this package are what
  * `internal-package-contract skill` would write now.
@@ -18,9 +20,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-agent-skill.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-agent-skill.mjs")
 
 interface SkillReport {
   readonly ok: boolean
@@ -32,9 +34,9 @@ interface SkillReport {
 }
 
 /** @returns the `AgentSkill` check. */
-export function agentSkillCheck(): CheckDefinitionConfig {
+export function createAgentSkillCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<SkillReport>(result, "check-agent-skill", "AgentSkill:")
@@ -44,7 +46,7 @@ export function agentSkillCheck(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            "AgentSkill: the skill cannot be written from docs/skill.json:",
+            "AgentSkill: the skill cannot be written from docs/skill.json. Fix each problem in that file:",
             ...problems.map((line) => `- ${line}`),
           ].join("\n"),
         }

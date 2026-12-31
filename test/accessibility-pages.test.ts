@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { MAX_PAGES, resolvePages } from "../scripts/accessibility-pages.mjs"
+import { resolvePages } from "../scripts/accessibility-pages.mjs"
 
 let docs: string
 beforeEach(() => {
@@ -14,7 +14,8 @@ const write = (rel: string) => {
   mkdirSync(path.dirname(path.join(docs, rel)), { recursive: true })
   writeFileSync(path.join(docs, rel), "<!doctype html>")
 }
-const rel = (pages: string[]) => pages.map((p) => path.relative(docs, p).split(path.sep).join("/"))
+const getRel = (pages: string[]) =>
+  pages.map((p) => path.relative(docs, p).split(path.sep).join("/"))
 
 describe("resolvePages()", () => {
   it("is empty when nothing has been built", async () => {
@@ -28,7 +29,7 @@ describe("resolvePages()", () => {
     write("benchmarks/index.html")
     write("assets/x.css")
     write("api-report/Foo.md")
-    expect(rel(await resolvePages(docs)).sort()).toEqual([
+    expect(getRel(await resolvePages(docs)).sort()).toEqual([
       "404.html",
       "benchmarks/index.html",
       "index.html",
@@ -43,7 +44,7 @@ describe("resolvePages()", () => {
     write("api/interfaces/index.html")
     write("api/assets/main.js")
     write("api/modules.html")
-    const pages = rel(await resolvePages(docs))
+    const pages = getRel(await resolvePages(docs))
     expect(pages).toContain("api/index.html")
     expect(pages).toContain("api/classes/A.html")
     expect(pages).not.toContain("api/classes/B.html")
@@ -61,8 +62,8 @@ describe("resolvePages()", () => {
     )
   })
 
-  it("never scans more than the cap", async () => {
-    for (let i = 0; i < MAX_PAGES + 10; i++) write(`p${String(i).padStart(3, "0")}.html`)
-    expect(await resolvePages(docs)).toHaveLength(MAX_PAGES)
+  it("scans every page, however many there are", async () => {
+    for (let i = 0; i < 50; i++) write(`p${String(i).padStart(3, "0")}.html`)
+    expect(await resolvePages(docs)).toHaveLength(50)
   })
 })

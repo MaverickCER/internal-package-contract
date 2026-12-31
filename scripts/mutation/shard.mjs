@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a sharded run changes about mutation testing: it mutates one slice of the sources. The
 // slices run as parallel jobs and finish where one job would not.
 //
@@ -38,7 +40,7 @@ function splitRange(entry) {
  * @param {string} target - a target from `expandMutate`.
  * @returns {string} the file it is in (the first, when it lists several ranges of one file).
  */
-export function fileOfTarget(target) {
+export function getFileOfTarget(target) {
   return splitRange(target.split(",")[0]).file
 }
 
@@ -46,15 +48,15 @@ export function fileOfTarget(target) {
  * @param {readonly string[]} targets - targets from `expandMutate`.
  * @returns {string[]} the files they are in, sorted, each once.
  */
-export function filesOfTargets(targets) {
-  return [...new Set(targets.map(fileOfTarget))].sort()
+export function getFilesOfTargets(targets) {
+  return [...new Set(targets.map(getFileOfTarget))].sort()
 }
 
 /**
  * @param {Record<string, string | undefined>} env - the environment of the run.
  * @returns {string | undefined} the selector the run was asked for, or `undefined` when it was not asked to shard.
  */
-export function shardSpecOf(env) {
+export function getShardSpecOf(env) {
   const spec = env.IPC_MUTATION_SHARD?.trim() ?? ""
   return spec === "" ? undefined : spec
 }
@@ -128,14 +130,16 @@ export function expandMutate(cwd, patterns) {
  *   key naming the restriction, which the reuse of an earlier run must take into account.
  * @throws {Error} when the selector is not `i/n`, or the package cannot be cut into `n` slices that each have a file.
  */
-export function shardMutation({ spec, files, sizeOf }) {
+export function getShardMutation({ spec, files, sizeOf }) {
   const parsed = parseShardSpec(spec)
-  if (!parsed.ok) throw new Error(`IPC_MUTATION_SHARD: ${parsed.error}`)
+  if (!parsed.ok) throw new Error(`IPC_MUTATION_SHARD: ${parsed.error} Set it to <slice>/<total>.`)
   if (files.length === 0)
-    throw new Error("IPC_MUTATION_SHARD: there is nothing to mutate to split.")
+    throw new Error(
+      "IPC_MUTATION_SHARD: there is nothing to mutate to split. Remove IPC_MUTATION_SHARD.",
+    )
   if (parsed.total > files.length) {
     throw new Error(
-      `IPC_MUTATION_SHARD: ${spec} asks for ${String(parsed.total)} slices but only ${String(files.length)} file(s) are mutated, so a slice would have none.`,
+      `IPC_MUTATION_SHARD: ${spec} asks for ${String(parsed.total)} slices but only ${String(files.length)} file(s) are mutated, so a slice would have none. Lower the total in IPC_MUTATION_SHARD.`,
     )
   }
   const timingsMs = Object.fromEntries(files.map((file) => [file, sizeOf(file)]))

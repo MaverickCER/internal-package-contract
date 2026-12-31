@@ -1,6 +1,10 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const NOT_EVALUATED_ACCEPTED: "Not evaluated (accepted by"
 export const NOT_EVALUATED_UNEXCEPTED: "Not evaluated (no exception recorded"
-export type ResultClass = "pass" | "warn" | "not-evaluated" | "unexcepted" | "fail" | "skipped"
+export const NOT_VERIFIED: "Not verified ("
+export type ResultClass =
+  "pass" | "warn" | "unverified" | "not-evaluated" | "unexcepted" | "fail" | "skipped"
 export interface PolicyResultLike {
   outcome: string
   rationale: string
@@ -13,6 +17,10 @@ export interface ContractReport {
   counts: Record<ResultClass, number>
   /** Failing checks that did not decide the exit code; present only when there are some. */
   advisory?: string[]
+  /** Checks the selection left out, each with why and what runs it; present only when there are some. */
+  omitted?: { id: string; why: string; enable: string }[]
+  /** The exception inventory the run adds before it renders the summary and writes report.json. */
+  exceptions?: import("./exceptions-inventory.mjs").Inventory
   totalDurationMs: number
   checks: {
     id: string
@@ -38,6 +46,7 @@ export function buildReport(input: {
   skipped: readonly string[]
   strict: boolean
   generatedAt: string
+  omitted?: readonly { id: string; why: string; enable: string }[]
   advisory?: readonly string[]
   unpromoted?: readonly string[]
 }): ContractReport

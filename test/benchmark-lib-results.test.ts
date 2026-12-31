@@ -4,10 +4,10 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   collectEntries,
-  latestHistoryEntry,
-  primaryMedianMs,
+  getLatestHistoryEntry,
+  getPrimaryMedianMs,
   readJson,
-  resultsToMeasurements,
+  getResultsToMeasurements,
   tryReadJson,
   type RawResultsJson,
 } from "../scripts/benchmark/lib/results.mjs"
@@ -22,19 +22,19 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe("primaryMedianMs", () => {
+describe("getPrimaryMedianMs", () => {
   it("prefers totalMs.medianMs", () => {
-    expect(primaryMedianMs({ totalMs: { medianMs: 1.5 } })).toBe(1.5)
+    expect(getPrimaryMedianMs({ totalMs: { medianMs: 1.5 } })).toBe(1.5)
   })
 
   it("falls back to durationMs.medianMs", () => {
-    expect(primaryMedianMs({ durationMs: { medianMs: 2.5 } })).toBe(2.5)
+    expect(getPrimaryMedianMs({ durationMs: { medianMs: 2.5 } })).toBe(2.5)
   })
 
   it("returns undefined when neither field is present, without crashing", () => {
-    expect(primaryMedianMs({})).toBeUndefined()
-    expect(primaryMedianMs(undefined)).toBeUndefined()
-    expect(primaryMedianMs({ durationMs: 5 })).toBeUndefined()
+    expect(getPrimaryMedianMs({})).toBeUndefined()
+    expect(getPrimaryMedianMs(undefined)).toBeUndefined()
+    expect(getPrimaryMedianMs({ durationMs: 5 })).toBeUndefined()
   })
 })
 
@@ -105,9 +105,9 @@ describe("collectEntries", () => {
   })
 })
 
-describe("resultsToMeasurements", () => {
+describe("getResultsToMeasurements", () => {
   it("normalizes completed tiers into {group: {tier: {medianMs, inputs}}}, carrying inputs through", () => {
-    const measurements = resultsToMeasurements(SAMPLE_RESULTS)
+    const measurements = getResultsToMeasurements(SAMPLE_RESULTS)
     expect(measurements).toEqual({
       "cold-start": {
         baseline: { medianMs: 5, inputs: { capabilities: 10 } },
@@ -117,12 +117,12 @@ describe("resultsToMeasurements", () => {
   })
 
   it("excludes non-completed tiers", () => {
-    const measurements = resultsToMeasurements(SAMPLE_RESULTS)
+    const measurements = getResultsToMeasurements(SAMPLE_RESULTS)
     expect(measurements["cold-start"]).not.toHaveProperty("extreme")
   })
 
   it("omits inputs entirely when the raw entry has none, rather than writing an empty object", () => {
-    const measurements = resultsToMeasurements({
+    const measurements = getResultsToMeasurements({
       results: {
         thing: { tiers: { fixed: { status: "completed", durationMs: { medianMs: 1 } } } },
       },
@@ -132,17 +132,17 @@ describe("resultsToMeasurements", () => {
   })
 })
 
-describe("latestHistoryEntry", () => {
+describe("getLatestHistoryEntry", () => {
   it("returns the last entry in an append-ordered history file", () => {
-    const entry = latestHistoryEntry({
+    const entry = getLatestHistoryEntry({
       entries: [{ timestamp: "t1" }, { timestamp: "t2" }, { timestamp: "t3" }],
     })
     expect(entry?.timestamp).toBe("t3")
   })
 
   it("returns undefined for an empty or missing history", () => {
-    expect(latestHistoryEntry({ entries: [] })).toBeUndefined()
-    expect(latestHistoryEntry(undefined)).toBeUndefined()
-    expect(latestHistoryEntry({})).toBeUndefined()
+    expect(getLatestHistoryEntry({ entries: [] })).toBeUndefined()
+    expect(getLatestHistoryEntry(undefined)).toBeUndefined()
+    expect(getLatestHistoryEntry({})).toBeUndefined()
   })
 })

@@ -31,8 +31,8 @@ The loop:
    merge it yourself; it is never merged automatically.
 3. Merging it runs the workflow again. A **build** job, which holds no publishing credentials:
    - runs `npm run verify` when the package defines it;
-   - requires that a CI run on a commit with exactly this tree finished its `contract` job with success, and
-     its `required` job too where that run has one;
+   - requires a CI run on a commit with exactly this tree whose `contract` job succeeded. Where that run has a
+     `required` job, it must have succeeded too;
    - checks that no scaffold prompt is unanswered;
    - packs the tarball, installs that tarball into an empty project and imports every entry point it declares.
 
@@ -41,7 +41,7 @@ The loop:
 
 4. After publishing, the workflow tags the release `v<major>.<minor>.<patch>` on the merged commit. It
    force-updates the floating major tag (`v0` while the package is 0.x, `v1` from 1.0.0). Then it asks npm
-   what it now serves. The version must be there and must carry the provenance attestation, or the run goes
+   what it serves. The version must be there and must carry the provenance attestation, or the run goes
    red. The floating tag tracks the composite Action's interface (`action.yml` inputs and outputs).
    `uses: {{ownerLower}}/{{repo}}@v0` therefore keeps pointing at the latest compatible build until
    `action.yml` itself has a breaking change.
@@ -86,7 +86,7 @@ Nothing is on npm; nothing to undo.
 
 ### B. The version pull request is merged, but the release failed
 
-`main` now has the version bump and changelog commit, but npm does not have the version. This is the common
+`main` has the version bump and changelog commit, but npm does not have the version. This is the common
 failure. Its causes include:
 
 - OIDC misconfiguration;
@@ -111,7 +111,7 @@ To recover:
    - A commit type that releases nothing (`chore`, `ci`, `docs`) leaves no changeset. The workflow then sees
      that the current `package.json` version isn't on npm, and builds and publishes that version.
 5. Publishing by hand is the last resort. It skips the build job's proof that CI passed `contract` (and
-   `required`) on this tree, and it publishes without the provenance attestation that the workflow adds.
+   `required`) on this tree. It also publishes without the provenance attestation the workflow adds.
    Check the CI run on that commit yourself first. If you must, publish that exact version from a clean tree
    (`git checkout main && npm ci && npm run verify && npm publish --access public`). Then confirm the next push
    to `main` produces no spurious version pull request.
@@ -157,7 +157,7 @@ package does, so the first publish is the one manual step. Every release after t
 
   Fix `main` first, then recover per case B.
 
-- **The final "Verify what npm now serves" step fails**: npm did not return the version or its provenance
+- **The final "Verify what npm serves" step fails**: npm did not return the version or its provenance
   attestation. Nothing is unpublished by the failure; look at the registry before doing anything else.
 - **A version pull request appears when you didn't expect one**: there's a stray changeset file in
   `.changeset/` on `main`. If it's spurious, delete it in a normal PR.
@@ -172,3 +172,8 @@ package does, so the first publish is the one manual step. Every release after t
   (branch, changeset, PR).
 - [`SECURITY.md`](SECURITY.md#supported-versions): which versions get
   security fixes.
+
+## Next step
+
+Cut your first release: work through [First-time setup](#first-time-setup), then merge the version pull request.
+If you are new to the repository, start from the [README](README.md#next-steps).

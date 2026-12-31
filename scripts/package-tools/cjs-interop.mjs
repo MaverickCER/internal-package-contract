@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Patches dist/eslint-plugin/index.cjs so `require("<package>/eslint-plugin")` resolves directly to the plugin
 // object, matching the ESM entry point's `import plugin from "..."`.
 //
@@ -10,11 +12,12 @@
 // the one place that is after all of them. A file with no default export fails, because the bundled
 // output shape has changed.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 const PATCH = "module.exports = Object.assign(exports.default, exports);"
-const SOURCE_MAP = /\n\/\/# sourceMappingURL=[^\n]*\s*$/
+const SOURCE_MAP = /\n\/\/# sourceMappingURL=[^\n]*(?:\n\s*)?$/
 
 /**
  * @param {string} text - the built CommonJS entry.
@@ -32,24 +35,24 @@ export function patchInterop(text) {
 /**
  * @param {readonly string[]} argv - optionally the file to patch.
  * @param {string} cwd - the package's root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @returns {number} the exit code.
  */
 export function run(argv, cwd, io) {
   const relative = argv[0] ?? "dist/eslint-plugin/index.cjs"
   const target = path.join(cwd, relative)
   if (!existsSync(target)) {
-    io.err(`[cjs-interop] ${relative} does not exist; build the package first.\n`)
+    io.writeError(`[cjs-interop] ${relative} does not exist; build the package first.\n`)
     return 1
   }
   const patched = patchInterop(readFileSync(target).toString())
   if (patched === undefined) {
-    io.err(
+    io.writeError(
       `[cjs-interop] ${relative} has no default export; the bundled output shape changed, so there is nothing to hand out.\n`,
     )
     return 1
   }
-  writeFileSync(target, patched)
-  io.out(`[cjs-interop] patched ${relative}\n`)
+  writeFileAtomic(target, patched)
+  io.writeOut(`[cjs-interop] patched ${relative}\n`)
   return 0
 }

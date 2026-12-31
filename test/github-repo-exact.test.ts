@@ -1,24 +1,29 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   REQUIRED_RULE_TYPES,
   REQUIRED_STATUS_CHECK_CONTEXT,
+  getHasCodeOwners,
   mergeRequiredRules,
   resolveOwnerRepo,
-  rulesetCoversBranch,
+  getRulesetCoversBranch,
 } from "../scripts/github-repo.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
-const roots: string[] = []
+const ROOTS: string[] = []
 afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true })
 })
-const repoWithOrigin = (origin: string | undefined) => {
+const getRepoWithOrigin = (origin: string | undefined) => {
   const root = mkdtempSync(path.join(tmpdir(), "ipc-github-repo-"))
-  roots.push(root)
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" })
+  ROOTS.push(root)
+  execFileSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main"], {
+    cwd: root,
+    stdio: "ignore",
+  })
   if (origin !== undefined)
     execFileSync("git", ["remote", "add", "origin", origin], { cwd: root, stdio: "ignore" })
   return root
@@ -33,23 +38,23 @@ describe("resolveOwnerRepo()", () => {
       "https://github.com/acme/widgets.git",
       "https://github.com/acme/widgets",
     ]) {
-      expect(resolveOwnerRepo(repoWithOrigin(url)), url).toEqual(expected)
+      expect(resolveOwnerRepo(getRepoWithOrigin(url)), url).toEqual(expected)
     }
   })
 
   it("keeps dots and dashes in the repository name, and strips only a trailing .git", () => {
-    expect(resolveOwnerRepo(repoWithOrigin("git@github.com:a-b/my.repo-name.git"))).toEqual({
+    expect(resolveOwnerRepo(getRepoWithOrigin("git@github.com:a-b/my.repo-name.git"))).toEqual({
       owner: "a-b",
       repo: "my.repo-name",
     })
-    expect(resolveOwnerRepo(repoWithOrigin("https://github.com/o/x.github.io"))).toEqual({
+    expect(resolveOwnerRepo(getRepoWithOrigin("https://github.com/o/x.github.io"))).toEqual({
       owner: "o",
       repo: "x.github.io",
     })
   })
 
   it("is undefined without a GitHub origin", () => {
-    expect(resolveOwnerRepo(repoWithOrigin(undefined))).toBeUndefined()
+    expect(resolveOwnerRepo(getRepoWithOrigin(undefined))).toBeUndefined()
     for (const url of [
       "git@gitlab.com:acme/widgets.git",
       "https://gitlab.com/acme/widgets.git",
@@ -60,43 +65,45 @@ describe("resolveOwnerRepo()", () => {
       "prefix-git@github.com:acme/widgets.git",
       "prefix-https://github.com/acme/widgets",
     ]) {
-      expect(resolveOwnerRepo(repoWithOrigin(url)), url).toBeUndefined()
+      expect(resolveOwnerRepo(getRepoWithOrigin(url)), url).toBeUndefined()
     }
   })
 
   it("is undefined outside a repository", () => {
     const outside = mkdtempSync(path.join(tmpdir(), "ipc-github-repo-none-"))
-    roots.push(outside)
+    ROOTS.push(outside)
     expect(resolveOwnerRepo(outside)).toBeUndefined()
   })
 })
 
-describe("rulesetCoversBranch()", () => {
-  const covers = (include: unknown, branch = "main") =>
-    rulesetCoversBranch({ conditions: { ref_name: { include } } } as never, branch)
+describe("getRulesetCoversBranch()", () => {
+  const getCovers = (include: unknown, branch = "main") =>
+    // @ts-expect-error: a ruleset comes from the GitHub API as JSON; include can be any value, and each must be read safely
+    getRulesetCoversBranch({ conditions: { ref_name: { include } } }, branch)
 
   it("covers all branches, the default branch, or the branch named by its ref", () => {
-    expect(covers(["~ALL"])).toBe(true)
-    expect(covers(["~DEFAULT_BRANCH"])).toBe(true)
-    expect(covers(["refs/heads/main"])).toBe(true)
-    expect(covers(["refs/heads/other", "refs/heads/main"])).toBe(true)
-    expect(covers(["refs/heads/develop"], "develop")).toBe(true)
+    expect(getCovers(["~ALL"])).toBe(true)
+    expect(getCovers(["~DEFAULT_BRANCH"])).toBe(true)
+    expect(getCovers(["refs/heads/main"])).toBe(true)
+    expect(getCovers(["refs/heads/other", "refs/heads/main"])).toBe(true)
+    expect(getCovers(["refs/heads/develop"], "develop")).toBe(true)
   })
 
   it("does not cover anything else", () => {
-    expect(covers([])).toBe(false)
-    expect(covers(["refs/heads/other"])).toBe(false)
-    expect(covers(["main"])).toBe(false)
-    expect(covers(["refs/heads/main"], "other")).toBe(false)
-    expect(covers(["refs/tags/main"])).toBe(false)
-    expect(covers(["ALL"])).toBe(false)
+    expect(getCovers([])).toBe(false)
+    expect(getCovers(["refs/heads/other"])).toBe(false)
+    expect(getCovers(["main"])).toBe(false)
+    expect(getCovers(["refs/heads/main"], "other")).toBe(false)
+    expect(getCovers(["refs/tags/main"])).toBe(false)
+    expect(getCovers(["ALL"])).toBe(false)
   })
 
   it("covers nothing when the ruleset says nothing about refs", () => {
-    expect(rulesetCoversBranch({} as never, "main")).toBe(false)
-    expect(rulesetCoversBranch({ conditions: {} } as never, "main")).toBe(false)
-    expect(rulesetCoversBranch({ conditions: { ref_name: {} } } as never, "main")).toBe(false)
-    expect(rulesetCoversBranch({ conditions: null } as never, "main")).toBe(false)
+    expect(getRulesetCoversBranch({}, "main")).toBe(false)
+    expect(getRulesetCoversBranch({ conditions: {} }, "main")).toBe(false)
+    expect(getRulesetCoversBranch({ conditions: { ref_name: {} } }, "main")).toBe(false)
+    // @ts-expect-error: a ruleset comes from the GitHub API as JSON; conditions can be null, and must be read safely
+    expect(getRulesetCoversBranch({ conditions: null }, "main")).toBe(false)
   })
 })
 
@@ -305,5 +312,28 @@ describe("mergeRequiredRules() exactly", () => {
     const merged = mergeRequiredRules([rule])
     expect(merged.rules[0]).toBe(rule)
     expect(merged.changes).not.toContain("require the contract check (strict)")
+  })
+})
+
+describe("getHasCodeOwners", () => {
+  const getRoot = () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ipc-code-owners-"))
+    ROOTS.push(root)
+    return root
+  }
+
+  it("is false when no CODEOWNERS file sits where GitHub reads one", () => {
+    const root = getRoot()
+    mkdirSync(path.join(root, ".github"))
+    mkdirSync(path.join(root, "src"))
+    writeFileSync(path.join(root, "src", "CODEOWNERS"), "* @owner\n")
+    expect(getHasCodeOwners(root)).toBe(false)
+  })
+
+  it.each(["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"])("finds %s alone", (file) => {
+    const root = getRoot()
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    writeFileSync(path.join(root, file), "* @owner\n")
+    expect(getHasCodeOwners(root)).toBe(true)
   })
 })

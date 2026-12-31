@@ -1,0 +1,490 @@
+{
+  "version": 1,
+  "about": "Cases for error-cap's redaction with full diagnostics. After redaction no `hidden` string is left in a mustHide text, and a mustKeep text is unchanged. `values` are the policy's `values`. `rule` names the family of specs/redaction.md. `limits` are inputs outside every family, whose `shown` text is still there.",
+  "mustHide": [
+    {
+      "id": "card-after-zero-group",
+      "rule": "shape",
+      "text": "card 0/4111/1111/1111/1111 end",
+      "hidden": ["4111/1111/1111/1111"]
+    },
+    {
+      "id": "json-password",
+      "rule": "json",
+      "text": "{\"password\":\"Zq9fK2mW7xPvL4nB8cRt\"}",
+      "hidden": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "json-unicode-key",
+      "rule": "json",
+      "text": "{\"pass\\u0077ord\":\"Zq9fK2mW7xPvL4nB8cRt\"}",
+      "hidden": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "json-passphrase",
+      "rule": "json",
+      "text": "{\"password\":\"correct horse battery staple\"}",
+      "hidden": ["horse", "staple"]
+    },
+    {
+      "id": "json-separators-in-value",
+      "rule": "json",
+      "text": "{\"user\":\"bob\",\"password\":\"P@ss,w0rd&More;Stuff99\"}",
+      "hidden": ["w0rd", "More", "Stuff99"]
+    },
+    {
+      "id": "json-spaces-in-value",
+      "rule": "json",
+      "text": "{\"client_secret\":\"abc def ghi\"}",
+      "hidden": ["def ghi"]
+    },
+    {
+      "id": "json-quote-in-value",
+      "rule": "json",
+      "text": "{\"apiKey\":\"ab\\\"cdEFGH12345678\"}",
+      "hidden": ["cdEFGH"]
+    },
+    {
+      "id": "json-array-under-key",
+      "rule": "json",
+      "text": "{\"password\":[\"hunter2zz\",{\"a\":\"hunter3zz\"}]}",
+      "hidden": ["hunter2zz", "hunter3zz"]
+    },
+    {
+      "id": "json-object-under-key",
+      "rule": "json",
+      "text": "{\"token\":{\"value\":\"hunter2zz\"}}",
+      "hidden": ["hunter2zz"]
+    },
+    {
+      "id": "json-number-under-key",
+      "rule": "json",
+      "text": "{\"pin\":48151623}",
+      "hidden": ["48151623"]
+    },
+    {
+      "id": "json-nested-string",
+      "rule": "json",
+      "text": "{\"body\":\"{\\\"apiKey\\\": \\\"hunter2zz\\\"}\"}",
+      "hidden": ["hunter2zz"]
+    },
+    {
+      "id": "json-double-escaped",
+      "rule": "json",
+      "text": "\"{\\\"a\\\": {\\\"password\\\": \\\"hunter2zz\\\"}}\"",
+      "hidden": ["hunter2zz"]
+    },
+    {
+      "id": "url-password",
+      "rule": "url",
+      "text": "postgres://admin:Zq9fK2mW7x@db.internal:5432/x",
+      "hidden": ["Zq9fK2mW7x"]
+    },
+    {
+      "id": "url-hash",
+      "rule": "url",
+      "text": "postgres://admin:Zq9#Kx7mW2@db.internal:5432/x",
+      "hidden": ["Zq9#Kx7mW2"]
+    },
+    {
+      "id": "url-question",
+      "rule": "url",
+      "text": "postgres://admin:Zq9?Kx7mW2@db.internal:5432/x",
+      "hidden": ["Zq9?Kx7mW2"]
+    },
+    {
+      "id": "url-slash",
+      "rule": "url",
+      "text": "postgres://admin:Zq9/Kx7mW2@db.internal:5432/x",
+      "hidden": ["Zq9/Kx7mW2"]
+    },
+    {
+      "id": "url-at",
+      "rule": "url",
+      "text": "postgres://admin:p@ssKx7mW2@db.internal:5432/x",
+      "hidden": ["p@ssKx7mW2"]
+    },
+    {
+      "id": "url-no-scheme",
+      "rule": "url",
+      "text": "//user:pwsecret99@db.example.net/x",
+      "hidden": ["pwsecret99"]
+    },
+    {
+      "id": "url-no-user",
+      "rule": "url",
+      "text": "redis://:Zq9fK2mW7x@h",
+      "hidden": ["Zq9fK2mW7x"]
+    },
+    {
+      "id": "shape-bearer",
+      "rule": "shape",
+      "text": "Bearer Zq9fK2mW7xPvL4nB8cRt",
+      "hidden": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "shape-github",
+      "rule": "shape",
+      "text": "rejected ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
+      "hidden": ["a1B2a1B2a1B2"]
+    },
+    {
+      "id": "shape-github-glued",
+      "rule": "shape",
+      "text": "abcghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
+      "hidden": ["a1B2a1B2a1B2"]
+    },
+    {
+      "id": "shape-stripe-split",
+      "rule": "shape",
+      "text": "sk_live_4eC39HqLyjWZ pT0v1BX2",
+      "hidden": ["pT0v1BX2"]
+    },
+    {
+      "id": "shape-stripe-dash",
+      "rule": "shape",
+      "text": "sk_live_4eC3-9HqLyjWZpjwkT0v1",
+      "hidden": ["9HqLyj"]
+    },
+    {
+      "id": "shape-jwt",
+      "rule": "shape",
+      "text": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl",
+      "hidden": ["c2lnbmF0dXJl"]
+    },
+    {
+      "id": "shape-jwt-wrapped",
+      "rule": "shape",
+      "text": "eyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxIn0.\nc2lnbmF0dXJlc2lnbmF0dXJl",
+      "hidden": ["c2lnbmF0dXJl"]
+    },
+    {
+      "id": "shape-private-key",
+      "rule": "shape",
+      "text": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----",
+      "hidden": ["MIIEvQ"]
+    },
+    {
+      "id": "shape-private-key-lower",
+      "rule": "shape",
+      "text": "-----begin private key-----\nMIIEvQIBADANBgkq\n-----end private key-----",
+      "hidden": ["MIIEvQ"]
+    },
+    {
+      "id": "shape-email",
+      "rule": "shape",
+      "text": "mail bob.smith@example.com now",
+      "hidden": ["bob.smith"]
+    },
+    {
+      "id": "shape-email-idn",
+      "rule": "shape",
+      "text": "mail bjørn@exämple.no now",
+      "hidden": ["rn@ex"]
+    },
+    {
+      "id": "shape-email-accent",
+      "rule": "shape",
+      "text": "mail jöran.svensson@example.com now",
+      "hidden": ["svensson"]
+    },
+    {
+      "id": "shape-email-bracket",
+      "rule": "shape",
+      "text": "john [at] example.com",
+      "hidden": ["john"]
+    },
+    {
+      "id": "shape-card",
+      "rule": "shape",
+      "text": "card 4111111111111111 end",
+      "hidden": ["4111111111111111"]
+    },
+    {
+      "id": "shape-card-wide",
+      "rule": "shape",
+      "text": "card 4111  1111  1111  1111 end",
+      "hidden": ["1111"]
+    },
+    {
+      "id": "shape-card-wrapped",
+      "rule": "shape",
+      "text": "card 4111 1111\n1111 1111 end",
+      "hidden": ["1111 1111"]
+    },
+    {
+      "id": "shape-card-dotted",
+      "rule": "shape",
+      "text": "card 4111.1111.1111.1111 end",
+      "hidden": ["4111.1111"]
+    },
+    {
+      "id": "shape-ipv6",
+      "rule": "shape",
+      "text": "peer 2001:db8::8a2e:370:7334 gone",
+      "hidden": ["8a2e"]
+    },
+    {
+      "id": "shape-ipv4-mapped",
+      "rule": "shape",
+      "text": "peer ::ffff:192.168.1.1 gone",
+      "hidden": ["192.168.1.1"]
+    },
+    {
+      "id": "shape-ssn-spaced",
+      "rule": "shape",
+      "text": "SSN 123 45 6789 end",
+      "hidden": ["123 45 6789"]
+    },
+    {
+      "id": "value-exact",
+      "rule": "value",
+      "text": "login failed for correct-horse-battery/staple+9 today",
+      "hidden": ["correct-horse-battery/staple+9"],
+      "values": ["correct-horse-battery/staple+9"]
+    },
+    {
+      "id": "value-percent",
+      "rule": "value",
+      "text": "GET /x?q=correct-horse-battery%2Fstaple%2B9 500",
+      "hidden": ["correct-horse"],
+      "values": ["correct-horse-battery/staple+9"]
+    },
+    {
+      "id": "value-form",
+      "rule": "value",
+      "text": "body q=one+two+three",
+      "hidden": ["one+two+three"],
+      "values": ["one two three"]
+    },
+    {
+      "id": "value-base64",
+      "rule": "value",
+      "text": "blob Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5 end",
+      "hidden": ["Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5"],
+      "values": ["correct-horse-battery/staple+9"]
+    },
+    {
+      "id": "value-base64url",
+      "rule": "value",
+      "text": "blob Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5 end",
+      "hidden": ["Y29ycmVjdC1ob3JzZS1i"],
+      "values": ["correct-horse-battery/staple+9"]
+    },
+    {
+      "id": "broad-version-as-address",
+      "rule": "shape",
+      "text": "version 1.2.3.4 is not supported",
+      "hidden": ["1.2.3.4"]
+    },
+    {
+      "id": "broad-order-as-card",
+      "rule": "shape",
+      "text": "order 4539148803436467 not found",
+      "hidden": ["4539148803436467"]
+    }
+  ],
+  "mustKeep": [
+    {
+      "id": "keep-zero-pointer",
+      "rule": "shape",
+      "text": "no value at /0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0"
+    },
+    {
+      "id": "keep-password-rule",
+      "rule": "shape",
+      "text": "Password must be at least 8 characters"
+    },
+    {
+      "id": "keep-password-reset",
+      "rule": "shape",
+      "text": "password reset required for account"
+    },
+    {
+      "id": "keep-token-expired",
+      "rule": "shape",
+      "text": "token expired at 12:34:56"
+    },
+    {
+      "id": "keep-unexpected-token",
+      "rule": "shape",
+      "text": "Unexpected token < in JSON at position 0"
+    },
+    {
+      "id": "keep-scope-operator",
+      "rule": "shape",
+      "text": "std::bad_alloc in a::b::c"
+    },
+    {
+      "id": "keep-timestamp",
+      "rule": "shape",
+      "text": "timestamp 1700000000000 invalid"
+    },
+    {
+      "id": "keep-invalid-key",
+      "rule": "shape",
+      "text": "Invalid key: userId"
+    },
+    {
+      "id": "keep-read-property",
+      "rule": "shape",
+      "text": "Cannot read property token of undefined"
+    },
+    {
+      "id": "keep-reading-quoted",
+      "rule": "shape",
+      "text": "Cannot read properties of undefined (reading 'password')"
+    },
+    {
+      "id": "keep-policy-failed",
+      "rule": "shape",
+      "text": "the passphrase policy failed"
+    },
+    {
+      "id": "keep-docs-url",
+      "rule": "url",
+      "text": "See https://docs.example.com/token/refresh"
+    },
+    {
+      "id": "keep-dns",
+      "rule": "url",
+      "text": "getaddrinfo ENOTFOUND db.internal"
+    },
+    {
+      "id": "keep-address-in-use",
+      "rule": "shape",
+      "text": "listen EADDRINUSE: address already in use :::3000"
+    },
+    {
+      "id": "keep-uuid",
+      "rule": "shape",
+      "text": "uuid 550e8400-e29b-41d4-a716-446655440000 missing"
+    },
+    {
+      "id": "keep-commit",
+      "rule": "shape",
+      "text": "commit 9fceb02d0ae598e95dc970b74767f19372d61af8"
+    },
+    {
+      "id": "keep-frame",
+      "rule": "url",
+      "text": "at Object.<anonymous> (/srv/app/node_modules/@scope/pkg/index.js:10:5)"
+    },
+    {
+      "id": "keep-file-url",
+      "rule": "url",
+      "text": "at f (file:///app/node_modules/@scope/pkg/index.js:10:5)"
+    },
+    {
+      "id": "keep-token-file-frame",
+      "rule": "shape",
+      "text": "at f (/app/auth/token.js:10:5)"
+    },
+    {
+      "id": "keep-password-required",
+      "rule": "shape",
+      "text": "password is required"
+    },
+    {
+      "id": "keep-version-tag",
+      "rule": "shape",
+      "text": "react@18.2.0 is installed"
+    },
+    {
+      "id": "keep-possessive",
+      "rule": "shape",
+      "text": "the password's length is wrong"
+    },
+    {
+      "id": "keep-passenger",
+      "rule": "shape",
+      "text": "passenger=3 passes=4"
+    },
+    {
+      "id": "keep-short-key",
+      "rule": "shape",
+      "text": "key=short"
+    },
+    {
+      "id": "keep-token-count",
+      "rule": "shape",
+      "text": "tokenCount=4"
+    },
+    {
+      "id": "keep-entities",
+      "rule": "shape",
+      "text": "Q&amp;A &lt;b&gt; &copy; 2026 &#9731;"
+    },
+    {
+      "id": "keep-percent",
+      "rule": "shape",
+      "text": "café ☃ 100% sure, 50%25 off"
+    },
+    {
+      "id": "keep-json",
+      "rule": "json",
+      "text": "{\"a\":1,\"tokenCount\":3,\"note\":\"password reset sent\"}"
+    },
+    {
+      "id": "keep-isbn",
+      "rule": "shape",
+      "text": "isbn 978-3-16-148410-0 missing"
+    }
+  ],
+  "limits": [
+    {
+      "id": "limit-option-letter",
+      "why": "a value after a one-letter option has no name",
+      "text": "mysql -u root -pZq9fK2mW7xPvL4nB8cRt",
+      "shown": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "limit-query-name",
+      "why": "the query name says nothing",
+      "text": "https://x.com/?k=Zq9fK2mW7xPvL4nB8cRt",
+      "shown": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "limit-hex",
+      "why": "hexadecimal is not decoded",
+      "text": "blob 70617373776f72643d5a7139664b326d57377850764c346e4238635274",
+      "shown": ["70617373776f72643d5a7139664b326d57377850764c346e4238635274"]
+    },
+    {
+      "id": "limit-base64-twice",
+      "why": "base64 inside base64 is not decoded",
+      "text": "blob Y0dGemMzZHZjbVE5V25FNVprc3liVmMzZUZCMlREUnVRamhqVW5RPQ==",
+      "shown": ["Y0dGemMzZHZjbVE5V25FNVprc3liVmMzZUZCMlREUnVRamhqVW5RPQ=="]
+    },
+    {
+      "id": "limit-base64-binary",
+      "why": "base64 that does not spell printable ASCII",
+      "text": "blob AQJwYXNzd29yZD1acTlmSzJtVzd4UHZMNG5COGNSdA==",
+      "shown": ["AQJwYXNzd29yZD1acTlmSzJtVzd4UHZMNG5COGNSdA=="]
+    },
+    {
+      "id": "limit-percent-four-times",
+      "why": "percent-encoded four times",
+      "text": "password%2525253DZq9fK2mW7xPvL4nB8cRt",
+      "shown": ["Zq9fK2mW7xPvL4nB8cRt"]
+    },
+    {
+      "id": "limit-plain-words",
+      "why": "a secret after ordinary words",
+      "text": "aws secret access key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      "shown": ["bPxRfiCYEXAMPLEKEY"]
+    },
+    {
+      "id": "limit-bare-word",
+      "why": "lower-case letters after \"token\" read as a sentence",
+      "text": "token abc",
+      "shown": ["abc"]
+    },
+    {
+      "id": "limit-token-split",
+      "why": "a provider token split over two lines",
+      "text": "ghp_abcdefgh\na1B2a1B2a1B2a1B2a1B2a1B2",
+      "shown": ["a1B2a1B2a1B2"]
+    }
+  ]
+}

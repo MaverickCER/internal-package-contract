@@ -4,10 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
-  detailsPathOf,
-  mutationBadge,
-  mutationDetails,
-  mutationScore,
+  getDetailsPathOf,
+  getMutationBadge,
+  getMutationDetails,
+  getMutationScore,
   run,
 } from "../scripts/badges/mutation-badge.mjs"
 
@@ -18,53 +18,53 @@ const report = (...statuses: string[]) => ({
   },
 })
 
-describe("mutationScore", () => {
+describe("getMutationScore", () => {
   it("counts Killed, RuntimeError and CompileError as detected", () => {
-    expect(mutationScore(report("Killed", "RuntimeError", "CompileError"))).toBe(100)
+    expect(getMutationScore(report("Killed", "RuntimeError", "CompileError"))).toBe(100)
   })
   it("keeps Survived, NoCoverage and Timeout in the denominator", () => {
-    expect(mutationScore(report("Killed", "Survived", "NoCoverage", "Timeout"))).toBe(25)
+    expect(getMutationScore(report("Killed", "Survived", "NoCoverage", "Timeout"))).toBe(25)
   })
   it("drops Ignored mutants from the denominator", () => {
-    expect(mutationScore(report("Killed", "Ignored", "Ignored", "Survived"))).toBe(50)
+    expect(getMutationScore(report("Killed", "Ignored", "Ignored", "Survived"))).toBe(50)
   })
   it("has no score when nothing was applicable", () => {
-    expect(mutationScore(report("Ignored"))).toBeUndefined()
-    expect(mutationScore({})).toBeUndefined()
-    expect(mutationScore({ files: { "a.ts": {} } })).toBeUndefined()
+    expect(getMutationScore(report("Ignored"))).toBeUndefined()
+    expect(getMutationScore({})).toBeUndefined()
+    expect(getMutationScore({ files: { "a.ts": {} } })).toBeUndefined()
   })
 })
 
-describe("mutationBadge", () => {
+describe("getMutationBadge", () => {
   it("is a shields endpoint with one decimal", () => {
-    expect(mutationBadge(100)).toEqual({
+    expect(getMutationBadge(100)).toEqual({
       schemaVersion: 1,
       label: "mutation",
       message: "100.0% (detected of applicable)",
       color: "brightgreen",
     })
-    expect(mutationBadge(87.456).message).toBe("87.5% (detected of applicable)")
+    expect(getMutationBadge(87.456).message).toBe("87.5% (detected of applicable)")
   })
   it("turns yellow below 95 and red below 80, exactly at the boundaries", () => {
-    expect(mutationBadge(95).color).toBe("brightgreen")
-    expect(mutationBadge(94.9).color).toBe("yellow")
-    expect(mutationBadge(80).color).toBe("yellow")
-    expect(mutationBadge(79.9).color).toBe("red")
+    expect(getMutationBadge(95).color).toBe("brightgreen")
+    expect(getMutationBadge(94.9).color).toBe("yellow")
+    expect(getMutationBadge(80).color).toBe("yellow")
+    expect(getMutationBadge(79.9).color).toBe("red")
   })
 })
 
-describe("detailsPathOf", () => {
+describe("getDetailsPathOf", () => {
   it("puts the details beside the badge, named for what they are", () => {
-    expect(detailsPathOf("docs/mutation-badge.json")).toBe("docs/mutation.json")
-    expect(detailsPathOf("x/b.json")).toBe("x/b.details.json")
-    expect(detailsPathOf("x/b")).toBe("x/b.details.json")
-    expect(detailsPathOf("x/b.json.json")).toBe("x/b.json.details.json")
-    expect(detailsPathOf("a-badge.json/b.json")).toBe("a-badge.json/b.details.json")
-    expect(detailsPathOf("x-badge.json-badge.json")).toBe("x-badge.json.json")
+    expect(getDetailsPathOf("docs/mutation-badge.json")).toBe("docs/mutation.json")
+    expect(getDetailsPathOf("x/b.json")).toBe("x/b.details.json")
+    expect(getDetailsPathOf("x/b")).toBe("x/b.details.json")
+    expect(getDetailsPathOf("x/b.json.json")).toBe("x/b.json.details.json")
+    expect(getDetailsPathOf("a-badge.json/b.json")).toBe("a-badge.json/b.details.json")
+    expect(getDetailsPathOf("x-badge.json-badge.json")).toBe("x-badge.json.json")
   })
 })
 
-describe("mutationDetails", () => {
+describe("getMutationDetails", () => {
   it("repeats the score, says what it is, and counts the mutants of each status it is made of", () => {
     const statuses = [
       "Killed",
@@ -77,7 +77,7 @@ describe("mutationDetails", () => {
       "Ignored",
       "Ignored",
     ]
-    const details = mutationDetails(
+    const details = getMutationDetails(
       {
         files: {
           "a.ts": { mutants: statuses.slice(0, 5).map((status) => ({ status })) },
@@ -110,9 +110,9 @@ describe("mutationDetails", () => {
   })
 
   it("reads a report with no files, or files with no mutants, as having none", () => {
-    expect(mutationDetails({}, 0)).toMatchObject({ detected: 0, applicable: 0 })
-    expect(mutationDetails({}, 0).byStatus).toEqual({})
-    expect(mutationDetails({ files: { "a.ts": {} } }, 0).byStatus).toEqual({})
+    expect(getMutationDetails({}, 0)).toMatchObject({ detected: 0, applicable: 0 })
+    expect(getMutationDetails({}, 0).byStatus).toEqual({})
+    expect(getMutationDetails({ files: { "a.ts": {} } }, 0).byStatus).toEqual({})
   })
 })
 
@@ -122,10 +122,14 @@ describe("run", () => {
     dir = mkdtempSync(path.join(tmpdir(), "ipc-mutbadge-"))
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
-  const io = () => {
+  const getIo = () => {
     const out: string[] = []
     const err: string[] = []
-    return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+    return {
+      out,
+      err,
+      io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+    }
   }
   const put = (file: string, value: unknown) => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
@@ -134,7 +138,7 @@ describe("run", () => {
 
   it("writes the badge to the default paths and says what it scored", () => {
     put("reports/mutation/mutation.json", report("Killed", "Killed", "Killed", "Survived"))
-    const { io: sinks, out, err } = io()
+    const { io: sinks, out, err } = getIo()
     expect(run([], dir, sinks)).toBe(0)
     expect(out).toEqual([
       "[mutation-badge] wrote docs/mutation-badge.json and docs/mutation.json (75.0%)\n",
@@ -152,7 +156,7 @@ describe("run", () => {
   })
   it("honours --report and --out", () => {
     put("r.json", report("Killed"))
-    const { io: sinks, out } = io()
+    const { io: sinks, out } = getIo()
     expect(run(["--report", "r.json", "--out", "x/b.json"], dir, sinks)).toBe(0)
     expect(out[0]).toBe("[mutation-badge] wrote x/b.json and x/b.details.json (100.0%)\n")
     expect(JSON.parse(readFileSync(path.join(dir, "x/b.json"), "utf8")).message).toBe(
@@ -164,7 +168,7 @@ describe("run", () => {
   })
   it("creates a nested output directory", () => {
     put("reports/mutation/mutation.json", report("Killed"))
-    const { io: sinks } = io()
+    const { io: sinks } = getIo()
     expect(run(["--out", "a/b/c/badge.json"], dir, sinks)).toBe(0)
     expect(JSON.parse(readFileSync(path.join(dir, "a/b/c/badge.json"), "utf8")).label).toBe(
       "mutation",
@@ -172,14 +176,14 @@ describe("run", () => {
   })
   it("takes each flag's value even when it follows another flag", () => {
     put("r.json", report("Killed"))
-    const { io: sinks, out } = io()
+    const { io: sinks, out } = getIo()
     expect(run(["--out", "o.json", "--report", "r.json"], dir, sinks)).toBe(0)
     expect(out).toEqual(["[mutation-badge] wrote o.json and o.details.json (100.0%)\n"])
   })
   it("refuses to write from a missing or unparseable report", () => {
     for (const setup of [() => {}, () => put("reports/mutation/mutation.json", "not json")]) {
       setup()
-      const { io: sinks, err } = io()
+      const { io: sinks, err } = getIo()
       expect(run([], dir, sinks)).toBe(1)
       expect(err).toEqual([
         "[mutation-badge] reports/mutation/mutation.json is missing or not JSON. Run the mutation suite first, so the badge is never written from nothing.\n",
@@ -188,14 +192,25 @@ describe("run", () => {
   })
   it("refuses to score a report with nothing applicable", () => {
     put("reports/mutation/mutation.json", report("Ignored"))
-    const { io: sinks, err } = io()
+    const { io: sinks, err } = getIo()
     expect(run([], dir, sinks)).toBe(1)
     expect(err).toEqual([
       "[mutation-badge] reports/mutation/mutation.json has no applicable mutants, so there is nothing to score.\n",
     ])
   })
+  it.each(["--report", "--out"])(
+    "refuses %s as the last argument, saying it needs a path",
+    (flag) => {
+      const err: string[] = []
+      const sinks = { writeOut: () => undefined, writeError: (t: string) => err.push(t) }
+      expect(run([flag], "/nonexistent", sinks)).toBe(2)
+      expect(err).toEqual([
+        `[mutation-badge] ${flag} needs a path after it\nUsage: run-mutation-badge [--report reports/mutation/mutation.json] [--out docs/mutation-badge.json]\n`,
+      ])
+    },
+  )
   it("rejects an unknown argument with the usage line", () => {
-    const { io: sinks, err } = io()
+    const { io: sinks, err } = getIo()
     expect(run(["--nope"], dir, sinks)).toBe(2)
     expect(err).toEqual([
       "[mutation-badge] unknown argument: --nope\nUsage: run-mutation-badge [--report reports/mutation/mutation.json] [--out docs/mutation-badge.json]\n",

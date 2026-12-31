@@ -1,12 +1,15 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Puts the reports of a sharded mutation run back together (./shard.mjs) into the report an
 // unsharded run would have written. A missing, repeated, unreadable or malformed shard report is
 // refused with exit code 1. It is never merged into a smaller report that looks complete. A wrong
 // command line exits 2.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { mergeMutationReports } from "repo-contract/affected"
 import { reportShapeError } from "./report-shape.mjs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 /**
  * @param {readonly string[]} args - the command line: `--total <n> --out <file> <shard>=<report>...`.
@@ -45,13 +48,13 @@ export function parseArguments(args) {
 /**
  * @param {readonly string[]} args - the command line, without the program.
  * @param {string} cwd - the directory relative paths are read from and written to.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io - where to say what happened.
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io - where to say what happened.
  * @returns {number} the exit code: 0 merged, 1 could not be merged, 2 the command line is wrong.
  */
 export function run(args, cwd, io) {
   const parsed = parseArguments(args)
   if (!parsed.ok) {
-    io.err(`merge-mutation-reports: ${parsed.error}\n`)
+    io.writeError(`merge-mutation-reports: ${parsed.error}\n`)
     return 2
   }
   const reports = []
@@ -60,7 +63,7 @@ export function run(args, cwd, io) {
     try {
       reports.push({ shard: entry.shard, report: JSON.parse(readFileSync(file)) })
     } catch (error) {
-      io.err(
+      io.writeError(
         `merge-mutation-reports: ${file} cannot be read as a mutation report (${error.message}).\n`,
       )
       return 1
@@ -69,7 +72,7 @@ export function run(args, cwd, io) {
   for (const { shard, report } of reports) {
     const shape = reportShapeError(report)
     if (shape !== undefined) {
-      io.err(
+      io.writeError(
         `merge-mutation-reports: the report of shard ${String(shard)} is not a mutation report: ${shape}\n`,
       )
       return 1
@@ -77,12 +80,14 @@ export function run(args, cwd, io) {
   }
   const merged = mergeMutationReports(reports, parsed.total)
   if (!merged.ok) {
-    io.err(`merge-mutation-reports: ${merged.error}\n`)
+    io.writeError(`merge-mutation-reports: ${merged.error}\n`)
     return 1
   }
   const target = path.resolve(cwd, parsed.out)
   mkdirSync(path.dirname(target), { recursive: true })
-  writeFileSync(target, JSON.stringify(merged.report))
-  io.out(`merge-mutation-reports: merged ${String(parsed.total)} shard report(s) into ${target}\n`)
+  writeFileAtomic(target, JSON.stringify(merged.report))
+  io.writeOut(
+    `merge-mutation-reports: merged ${String(parsed.total)} shard report(s) into ${target}\n`,
+  )
   return 0
 }

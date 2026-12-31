@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type { ApiContractChange, ContractImpact } from "./evidence-types.js"
 
 /** @returns The fixed summary sentence for a target with no committed baseline yet. */

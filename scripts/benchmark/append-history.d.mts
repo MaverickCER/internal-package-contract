@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function parseAppendArgs(argv: readonly string[]): {
   positional: string[]
   commit?: string

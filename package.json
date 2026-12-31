@@ -1,9 +1,11 @@
 {
-  "name": "internal-package-contract",
+  "name": "@maverickcer/internal-package-contract",
   "version": "0.21.0",
-  "private": true,
-  "description": "Reusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command. Not on npm; install it from GitHub, pinned to a release tag.",
+  "description": "Reusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "homepage": "https://github.com/MaverickCER/internal-package-contract#readme",
   "repository": {
     "type": "git",
@@ -12,19 +14,24 @@
   "bugs": {
     "url": "https://github.com/MaverickCER/internal-package-contract/issues"
   },
+  "funding": "https://www.pledge.to/widgets/donate/b0ef5670e7574b03d96d2406c388d325/ein/46-0332149",
   "author": {
     "name": "MaverickCER",
     "url": "https://github.com/MaverickCER"
   },
   "keywords": [
-    "engineering-standard",
     "quality-gates",
+    "release-checks",
+    "typescript-package-template",
+    "ci-standard",
+    "api-baseline",
+    "mutation-testing",
+    "engineering-standard",
     "repo-contract",
     "ci",
     "release",
     "changesets",
     "semver",
-    "mutation-testing",
     "scaffold",
     "governance"
   ],
@@ -34,6 +41,7 @@
   },
   "exports": {
     "./eslint": "./eslint.config.mjs",
+    "./eslint-typed": "./eslint-typed.mjs",
     "./prettier": "./prettier.config.mjs",
     "./tsconfig": "./tsconfig.json",
     "./config/dependency-cruiser": "./config/dependency-cruiser.cjs",
@@ -43,11 +51,17 @@
     "./config/secretlint": "./config/secretlint.config.json",
     "./config/markdownlint": "./config/markdownlint.jsonc",
     "./config/typedoc": "./config/typedoc.json",
-    "./config/typedoc-markdown": "./config/typedoc-markdown.json",
+    "./config/typedoc-markdown": "./config/typedoc-markdown.mjs",
     "./config/typedoc-a11y-search-label": "./config/typedoc-a11y-search-label.mjs",
+    "./config/typedoc-a11y-landmarks": "./config/typedoc-a11y-landmarks.mjs",
+    "./config/typedoc-legal-notice": "./config/typedoc-legal-notice.mjs",
+    "./config/typedoc-minimatch": "./config/typedoc-minimatch.mjs",
     "./checks/standard": "./checks/standard.ts",
     "./checks/*": "./checks/*.ts",
     "./logs": "./logs.ts",
+    "./security": "./security/index.ts",
+    "./security/vitest": "./security/vitest.ts",
+    "./security/corpora/*.json": "./security/corpora/*.json",
     "./env-cap": "./reexports/env-cap/index.ts",
     "./env-cap/build": "./reexports/env-cap/build.ts",
     "./env-cap/helpers": "./reexports/env-cap/helpers.ts",
@@ -65,9 +79,22 @@
     "./data-cap/observe": "./reexports/data-cap/observe.ts",
     "./data-cap/eslint-plugin": "./reexports/data-cap/eslint-plugin.ts",
     "./scripts/check-*.mjs": "./scripts/check-*.mjs",
+    "./documentation-examples": {
+      "types": "./scripts/documentation/examples.d.mts",
+      "default": "./scripts/documentation/examples.mjs"
+    },
     "./runtime/*": "./runtime/*.ts",
     "./package.json": "./package.json",
-    "./benchmark": "./scripts/benchmark/kit/index.mjs"
+    "./benchmark": "./scripts/benchmark/kit/index.mjs",
+    "./actionlint": {
+      "types": "./scripts/actionlint/run.d.mts",
+      "default": "./scripts/actionlint/run.mjs"
+    },
+    "./errors": {
+      "types": "./scripts/errors/catalog.d.mts",
+      "default": "./scripts/errors/catalog.mjs"
+    },
+    "./schemas/*": "./schemas/*"
   },
   "files": [
     "bin",
@@ -76,14 +103,23 @@
     "config",
     "hooks",
     "runtime",
+    "schemas",
     "scripts",
     "template",
     "contract.ts",
     "reexports",
     "logs.ts",
+    "security",
     "eslint.config.mjs",
+    "eslint-typed.mjs",
+    "eslint-typed.d.mts",
     "prettier.config.mjs",
-    "tsconfig.json"
+    "tsconfig.json",
+    "MIGRATING.md",
+    "SECURITY.md",
+    "!**/[Tt][Oo][Dd][Oo].[Mm][Dd]",
+    "!**/[Bb][Aa][Cc][Kk][Ll][Oo][Gg].[Mm][Dd]",
+    "!scripts/smoke-floor.mjs"
   ],
   "envCap": {
     "schema": "./ci/env.schema.ts"
@@ -93,56 +129,78 @@
   },
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.self.json",
-    "lint": "eslint .",
+    "lint": "eslint -c eslint.self.config.mjs .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:release": "vitest run --config vitest.release.config.ts",
+    "test:tools": "vitest run --config vitest.tools.config.ts",
     "contract": "node scripts/run-contract.mjs",
-    "version": "changeset version && npm install --package-lock-only --ignore-scripts && node bin/contract.mjs update-baseline",
+    "version": "changeset version && npm install --package-lock-only --ignore-scripts && node bin/contract.mjs release-files",
     "benchmark": "node scripts/benchmark/run-suite.mjs benchmarks/performance-checks/suite.mjs && node scripts/benchmark/run-suite.mjs benchmarks/performance-evidence/suite.mjs && node scripts/benchmark/run-suite.mjs benchmarks/performance-env/suite.mjs && prettier --write \"benchmarks/*/BENCHMARKS.md\" \"benchmarks/*/results.json\"",
     "benchmark:check": "node scripts/benchmark/run-suite.mjs benchmarks/performance-checks/suite.mjs --check && node scripts/benchmark/run-suite.mjs benchmarks/performance-evidence/suite.mjs --check && node scripts/benchmark/run-suite.mjs benchmarks/performance-env/suite.mjs --check",
-    "docs:env": "node bin/contract.mjs env"
+    "asvs:render": "node scripts/run-asvs-render.mjs",
+    "asvs:check": "node scripts/run-asvs-render.mjs --check",
+    "docs:env": "node bin/contract.mjs env",
+    "advisories:refresh": "node test/fixtures/refresh-advisory-ranges.mjs",
+    "errors:render": "node scripts/errors/render.mjs --write",
+    "errors:check": "node scripts/errors/render.mjs --check",
+    "docs:checks": "node scripts/run-check-pages.mjs",
+    "docs:checks:check": "node scripts/run-check-pages.mjs --check"
   },
   "dependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
+    "@blueoak/list": "^15.0.0",
     "@commitlint/cli": "^21.2.2",
     "@commitlint/config-conventional": "^21.2.2",
     "@commitlint/types": "^21.2.0",
     "@danibram/crap4ts": "^0.6.0",
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
+    "@eslint-community/eslint-utils": "^4.10.1",
     "@eslint/js": "^10.0.1",
-    "@maverickcer/env-cap": "^0.7.0",
+    "@maverickcer/env-cap": "^0.8.0",
     "@microsoft/api-extractor": "^7.58.13",
     "@microsoft/api-extractor-model": "^7.33.12",
-    "@secretlint/secretlint-rule-preset-recommend": "^13.0.7",
+    "@microsoft/tsdoc-config": "~0.18.2",
+    "@puppeteer/browsers": "3.3.0",
+    "@secretlint/config-loader": "^13.1.0",
+    "@secretlint/node": "^13.1.0",
+    "@secretlint/secretlint-rule-pattern": "^13.1.0",
+    "@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
     "@socketsecurity/cli": "^1.1.169",
-    "@stryker-mutator/api": "^10.0.0",
-    "@stryker-mutator/core": "^10.0.0",
-    "@stryker-mutator/instrumenter": "^10.0.0",
-    "@stryker-mutator/vitest-runner": "^10.0.0",
+    "@stryker-mutator/api": "10.2.0",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/instrumenter": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^24.19.1",
-    "cross-spawn": "^7.0.6",
-    "data-cap": "^0.9.0",
+    "adm-zip": "^0.6.1",
+    "correct-license-metadata": "^1.5.0",
+    "cross-spawn": "^7.1.1",
+    "data-cap": "^0.10.2",
     "dependency-cruiser": "^18.2.0",
+    "esbuild": "~0.28.2",
     "eslint": "^10.9.0",
     "eslint-config-prettier": "^10.1.8",
-    "github-actionlint": "^1.7.12",
     "github-slugger": "^2.0.0",
     "globals": "^17.11.0",
     "jiti": "^2.7.0",
     "jscpd": "^5.0.16",
     "knip": "^6.32.3",
-    "licensee": "^12.0.2",
     "linkinator": "^8.0.4",
-    "markdownlint-cli2": "^0.24.0",
+    "markdownlint-cli2": "^0.24.2",
+    "npm-license-corrections": "^1.9.0",
     "pa11y": "^10.0.0",
     "prettier": "3.9.10",
     "publint": "^0.3.24",
-    "puppeteer-core": "^25.9.0",
-    "repo-contract": "~0.15.0",
-    "secretlint": "^13.0.7",
+    "puppeteer-core": "^25.19.0",
+    "repo-contract": "~0.16.0",
+    "semver": "^7.8.6",
+    "spdx-expression-parse": "^5.0.0",
+    "spdx-osi": "^3.0.0",
+    "spdx-whitelisted": "^1.0.0",
+    "tar": "^8.2.0",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.68.0",
@@ -150,25 +208,94 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
+    "@microsoft/tsdoc": "~0.17.0",
     "@typescript-eslint/utils": "^8.68.0",
     "@vitest/coverage-v8": "^5.0.3",
+    "ajv": "^8.20.0",
+    "ajv-draft-04": "^1.0.0",
+    "ajv-formats": "^3.0.1",
+    "eslint-plugin-regexp": "^3.3.3",
+    "fast-check": "^5.0.1",
+    "markdownlint": "0.42.2",
+    "saxes": "^6.0.0",
+    "typedoc": "^0.28.20",
+    "typedoc-plugin-markdown": "4.13.1",
     "vitest": "^5.0.3"
   },
-  "overrides": {
-    "tar": "^7.5.22",
-    "qs": "^6.16.0",
-    "pa11y": {
-      "puppeteer": "npm:puppeteer-core@^25.9.0"
+  "peerDependencies": {
+    "typedoc": "^0.28.20",
+    "typedoc-plugin-markdown": "^4.13.1"
+  },
+  "peerDependenciesMeta": {
+    "typedoc": {
+      "optional": true
     },
-    "adm-zip": "0.6.1",
-    "katex": "^0.18.2",
-    "glob": "^14.0.3",
-    "minimatch": "^11.0.4",
-    "re2js": "^2.9.1",
-    "zod": "^4.6.7"
+    "typedoc-plugin-markdown": {
+      "optional": true
+    }
+  },
+  "overrides": {
+    "linkinator": {
+      "glob": "^15.0.5",
+      "minimatch": "^11.0.25"
+    },
+    "@stryker-mutator/core": {
+      "qs": "^6.16.1",
+      "minimatch": "^11.0.25"
+    },
+    "@danibram/crap4ts": {
+      "minimatch": "^11.0.25"
+    },
+    "typedoc": {
+      "minimatch": "^11.0.25"
+    },
+    "@microsoft/api-extractor": {
+      "semver": "^7.8.6"
+    },
+    "markdownlint-cli2": {
+      "katex": "^0.18.2"
+    },
+    "pa11y": {
+      "puppeteer": "npm:puppeteer-core@^25.19.0"
+    }
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": true
+  },
+  "internal-package-contract": {
+    "naming": {
+      "verbs": [
+        {
+          "name": "identify",
+          "reason": "The security kit's name cases call the library's own identify operation, which consumers implement under this name."
+        },
+        {
+          "name": "gate",
+          "reason": "The security kit's tool-call cases take the consumer's own gate, which consumers implement under this name."
+        },
+        {
+          "name": "equal",
+          "reason": "The security kit's race cases take the consumer's own state comparison, which consumers implement under this name."
+        }
+      ],
+      "platformNames": [
+        {
+          "name": "on",
+          "source": "https://github.com/TypeStrong/typedoc/blob/v0.28.20/src/lib/utils-common/hooks.ts"
+        }
+      ]
+    },
+    "nodeFloor": {
+      "consumerDependencies": [
+        "typedoc"
+      ],
+      "skipExports": [
+        {
+          "export": "./tsconfig",
+          "reason": "JSON with comments, which tsc reads through `extends`; Node.js does not load it"
+        }
+      ]
+    }
   }
 }

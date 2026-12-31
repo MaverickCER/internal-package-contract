@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type { ApiContractChange, ChangeKind, ContractImpact } from "./evidence-types.js"
 import type { NormalizedMember, NormalizedParameter, ReleaseTagLevel } from "./model-normalizer.js"
 
@@ -42,12 +44,7 @@ interface ClassifyResult {
   readonly impact: ContractImpact
 }
 
-const IMPACT_RANK: Record<ContractImpact, number> = {
-  unchanged: 0,
-  compatible: 1,
-  unknown: 2,
-  breaking: 3,
-}
+const IMPACTS: readonly ContractImpact[] = ["breaking", "unknown", "compatible"]
 
 /**
  * @param changes - The accumulator array to append the new change onto.
@@ -93,7 +90,7 @@ function compareParameters(
   resolve: ResolveAssignability,
   changes: ApiContractChange[],
 ): void {
-  const at = (i: number) => `#param-${String(i)}`
+  const getAt = (i: number) => `#param-${String(i)}`
 
   for (const [i, newParam] of newParams.entries()) {
     const oldParam = oldParams[i]
@@ -104,7 +101,7 @@ function compareParameters(
         "parameter-added",
         newParam.isOptional ? "compatible" : "breaking",
         `Added ${newParam.isOptional ? "optional" : "required"} parameter \`${newParam.name}\` to ${currentMember.scopedName}.`,
-        at(i),
+        getAt(i),
       )
       continue
     }
@@ -116,7 +113,7 @@ function compareParameters(
         "parameter-optionality-changed",
         newParam.isOptional ? "compatible" : "breaking",
         `Parameter \`${newParam.name}\` of ${currentMember.scopedName} became ${newParam.isOptional ? "optional" : "required"}.`,
-        at(i),
+        getAt(i),
       )
     }
 
@@ -134,7 +131,7 @@ function compareParameters(
         "parameter-type-changed",
         result,
         `Parameter \`${newParam.name}\` of ${currentMember.scopedName} changed from \`${oldParam.typeExcerptText}\` to \`${newParam.typeExcerptText}\`.`,
-        at(i),
+        getAt(i),
       )
     }
   }
@@ -146,7 +143,7 @@ function compareParameters(
       "parameter-removed",
       "breaking",
       `Removed parameter \`${oldParam.name}\` from ${currentMember.scopedName}.`,
-      at(newParams.length + offset),
+      getAt(newParams.length + offset),
     )
   }
 }
@@ -436,7 +433,7 @@ const OVERLOAD_KINDS = new Set([
  * @param member - The overloaded member to derive a signature for.
  * @returns A comma-joined `name?:type` string per parameter, used to match overloads across baseline and current by shape rather than position.
  */
-function parameterSignature(member: NormalizedMember): string {
+function getParameterSignature(member: NormalizedMember): string {
   return (member.parameters ?? [])
     .map((p) => `${p.name}${p.isOptional ? "?" : ""}:${p.typeExcerptText}`)
     .join(",")
@@ -485,8 +482,8 @@ function compareOverloadSets(
   resolve: ResolveAssignability,
   changes: ApiContractChange[],
 ): void {
-  const baselineBySignature = new Map(baselineGroup.map((m) => [parameterSignature(m), m]))
-  const currentBySignature = new Map(currentGroup.map((m) => [parameterSignature(m), m]))
+  const baselineBySignature = new Map(baselineGroup.map((m) => [getParameterSignature(m), m]))
+  const currentBySignature = new Map(currentGroup.map((m) => [getParameterSignature(m), m]))
 
   for (const [signature, oldMember] of baselineBySignature) {
     const newMember = currentBySignature.get(signature)
@@ -536,12 +533,11 @@ function classifyOverloadSet(
   // Otherwise it would read as N bare `overload-added` entries with no `export-added` among them.
   const [removed, ...moreRemoved] = baselineGroup
   const [first, ...moreAdded] = currentGroup
-  if (!removed) {
-    if (first) push(changes, first, "export-added", "compatible", `Added ${first.scopedName}.`)
-    return
-  }
-  if (!first) {
-    push(changes, removed, "export-removed", "breaking", `Removed ${removed.scopedName}.`)
+  if (!removed || !first) {
+    for (const member of currentGroup.slice(0, 1))
+      push(changes, member, "export-added", "compatible", `Added ${member.scopedName}.`)
+    for (const member of baselineGroup.slice(0, 1))
+      push(changes, member, "export-removed", "breaking", `Removed ${member.scopedName}.`)
     return
   }
   if (moreRemoved.length === 0 && moreAdded.length === 0) {
@@ -693,11 +689,6 @@ export function classifyContractChanges(
 
   changes.sort((a, b) => a.id.localeCompare(b.id))
 
-  let impact: ContractImpact = "unchanged"
-  for (const change of changes) {
-    const changeImpact: ContractImpact = change.compatibility
-    if (IMPACT_RANK[changeImpact] > IMPACT_RANK[impact]) impact = changeImpact
-  }
-
-  return { changes, impact }
+  const found = new Set<ContractImpact>(changes.map((change) => change.compatibility))
+  return { changes, impact: IMPACTS.find((impact) => found.has(impact)) ?? "unchanged" }
 }

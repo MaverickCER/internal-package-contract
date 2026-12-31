@@ -1,49 +1,57 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { benchmarkCoverageCheck } from "../checks/benchmark-coverage.js"
+import { createBenchmarkCoverageCheck } from "../checks/benchmark-coverage.js"
 import { MIN_REASON, parseAccounting } from "../scripts/benchmark/coverage/accounting.mjs"
-import { coverageFindings } from "../scripts/benchmark/coverage/findings.mjs"
-import { API_CONTRACT_DIR, readApi, scanCoverage } from "../scripts/benchmark/coverage/scan.mjs"
-import { standardChecks } from "../checks/standard.js"
+import { getCoverageFindings } from "../scripts/benchmark/coverage/findings.mjs"
 import {
-  keysOf,
-  literalKeys,
-  parametersOf,
-  signaturesOf,
-  signaturesOfTargets,
+  API_CONTRACT_DIR,
+  getPackageName,
+  readApi,
+  scanCoverage,
+} from "../scripts/benchmark/coverage/scan.mjs"
+import { createStandardChecks } from "../checks/standard.js"
+import {
+  getKeysOf,
+  getLiteralKeys,
+  getParametersOf,
+  getSignaturesOf,
+  getSignaturesOfTargets,
 } from "../scripts/benchmark/coverage/signatures.mjs"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+
 // ---- an API baseline, as api-extractor writes it ----
 
-const tokens = (...texts: string[]) => texts.map((text) => ({ kind: "Content", text }))
-const property = (name: string) => ({
+const getTokens = (...texts: string[]) => texts.map((text) => ({ kind: "Content", text }))
+const getProperty = (name: string) => ({
   kind: "PropertySignature",
   name,
-  excerptTokens: tokens(`${name}: string;`),
+  excerptTokens: getTokens(`${name}: string;`),
 })
-const iface = (name: string, keys: string[], extendsTypes: string[] = []) => ({
+const getIface = (name: string, keys: string[], extendsTypes: string[] = []) => ({
   kind: "Interface",
   name,
-  excerptTokens: tokens(`export interface ${name} `, ...extendsTypes),
+  excerptTokens: getTokens(`export interface ${name} `, ...extendsTypes),
   extendsTokenRanges: extendsTypes.map((_, index) => ({
     startIndex: 1 + index,
     endIndex: 2 + index,
   })),
   releaseTag: "Public",
-  members: keys.map(property),
+  members: keys.map(getProperty),
 })
-const alias = (name: string, type: string) => ({
+const getAlias = (name: string, type: string) => ({
   kind: "TypeAlias",
   name,
-  excerptTokens: tokens(`export type ${name} = `, type),
+  excerptTokens: getTokens(`export type ${name} = `, type),
   typeTokenRange: { startIndex: 1, endIndex: 2 },
   releaseTag: "Public",
 })
 /** A function as api-extractor writes it: a header token, then `name: ` and the type's tokens for each parameter. */
-const fn = (name: string, parameters: [string, string | string[]][], releaseTag = "Public") => {
+const getFn = (name: string, parameters: [string, string | string[]][], releaseTag = "Public") => {
   const excerptTokens = [{ kind: "Content", text: `export declare function ${name}(` }]
   const ranges = parameters.map(([parameterName, type]) => {
     excerptTokens.push({ kind: "Content", text: `${parameterName}: ` })
@@ -64,76 +72,97 @@ const fn = (name: string, parameters: [string, string | string[]][], releaseTag 
     })),
   }
 }
-const pkg = (...members: object[]) => ({
+const getPkg = (...members: object[]) => ({
   kind: "Package",
   members: [{ kind: "EntryPoint", members }],
 })
 
-describe("literalKeys", () => {
+describe("getLiteralKeys", () => {
   it("reads the top-level keys of an object type, however it is written", () => {
-    expect(literalKeys("{ a: string; b?: number, readonly c: boolean }")).toEqual(["a", "b", "c"])
-    expect(literalKeys("{\n  a: string\n  b: number\n}")).toEqual(["a", "b"])
-    expect(literalKeys("{ \"quoted-key\": 1; 'other': 2 }")).toEqual(["quoted-key", "other"])
-    expect(literalKeys("{ run(): void; value: string }")).toEqual(["run", "value"])
+    expect(getLiteralKeys("{ a: string; b?: number, readonly c: boolean }")).toEqual([
+      "a",
+      "b",
+      "c",
+    ])
+    expect(getLiteralKeys("{\n  a: string\n  b: number\n}")).toEqual(["a", "b"])
+    expect(getLiteralKeys("{ \"quoted-key\": 1; 'other': 2 }")).toEqual(["quoted-key", "other"])
+    expect(getLiteralKeys("{ run(): void; value: string }")).toEqual(["run", "value"])
   })
   it("does not read into a nested type, a generic, a tuple or an arrow function", () => {
     expect(
-      literalKeys(
+      getLiteralKeys(
         "{ a: { x: 1; y: 2 }; b: Map<string, number>; c: [number, string]; d: (n: number) => void }",
       ),
     ).toEqual(["a", "b", "c", "d"])
-    expect(literalKeys("{ a: () => void; b: string }")).toEqual(["a", "b"])
+    expect(getLiteralKeys("{ a: () => void; b: string }")).toEqual(["a", "b"])
   })
   it("reads a key after any whitespace, including a newline and two spaces after readonly", () => {
-    expect(literalKeys("{\n\n   readonly  a: string;\n\t b: string }")).toEqual(["a", "b"])
+    expect(getLiteralKeys("{\n\n   readonly  a: string;\n\t b: string }")).toEqual(["a", "b"])
   })
   it("ignores comments, whatever words they hold", () => {
     expect(
-      literalKeys(
+      getLiteralKeys(
         "{\n  /** Used by every caller, or mirroring another; even this. */\n  a: string; // trailing: note\n  /* b: 1 */\n  c: number\n}",
       ),
     ).toEqual(["a", "c"])
   })
   it("reads a literal with whitespace around its braces", () => {
-    expect(literalKeys("  { a: 1; b: 2 }\n")).toEqual(["a", "b"])
+    expect(getLiteralKeys("  { a: 1; b: 2 }\n")).toEqual(["a", "b"])
   })
   it("skips a member that is not a named one", () => {
-    expect(literalKeys("{ [key: string]: number; a: string; (x: number): void }")).toEqual(["a"])
+    expect(getLiteralKeys("{ [key: string]: number; a: string; (x: number): void }")).toEqual(["a"])
   })
   it("has no keys when there are none", () => {
-    expect(literalKeys("{}")).toEqual([])
-    expect(literalKeys("{ }")).toEqual([])
+    expect(getLiteralKeys("{}")).toEqual([])
+    expect(getLiteralKeys("{ }")).toEqual([])
   })
 })
 
-describe("keysOf", () => {
+describe("getKeysOf", () => {
   const declared = new Map<string, object>(
     [
-      iface("Base", ["id"]),
-      iface("Options", ["a", "b"], ["Base"]),
-      alias("Literal", "{ x: number; y: number }"),
-      alias("Alias", "Options"),
-      alias("Union", "string | number"),
+      getIface("Base", ["id"]),
+      getIface("Options", ["a", "b"], ["Base"]),
+      getAlias("Literal", "{ x: number; y: number }"),
+      getAlias("Alias", "Options"),
+      getAlias("Union", "string | number"),
     ].map((member) => [member.name, member]),
   )
   it("finds an interface's own keys and the keys it extends", () => {
-    expect(keysOf("Options", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Base", declared)).toEqual(["id"])
+    expect(getKeysOf("Options", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Base", declared)).toEqual(["id"])
   })
   it("sees through Readonly, Partial and Required, an alias, and an inline object", () => {
-    expect(keysOf("Readonly<Options>", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Partial<Base>", declared)).toEqual(["id"])
-    expect(keysOf("Required<Literal>", declared)).toEqual(["x", "y"])
-    expect(keysOf("Alias", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Literal", declared)).toEqual(["x", "y"])
-    expect(keysOf("{ p: 1; q: 2 }", declared)).toEqual(["p", "q"])
-    expect(keysOf("  Base  ", declared)).toEqual(["id"])
+    expect(getKeysOf("Readonly<Options>", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Partial<Base>", declared)).toEqual(["id"])
+    expect(getKeysOf("Required<Literal>", declared)).toEqual(["x", "y"])
+    expect(getKeysOf("Alias", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Literal", declared)).toEqual(["x", "y"])
+    expect(getKeysOf("{ p: 1; q: 2 }", declared)).toEqual(["p", "q"])
+    expect(getKeysOf("  Base  ", declared)).toEqual(["id"])
+    // A reference is followed under the name it is declared by, whichever package it names when none are given.
+    const renamed = new Map<string, object>([
+      ["Local", { typeText: "{ a: 1; b: 2 }", kind: "TypeAlias" }],
+      [
+        "Pointer",
+        {
+          kind: "TypeAlias",
+          excerptTokens: [
+            { kind: "Reference", text: "Local_2", canonicalReference: "pkg!Local:type" },
+          ],
+          typeTokenRange: { startIndex: 0, endIndex: 1 },
+        },
+      ],
+    ])
+    expect(getKeysOf("Pointer", renamed)).toEqual(["a", "b"])
+    expect(getKeysOf("Pointer", renamed, new Set(["pkg"]))).toEqual(["a", "b"])
+    expect(getKeysOf("Pointer", renamed, new Set(["other"]))).toEqual([])
   })
   it("follows a generic type by its own name, ignoring what it is applied to", () => {
-    expect(keysOf("Options<TChecks>", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Options<A, B<C>>", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Readonly<Options<T>>", declared).sort()).toEqual(["a", "b", "id"])
-    expect(keysOf("Promise<Options>", declared)).toEqual([])
+    expect(getKeysOf("Options<TChecks>", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Options<A, B<C>>", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Readonly<Options<T>>", declared).sort()).toEqual(["a", "b", "id"])
+    expect(getKeysOf("Promise<Options>", declared)).toEqual([])
   })
   it("has no keys for a scalar, a union, a generic, a function or a type from elsewhere", () => {
     for (const type of [
@@ -145,7 +174,7 @@ describe("keysOf", () => {
       "A | B",
       "",
     ]) {
-      expect(keysOf(type, declared), type).toEqual([])
+      expect(getKeysOf(type, declared), type).toEqual([])
     }
   })
   it("treats a declaration with no members or no extends as empty, and skips an unnamed member", () => {
@@ -159,38 +188,38 @@ describe("keysOf", () => {
           excerptTokens: [],
           members: [
             { kind: "IndexSignature" },
-            property("k"),
+            getProperty("k"),
             { kind: "MethodSignature", name: "m" },
           ],
         },
       ],
     ])
-    expect(keysOf("Empty", bare)).toEqual([])
-    expect(keysOf("Mixed", bare)).toEqual(["k", "m"])
+    expect(getKeysOf("Empty", bare)).toEqual([])
+    expect(getKeysOf("Mixed", bare)).toEqual(["k", "m"])
   })
   it("follows a type once, even when two bases share it", () => {
     const diamond = new Map<string, object>(
       [
-        iface("Top", ["t"]),
-        iface("Left", ["l"], ["Top"]),
-        iface("Right", ["r"], ["Top"]),
-        iface("Both", ["b"], ["Left", "Right"]),
+        getIface("Top", ["t"]),
+        getIface("Left", ["l"], ["Top"]),
+        getIface("Right", ["r"], ["Top"]),
+        getIface("Both", ["b"], ["Left", "Right"]),
       ].map((member) => [member.name, member]),
     )
-    expect(keysOf("Both", diamond).sort()).toEqual(["b", "l", "r", "t"])
+    expect(getKeysOf("Both", diamond).sort()).toEqual(["b", "l", "r", "t"])
   })
 })
 
-describe("signaturesOf", () => {
-  const api = pkg(
-    iface("Options", ["cache", "strict"]),
-    fn("one", [["value", "string"]]),
-    fn("two", [
+describe("getSignaturesOf", () => {
+  const api = getPkg(
+    getIface("Options", ["cache", "strict"]),
+    getFn("one", [["value", "string"]]),
+    getFn("two", [
       ["schema", "object"],
       ["options", "string"],
     ]),
-    fn("keyed", [["options", "Options"]]),
-    fn(
+    getFn("keyed", [["options", "Options"]]),
+    getFn(
       "hidden",
       [
         ["a", "string"],
@@ -198,7 +227,7 @@ describe("signaturesOf", () => {
       ],
       "Internal",
     ),
-    fn(
+    getFn(
       "beta",
       [
         ["a", "string"],
@@ -209,7 +238,7 @@ describe("signaturesOf", () => {
     { kind: "Class", name: "Thing", releaseTag: "Public" },
   )
   it("lists the public functions, with each parameter, or each key of an object that has several", () => {
-    const signatures = signaturesOf([api])
+    const signatures = getSignaturesOf([api])
     expect(signatures.get("one")).toEqual({ paths: ["value"], multiInput: false })
     expect(signatures.get("two")).toEqual({ paths: ["schema", "options"], multiInput: true })
     expect(signatures.get("keyed")).toEqual({
@@ -219,71 +248,140 @@ describe("signaturesOf", () => {
     expect(signatures.get("beta")?.multiInput).toBe(true)
   })
   it("leaves out what is not public, and what is not a function", () => {
-    const names = [...signaturesOf([api]).keys()]
+    const names = [...getSignaturesOf([api]).keys()]
     expect(names).not.toContain("hidden")
     expect(names).not.toContain("Thing")
     expect(names).not.toContain("Options")
   })
   it("joins the tokens of a type, and ignores the ones around it", () => {
-    const api = pkg(
-      iface("Options", ["x", "y"]),
-      fn("wrapped", [
+    const api = getPkg(
+      getIface("Options", ["x", "y"]),
+      getFn("wrapped", [
         ["first", "string"],
         ["o", ["Readonly<", "Options", ">"]],
       ]),
     )
-    expect(signaturesOf([api]).get("wrapped")?.paths).toEqual(["first", "o.x", "o.y"])
+    expect(getSignaturesOf([api]).get("wrapped")?.paths).toEqual(["first", "o.x", "o.y"])
   })
   it("takes an object with a single key as the parameter itself", () => {
-    const single = pkg(iface("One", ["only"]), fn("f", [["options", "One"]]))
-    expect(signaturesOf([single]).get("f")).toEqual({ paths: ["options"], multiInput: false })
+    const single = getPkg(getIface("One", ["only"]), getFn("f", [["options", "One"]]))
+    expect(getSignaturesOf([single]).get("f")).toEqual({ paths: ["options"], multiInput: false })
   })
   it("merges overloads and entry points, and reads a package with no members", () => {
-    const merged = signaturesOf([
-      pkg(fn("f", [["a", "string"]])),
-      pkg(
-        fn("f", [
+    const merged = getSignaturesOf([
+      getPkg(getFn("f", [["a", "string"]])),
+      getPkg(
+        getFn("f", [
           ["a", "string"],
           ["b", "number"],
         ]),
       ),
     ])
     expect(merged.get("f")).toEqual({ paths: ["a", "b"], multiInput: true })
-    expect(signaturesOf([{ members: [{ members: [] }] }]).size).toBe(0)
-    expect(signaturesOf([]).size).toBe(0)
+    expect(getSignaturesOf([{ members: [{ members: [] }] }]).size).toBe(0)
+    expect(getSignaturesOf([]).size).toBe(0)
   })
   it("follows an alias, and ignores a declaration that is neither an interface nor an alias", () => {
-    const api = pkg(
-      alias("Opts", "{ a: number; b: number }"),
-      { kind: "Class", name: "Thing", excerptTokens: [], members: [property("p"), property("q")] },
-      fn("viaAlias", [["o", "Opts"]]),
-      fn("viaClass", [["o", "Thing"]]),
+    const api = getPkg(
+      getAlias("Opts", "{ a: number; b: number }"),
+      {
+        kind: "Class",
+        name: "Thing",
+        excerptTokens: [],
+        members: [getProperty("p"), getProperty("q")],
+      },
+      getFn("viaAlias", [["o", "Opts"]]),
+      getFn("viaClass", [["o", "Thing"]]),
     )
-    const signatures = signaturesOf([api])
+    const signatures = getSignaturesOf([api])
     expect(signatures.get("viaAlias")?.paths).toEqual(["o.a", "o.b"])
     expect(signatures.get("viaClass")?.paths).toEqual(["o"])
   })
   it("resolves a parameter's type across entry points", () => {
-    const merged = signaturesOf([pkg(iface("Shared", ["x", "y"])), pkg(fn("f", [["o", "Shared"]]))])
+    const merged = getSignaturesOf([
+      getPkg(getIface("Shared", ["x", "y"])),
+      getPkg(getFn("f", [["o", "Shared"]])),
+    ])
     expect(merged.get("f")?.paths).toEqual(["o.x", "o.y"])
   })
 })
 
-describe("signaturesOfTargets", () => {
+describe("getSignaturesOf, with locals API Extractor renamed", () => {
+  /** A function taking one parameter whose type is a reference, as api-extractor writes it. */
+  const getTakes = (name: string, text: string, canonicalReference: string) => ({
+    kind: "Function",
+    name,
+    releaseTag: "Public",
+    excerptTokens: [
+      { kind: "Content", text: `export declare function ${name}(options: ` },
+      { kind: "Reference", text, canonicalReference },
+      { kind: "Content", text: "): void;" },
+    ],
+    parameters: [
+      { parameterName: "options", parameterTypeTokenRange: { startIndex: 1, endIndex: 2 } },
+    ],
+  })
+  const ROLLUP = [
+    "declare interface Cache_2 {\n    a: number;\n    b: string;\n}",
+    "export { Cache_2 as Cache }",
+    "declare interface Result {\n    x: number;\n    y: number;\n}",
+    "declare function fetch_2(options: Cache_2): void;",
+    "export { fetch_2 as fetch }",
+    "",
+  ].join("\n")
+
+  it("finds a renamed local through the reference, and lists a renamed function under the name it ships as", () => {
+    const api = {
+      kind: "Package",
+      name: "pkg",
+      members: [
+        {
+          kind: "EntryPoint",
+          members: [
+            getTakes("useCache", "Cache", "pkg!Cache_2:interface"),
+            getTakes("fetch_2", "Cache", "pkg!Cache_2:interface"),
+          ],
+        },
+      ],
+    }
+    const signatures = getSignaturesOf([api], [ROLLUP])
+    expect(signatures.get("useCache")).toEqual({
+      paths: ["options.a", "options.b"],
+      multiInput: true,
+    })
+    expect(signatures.get("fetch")).toEqual({ paths: ["options.a", "options.b"], multiInput: true })
+    expect([...signatures.keys()]).toEqual(["useCache", "fetch"])
+  })
+
+  it("keeps the text of a reference into another package, so it never reads as a local of the same name", () => {
+    // The package imports `Result` from elsewhere as `R`; its own `Result` is another type.
+    const api = {
+      kind: "Package",
+      name: "pkg",
+      members: [{ kind: "EntryPoint", members: [getTakes("run", "R", "other!Result:type")] }],
+    }
+    expect(getSignaturesOf([api], [ROLLUP]).get("run")).toEqual({
+      paths: ["options"],
+      multiInput: false,
+    })
+  })
+})
+
+describe("getSignaturesOfTargets", () => {
   // Two targets each declare their own `Options`: one in its rolled-up `.d.ts`, one in its model.
   const express = {
-    model: pkg(fn("express", [["options", "Options"]])),
+    model: getPkg(getFn("express", [["options", "Options"]])),
     declaration: "declare interface Options {\n  app: string;\n  path: string;\n}\n",
   }
   const memory = {
-    model: pkg(iface("Options", ["limit", "ttl"]), fn("memory", [["options", "Options"]])),
+    model: getPkg(getIface("Options", ["limit", "ttl"]), getFn("memory", [["options", "Options"]])),
   }
   it("resolves each function's types in its own target, in either order", () => {
     for (const targets of [
       [express, memory],
       [memory, express],
     ]) {
-      const signatures = signaturesOfTargets(targets)
+      const signatures = getSignaturesOfTargets(targets)
       expect(signatures.get("express")).toEqual({
         paths: ["options.app", "options.path"],
         multiInput: true,
@@ -295,22 +393,22 @@ describe("signaturesOfTargets", () => {
     }
   })
   it("merges a function two targets both export, as overloads are merged", () => {
-    const one = { model: pkg(fn("shared", [["a", "string"]])) }
-    const other = { model: pkg(fn("shared", [["b", "string"]])) }
-    expect(signaturesOfTargets([one, other]).get("shared")).toEqual({
+    const one = { model: getPkg(getFn("shared", [["a", "string"]])) }
+    const other = { model: getPkg(getFn("shared", [["b", "string"]])) }
+    expect(getSignaturesOfTargets([one, other]).get("shared")).toEqual({
       paths: ["a", "b"],
       multiInput: true,
     })
-    expect(signaturesOfTargets([one]).get("shared")).toEqual({ paths: ["a"], multiInput: false })
+    expect(getSignaturesOfTargets([one]).get("shared")).toEqual({ paths: ["a"], multiInput: false })
   })
   it("has nothing for no targets", () => {
-    expect(signaturesOfTargets([]).size).toBe(0)
+    expect(getSignaturesOfTargets([]).size).toBe(0)
   })
 })
 
-describe("parametersOf", () => {
+describe("getParametersOf", () => {
   it("lists parameters by name and type, however they are written", () => {
-    expect(parametersOf("a: string, b?: number, ...rest: Validator<T>[]")).toEqual([
+    expect(getParametersOf("a: string, b?: number, ...rest: Validator<T>[]")).toEqual([
       { name: "a", type: "string" },
       { name: "b", type: "number" },
       { name: "rest", type: "Validator<T>[]" },
@@ -318,29 +416,29 @@ describe("parametersOf", () => {
   })
   it("does not split inside a generic, a function type, an object or a tuple", () => {
     expect(
-      parametersOf(
+      getParametersOf(
         "map: Map<string, number>, fn: (a: number, b: number) => void, o: { x: 1, y: 2 }, t: [number, string]",
       ).map((p) => p.name),
     ).toEqual(["map", "fn", "o", "t"])
-    expect(parametersOf("f: (a) => void, g: string")).toHaveLength(2)
+    expect(getParametersOf("f: (a) => void, g: string")).toHaveLength(2)
   })
   it("reads a parameter whatever the spacing around its colon", () => {
-    expect(parametersOf("a:string, b  :  number,   c?  : boolean")).toEqual([
+    expect(getParametersOf("a:string, b  :  number,   c?  : boolean")).toEqual([
       { name: "a", type: "string" },
       { name: "b", type: "number" },
       { name: "c", type: "boolean" },
     ])
   })
   it("skips a destructured parameter, which has no name of its own", () => {
-    expect(parametersOf("{ a: 1 }: Opts, b: string")).toEqual([{ name: "b", type: "string" }])
+    expect(getParametersOf("{ a: 1 }: Opts, b: string")).toEqual([{ name: "b", type: "string" }])
   })
   it("has no parameters for an empty list", () => {
-    expect(parametersOf("")).toEqual([])
+    expect(getParametersOf("")).toEqual([])
   })
 })
 
 describe("functions held by a public object", () => {
-  const holder = (name: string, type: string, releaseTag = "Public") => ({
+  const getHolder = (name: string, type: string, releaseTag = "Public") => ({
     kind: "Variable",
     name,
     releaseTag,
@@ -359,17 +457,17 @@ describe("functions held by a public object", () => {
       "declare function length_2(expected: number): Validator<string>;",
     ].join("\n"),
   ]
-  const api = pkg(
-    iface("Options", ["cache", "strict"]),
-    holder(
+  const api = getPkg(
+    getIface("Options", ["cache", "strict"]),
+    getHolder(
       "validators",
       "{ range: typeof range; one: typeof one; all: typeof all; len: typeof length_2; missing: typeof nowhere }",
     ),
-    holder("tools", "{ opts: typeof opts }"),
-    holder("hidden", "{ range: typeof range }", "Internal"),
+    getHolder("tools", "{ opts: typeof opts }"),
+    getHolder("hidden", "{ range: typeof range }", "Internal"),
   )
   it("reads them from the rolled-up declarations, naming each after its object", () => {
-    const signatures = signaturesOf([api], declarations)
+    const signatures = getSignaturesOf([api], declarations)
     expect(signatures.get("validators.range")).toEqual({
       paths: ["minimum", "maximum"],
       multiInput: true,
@@ -379,16 +477,16 @@ describe("functions held by a public object", () => {
     expect(signatures.get("validators.len")?.paths).toEqual(["expected"])
   })
   it("reads past a function's own generics, and expands an object parameter", () => {
-    expect(signaturesOf([api], declarations).get("tools.opts")).toEqual({
+    expect(getSignaturesOf([api], declarations).get("tools.opts")).toEqual({
       paths: ["options.cache", "options.strict", "extra"],
       multiInput: true,
     })
   })
   it("leaves out a member with no declaration, an object that is not public, and everything without declarations", () => {
-    const signatures = signaturesOf([api], declarations)
+    const signatures = getSignaturesOf([api], declarations)
     expect(signatures.has("validators.missing")).toBe(false)
     expect(signatures.has("hidden.range")).toBe(false)
-    expect([...signaturesOf([api]).keys()]).toEqual([])
+    expect([...getSignaturesOf([api]).keys()]).toEqual([])
   })
 })
 
@@ -422,7 +520,8 @@ describe("types declared only in the rolled-up declarations", () => {
     ],
     variableTypeTokenRange: { startIndex: 1, endIndex: 2 },
   }
-  const signaturesOfDts = () => signaturesOf([pkg(holder, fn("shown", [["o", "Shown"]]))], [dts])
+  const getSignaturesOfDts = () =>
+    getSignaturesOf([getPkg(holder, getFn("shown", [["o", "Shown"]]))], [dts])
   const more = [
     "declare interface Tight{ a: 1; b: 2 }",
     "// declare interface Fake { a: 1; b: 2 }",
@@ -441,7 +540,7 @@ describe("types declared only in the rolled-up declarations", () => {
     "declare function fakeFn(f: Fake): void;",
     "declare function tightFn(a: Tight, b: Exported, c: Tight2, d: Single): void;",
   ].join("\n")
-  const holderTwo = (releaseTag: string) => ({
+  const getHolderTwo = (releaseTag: string) => ({
     kind: "Variable",
     name: "kit",
     releaseTag,
@@ -455,7 +554,7 @@ describe("types declared only in the rolled-up declarations", () => {
     variableTypeTokenRange: { startIndex: 1, endIndex: 2 },
   })
   it("reads declarations written without the usual spacing, and ignores a mention in a comment", () => {
-    const found = signaturesOf([pkg(holderTwo("Beta"))], [more])
+    const found = getSignaturesOf([getPkg(getHolderTwo("Beta"))], [more])
     expect(found.get("kit.spaced")?.paths).toEqual(["x", "y"])
     expect(found.has("kit.hidden")).toBe(false)
     expect(found.get("kit.edgy")?.paths).toEqual([
@@ -481,10 +580,10 @@ describe("types declared only in the rolled-up declarations", () => {
     expect(found.get("kit.tight")?.paths).toEqual(["a.a", "a.b", "b.p", "b.q", "c.r", "c.s", "d"])
   })
   it("leaves out a held function whose object is not public, even with declarations", () => {
-    expect(signaturesOf([pkg(holderTwo("Internal"))], [more]).size).toBe(0)
+    expect(getSignaturesOf([getPkg(getHolderTwo("Internal"))], [more]).size).toBe(0)
   })
   it("reads an interface's keys, and the keys of every base it extends, however many", () => {
-    expect(signaturesOfDts().get("tools.viaInterface")?.paths.sort()).toEqual(
+    expect(getSignaturesOfDts().get("tools.viaInterface")?.paths.sort()).toEqual(
       [
         "options.exclude",
         "options.extra",
@@ -496,12 +595,12 @@ describe("types declared only in the rolled-up declarations", () => {
     )
   })
   it("reads a type alias, one that names another, and a generic alias", () => {
-    expect(signaturesOfDts().get("tools.viaAlias")?.paths).toEqual(["a.p", "a.q", "b.p", "b.q"])
-    expect(signaturesOfDts().get("tools.viaGeneric")?.paths).toEqual(["g.root", "g.fs"])
+    expect(getSignaturesOfDts().get("tools.viaAlias")?.paths).toEqual(["a.p", "a.q", "b.p", "b.q"])
+    expect(getSignaturesOfDts().get("tools.viaGeneric")?.paths).toEqual(["g.root", "g.fs"])
   })
   it("leaves a plain parameter, and prefers the model's own declaration of an exported type", () => {
-    expect(signaturesOfDts().get("tools.plain")?.paths).toEqual(["only"])
-    expect(signaturesOfDts().get("shown")?.paths).toEqual(["o.x", "o.y"])
+    expect(getSignaturesOfDts().get("tools.plain")?.paths).toEqual(["only"])
+    expect(getSignaturesOfDts().get("shown")?.paths).toEqual(["o.x", "o.y"])
   })
 })
 
@@ -543,19 +642,19 @@ describe("parseAccounting", () => {
   })
 })
 
-describe("coverageFindings", () => {
+describe("getCoverageFindings", () => {
   const signatures = new Map([
     ["multi", { paths: ["a", "b.x", "b.y"], multiInput: true }],
     ["single", { paths: ["a"], multiInput: false }],
     ["skipped", { paths: ["a", "b"], multiInput: true }],
   ])
-  const bench = (covers: Record<string, Record<string, string>>) => ({
+  const getBench = (covers: Record<string, Record<string, string>>) => ({
     suite: "s",
     benchmark: "f",
     covers,
   })
   it("asks for a benchmark of a function with several inputs, naming them", () => {
-    expect(coverageFindings(signatures, [], { skipped: "x" })).toEqual([
+    expect(getCoverageFindings(signatures, [], { skipped: "x" })).toEqual([
       {
         kind: "unbenchmarked",
         function: "multi",
@@ -565,10 +664,10 @@ describe("coverageFindings", () => {
     ])
   })
   it("asks for every input to be accounted for, in whichever benchmark covers it", () => {
-    const findings = coverageFindings(
+    const findings = getCoverageFindings(
       signatures,
       [
-        bench({ multi: { a: "swept" } }),
+        getBench({ multi: { a: "swept" } }),
         { suite: "s", benchmark: "g", covers: { multi: { "b.x": "swept" } } },
       ],
       { skipped: "x" },
@@ -584,7 +683,7 @@ describe("coverageFindings", () => {
     ])
   })
   it("asks for a benchmark when only other functions are benchmarked", () => {
-    const findings = coverageFindings(signatures, [bench({ other: { a: "swept" } })], {
+    const findings = getCoverageFindings(signatures, [getBench({ other: { a: "swept" } })], {
       skipped: "x",
     })
     expect(findings.filter((f) => f.kind === "unbenchmarked").map((f) => f.function)).toEqual([
@@ -593,24 +692,24 @@ describe("coverageFindings", () => {
   })
   it("is satisfied when every input is accounted for, or the function is listed as not benchmarked", () => {
     expect(
-      coverageFindings(
+      getCoverageFindings(
         signatures,
-        [bench({ multi: { a: "swept", "b.x": "swept", "b.y": "swept" } })],
+        [getBench({ multi: { a: "swept", "b.x": "swept", "b.y": "swept" } })],
         {
           skipped: "x",
         },
       ),
     ).toEqual([])
-    expect(coverageFindings(signatures, [], { multi: "x", skipped: "y" })).toEqual([])
+    expect(getCoverageFindings(signatures, [], { multi: "x", skipped: "y" })).toEqual([])
   })
   it("does not ask about a function with a single input", () => {
-    expect(coverageFindings(signatures, [], { multi: "x", skipped: "y" })).toEqual([])
+    expect(getCoverageFindings(signatures, [], { multi: "x", skipped: "y" })).toEqual([])
   })
   it("calls a name that is not a public function, or a path it does not take, stale", () => {
-    const findings = coverageFindings(
+    const findings = getCoverageFindings(
       signatures,
       [
-        bench({
+        getBench({
           ghost: { a: "swept" },
           multi: { a: "swept", "b.x": "swept", "b.y": "swept", "b.z": "swept" },
         }),
@@ -649,14 +748,14 @@ describe("scanCoverage", () => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     writeFileSync(path.join(dir, file), JSON.stringify(value))
   }
-  const baseline = (entry: string, api: object) =>
+  const getBaseline = (entry: string, api: object) =>
     put(`${API_CONTRACT_DIR}/${entry}/baseline.api.json`, api)
-  const api = pkg(
-    fn("load", [
+  const api = getPkg(
+    getFn("load", [
       ["a", "string"],
       ["b", "number"],
     ]),
-    fn("solo", [["a", "string"]]),
+    getFn("solo", [["a", "string"]]),
   )
 
   it("has nothing to cover without an API target", () => {
@@ -671,8 +770,8 @@ describe("scanCoverage", () => {
     expect(scanCoverage(dir).state).toBe("no-api")
   })
   it("reads every entry point's baseline and declarations, in order, ignoring a folder without one", () => {
-    baseline("b", pkg(fn("x", [["p", "string"]])))
-    baseline("a", pkg(fn("y", [["p", "string"]])))
+    getBaseline("b", getPkg(getFn("x", [["p", "string"]])))
+    getBaseline("a", getPkg(getFn("y", [["p", "string"]])))
     mkdirSync(path.join(dir, API_CONTRACT_DIR, "c"))
     writeFileSync(
       path.join(dir, API_CONTRACT_DIR, "a", "baseline.d.ts"),
@@ -690,46 +789,46 @@ describe("scanCoverage", () => {
       undefined,
     ])
   })
-  const current = (entry: string, api: object) =>
+  const getCurrent = (entry: string, api: object) =>
     put(`${API_CONTRACT_DIR}/${entry}/current.api.json`, api)
-  const text = (file: string, value: string) => {
+  const getText = (file: string, value: string) => {
     mkdirSync(path.dirname(path.join(dir, API_CONTRACT_DIR, file)), { recursive: true })
     writeFileSync(path.join(dir, API_CONTRACT_DIR, file), value)
   }
   /** The name of every function each target's model declares, target by target. */
-  const names = (targets: { model: object }[]) =>
+  const getNames = (targets: { model: object }[]) =>
     targets.map(({ model }) =>
       (model as { members: { members: { name: string }[] }[] }).members.flatMap((entry) =>
         entry.members.map((member) => member.name),
       ),
     )
-  const covering = (covers: Record<string, Record<string, string>>) =>
+  const getCovering = (covers: Record<string, Record<string, string>>) =>
     put("benchmarks/s/results.json", {
       analysis: { coverage: { benchmarks: [{ id: "b", covers }] } },
     })
-  const load = fn("load", [
+  const load = getFn("load", [
     ["a", "string"],
     ["b", "number"],
   ])
-  const solo = fn("solo", [["a", "string"]])
-  const createAuth = fn("createAuth", [
+  const solo = getFn("solo", [["a", "string"]])
+  const createAuth = getFn("createAuth", [
     ["store", "string"],
     ["policy", "string"],
   ])
 
   it("judges a function the branch adds, which only the current API lists", () => {
-    baseline("index", pkg(load, solo))
-    current("index", pkg(load, solo, createAuth))
-    covering({
+    getBaseline("index", getPkg(load, solo))
+    getCurrent("index", getPkg(load, solo, createAuth))
+    getCovering({
       load: { a: "swept", b: "swept" },
       createAuth: { store: "swept", policy: "fixed: one policy is enough" },
     })
     expect(scanCoverage(dir)).toMatchObject({ state: "checked", functions: 2, findings: [] })
   })
   it("reports a function the branch removes as stale while a benchmark still covers it", () => {
-    baseline("index", pkg(load, solo))
-    current("index", pkg(solo))
-    covering({ load: { a: "swept", b: "swept" } })
+    getBaseline("index", getPkg(load, solo))
+    getCurrent("index", getPkg(solo))
+    getCovering({ load: { a: "swept", b: "swept" } })
     expect(scanCoverage(dir).findings).toEqual([
       {
         kind: "stale",
@@ -739,20 +838,20 @@ describe("scanCoverage", () => {
     ])
   })
   it("reads targets at any depth, in sorted order, each from its current API where it has one", () => {
-    baseline("store/memory", pkg(fn("memory", [])))
-    text("store/memory/baseline.d.ts", "M")
-    current("adapters/express", pkg(fn("express", [])))
-    text("adapters/express/current.d.ts", "E")
-    baseline("index", pkg(fn("old", [])))
-    text("index/baseline.d.ts", "old I")
-    current("index", pkg(fn("index", [])))
-    text("index/current.d.ts", "I")
-    baseline("runtime", pkg(fn("runtime", [])))
-    baseline("runtime/cache", pkg(fn("cache", [])))
+    getBaseline("store/memory", getPkg(getFn("memory", [])))
+    getText("store/memory/baseline.d.ts", "M")
+    getCurrent("adapters/express", getPkg(getFn("express", [])))
+    getText("adapters/express/current.d.ts", "E")
+    getBaseline("index", getPkg(getFn("old", [])))
+    getText("index/baseline.d.ts", "old I")
+    getCurrent("index", getPkg(getFn("index", [])))
+    getText("index/current.d.ts", "I")
+    getBaseline("runtime", getPkg(getFn("runtime", [])))
+    getBaseline("runtime/cache", getPkg(getFn("cache", [])))
     mkdirSync(path.join(dir, API_CONTRACT_DIR, "empty", "deeper"), { recursive: true })
-    text("notes.txt", "a file beside the targets")
+    getText("notes.txt", "a file beside the targets")
     const { targets } = readApi(dir)
-    expect(names(targets)).toEqual([["express"], ["index"], ["runtime"], ["cache"], ["memory"]])
+    expect(getNames(targets)).toEqual([["express"], ["index"], ["runtime"], ["cache"], ["memory"]])
     expect(targets.map((target) => target.declaration)).toEqual([
       "E",
       "I",
@@ -762,24 +861,27 @@ describe("scanCoverage", () => {
     ])
   })
   it("falls back to the baseline where a target has no current API", () => {
-    baseline("index", pkg(load))
-    text("index/baseline.d.ts", "B")
-    text("index/current.d.ts", "a current.d.ts without its current.api.json")
+    getBaseline("index", getPkg(load))
+    getText("index/baseline.d.ts", "B")
+    getText("index/current.d.ts", "a current.d.ts without its current.api.json")
     const { targets } = readApi(dir)
-    expect(names(targets)).toEqual([["load"]])
+    expect(getNames(targets)).toEqual([["load"]])
     expect(targets.map((target) => target.declaration)).toEqual(["B"])
-    covering({ load: { a: "swept", b: "swept" } })
+    getCovering({ load: { a: "swept", b: "swept" } })
     expect(scanCoverage(dir)).toMatchObject({ state: "checked", functions: 1, findings: [] })
   })
   it("resolves each function's parameter types in its own target, when two targets name a type alike", () => {
-    current("adapters/express", pkg(fn("express", [["options", "Options"]])))
-    text(
+    getCurrent("adapters/express", getPkg(getFn("express", [["options", "Options"]])))
+    getText(
       "adapters/express/current.d.ts",
       "declare interface Options {\n  app: string;\n  path: string;\n}\n",
     )
-    current(
+    getCurrent(
       "store/memory",
-      pkg(iface("Options", ["limit", "ttl", "clock"]), fn("memory", [["options", "Options"]])),
+      getPkg(
+        getIface("Options", ["limit", "ttl", "clock"]),
+        getFn("memory", [["options", "Options"]]),
+      ),
     )
     const scan = scanCoverage(dir)
     expect(scan.findings.map((finding: { message: string }) => finding.message)).toEqual([
@@ -788,24 +890,24 @@ describe("scanCoverage", () => {
     ])
   })
   it("does not follow a symbolic link, so a link back up the tree cannot loop", () => {
-    baseline("index", pkg(load))
+    getBaseline("index", getPkg(load))
     // A junction on Windows needs no privilege; elsewhere the type is ignored.
     symlinkSync(
       path.join(dir, API_CONTRACT_DIR),
       path.join(dir, API_CONTRACT_DIR, "index", "loop"),
       "junction",
     )
-    expect(names(readApi(dir).targets)).toEqual([["load"]])
+    expect(getNames(readApi(dir).targets)).toEqual([["load"]])
   })
   it("reports every multi-input function when there are no suites", () => {
-    baseline("main", api)
+    getBaseline("main", api)
     const scan = scanCoverage(dir)
     expect(scan.state).toBe("checked")
     expect(scan.functions).toBe(1)
     expect(scan.findings.map((f: { kind: string }) => f.kind)).toEqual(["unbenchmarked"])
   })
   it("reads what each suite covers, and what it leaves out", () => {
-    baseline("main", api)
+    getBaseline("main", api)
     put("benchmarks/one/results.json", {
       analysis: {
         coverage: { benchmarks: [{ id: "load", covers: { load: { a: "swept", b: "swept" } } }] },
@@ -819,9 +921,9 @@ describe("scanCoverage", () => {
     expect(scan.findings).toEqual([expect.objectContaining({ kind: "stale", function: "other" })])
   })
   it("reads the functions a public object holds from the entry point's declarations", () => {
-    baseline(
+    getBaseline(
       "main",
-      pkg({
+      getPkg({
         kind: "Variable",
         name: "validators",
         releaseTag: "Public",
@@ -852,25 +954,218 @@ describe("scanCoverage", () => {
     ])
   })
   it("names the suites whose results do not say what they cover", () => {
-    baseline("main", api)
+    getBaseline("main", api)
     put("benchmarks/old/results.json", { analysis: {} })
     put("benchmarks/new/results.json", { analysis: { coverage: { benchmarks: [] } } })
     const scan = scanCoverage(dir)
     expect(scan).toMatchObject({ state: "no-coverage", stale: ["old"], findings: [] })
   })
+  it("reads a suite with no results yet from its own declaration", () => {
+    getBaseline("main", api)
+    const suite = path.join(dir, "benchmarks", "first", "suite.mjs")
+    mkdirSync(path.dirname(suite), { recursive: true })
+    writeFileSync(
+      suite,
+      'export default { functions: [{ id: "load", covers: { load: { a: "swept", b: "swept" } } }, { id: "plain" }], notBenchmarked: { other: "x" } }\n',
+    )
+    const scan = scanCoverage(dir)
+    expect(scan.suites).toEqual(["first"])
+    expect(scan.findings).toEqual([expect.objectContaining({ kind: "stale", function: "other" })])
+  })
+  it("reports a suite with no results that cannot be loaded, naming the error", () => {
+    getBaseline("main", api)
+    const suite = path.join(dir, "benchmarks", "broken", "suite.mjs")
+    mkdirSync(path.dirname(suite), { recursive: true })
+    writeFileSync(suite, 'throw new TypeError("no such export")\n')
+    const [first, ...rest] = scanCoverage(dir).findings
+    expect(first).toEqual({
+      kind: "unloadable",
+      function: "broken",
+      message:
+        "The suite `benchmarks/broken/suite.mjs` has no results yet and could not be loaded to read what it covers: TypeError: no such export",
+    })
+    expect(rest.map((f: { kind: string }) => f.kind)).toEqual(["unbenchmarked"])
+  })
+  it("joins the lines of a load error that ends its lines the Windows way", () => {
+    getBaseline("main", api)
+    const suite = path.join(dir, "benchmarks", "broken", "suite.mjs")
+    mkdirSync(path.dirname(suite), { recursive: true })
+    writeFileSync(suite, 'throw new Error("two problems:\\r\\n- one\\r\\n- two\\r\\nend")\n')
+    expect(scanCoverage(dir).findings[0]).toMatchObject({
+      message: expect.stringMatching(/read what it covers: Error: two problems: - one - two$/u),
+    })
+  })
+  const COVERED = {
+    analysis: {
+      coverage: { benchmarks: [{ id: "load", covers: { load: { a: "swept", b: "swept" } } }] },
+    },
+  }
+  it("reports a suite that cannot be loaded even when it has results, and never reads the results in its place", () => {
+    getBaseline("main", api)
+    put("benchmarks/s/results.json", COVERED)
+    writeFileSync(path.join(dir, "benchmarks", "s", "suite.mjs"), 'throw new Error("not read")\n')
+    mkdirSync(path.join(dir, "benchmarks", "notes"), { recursive: true })
+    const scan = scanCoverage(dir)
+    expect(scan.state).toBe("checked")
+    expect(scan.suites).toEqual(["s"])
+    expect(scan.findings).toEqual([
+      {
+        kind: "unloadable",
+        function: "s",
+        message:
+          "The suite `benchmarks/s/suite.mjs` could not be loaded, so what it covers is unknown; its committed results are not read in its place: Error: not read",
+      },
+      // The results cover `load`; they were not read, so `load` is a gap.
+      expect.objectContaining({ kind: "unbenchmarked", function: "load" }),
+    ])
+  })
+  it("reads the results of a suite folder that has results and no suite.mjs", () => {
+    getBaseline("main", api)
+    put("benchmarks/s/results.json", COVERED)
+    expect(scanCoverage(dir)).toMatchObject({ state: "checked", suites: ["s"], findings: [] })
+  })
+  // A suite written the way a package writes one, through the kit's defineSuite, with one sentence of `words` words.
+  const writeKitSuite = (suite: string, words: number) => {
+    const kit = pathToFileURL(path.join(ROOT, "scripts", "benchmark", "kit", "index.mjs")).href
+    const why = `${Array.from({ length: words - 1 }, () => "word").join(" ")} end.`
+    const reason = "A sufficiently long and honest explanation."
+    const swept = { name: "items", how: "swept", description: "The tier axis." }
+    const file = path.join(dir, "benchmarks", suite, "suite.mjs")
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      [
+        `import { defineSuite } from ${JSON.stringify(kit)}`,
+        `const reason = ${JSON.stringify(reason)}`,
+        `const swept = ${JSON.stringify(swept)}`,
+        "export default defineSuite({",
+        '  package: { name: "demo" },',
+        '  workload: { unit: "item", description: "One item processed per unit of n." },',
+        "  endToEnd: {",
+        "    purpose: reason,",
+        "    baseline: { description: reason, setup: (n) => n, run: (n) => n },",
+        "    withPackage: { description: reason, setup: (n) => n, run: (n) => n },",
+        "    variables: [swept],",
+        "  },",
+        "  functions: [{",
+        `    id: "sum", why: ${JSON.stringify(why)}, poorPerformanceMeans: reason, expectedComplexity: "linear",`,
+        "    complexityReason: reason, variables: [swept],",
+        '    inEndToEnd: { callsPerOperation: 1, description: "Called once per operation." },',
+        "    setup: (n) => n, run: (n) => n,",
+        "  }],",
+        "})",
+        "",
+      ].join("\n"),
+    )
+  }
+  it("reports a suite that defineSuite refuses for a sentence over 25 words, though committed results exist", () => {
+    getBaseline("main", api)
+    put("benchmarks/s/results.json", COVERED)
+    writeKitSuite("s", 25)
+    expect(scanCoverage(dir).findings.map((f: { kind: string }) => f.kind)).not.toContain(
+      "unloadable",
+    )
+    writeKitSuite("s", 26)
+    const [first] = scanCoverage(dir).findings as {
+      kind: string
+      function: string
+      message: string
+    }[]
+    expect(first?.kind).toBe("unloadable")
+    expect(first?.function).toBe("s")
+    expect(first?.message).toMatch(/SuiteDefinitionError: .*sentence of 26 words/u)
+  })
+  it("reports an unloadable suite in a package with no API, and in one whose results must be re-rendered", () => {
+    mkdirSync(path.join(dir, "benchmarks", "s"), { recursive: true })
+    writeFileSync(path.join(dir, "benchmarks", "s", "suite.mjs"), 'throw new Error("broken")\n')
+    expect(scanCoverage(dir)).toEqual({
+      state: "no-api",
+      suites: ["s"],
+      functions: 0,
+      findings: [
+        {
+          kind: "unloadable",
+          function: "s",
+          message:
+            "The suite `benchmarks/s/suite.mjs` has no results yet and could not be loaded to read what it covers: Error: broken",
+        },
+      ],
+      stale: [],
+    })
+    getBaseline("main", api)
+    put("benchmarks/old/results.json", { analysis: {} })
+    expect(scanCoverage(dir)).toMatchObject({
+      state: "no-coverage",
+      stale: ["old"],
+      findings: [expect.objectContaining({ kind: "unloadable", function: "s" })],
+    })
+  })
+  it("prefers a suite's declaration to results measured before it was edited", () => {
+    getBaseline("main", api)
+    // The committed results predate the benchmark's `b` entry; the suite declares it.
+    put("benchmarks/s/results.json", {
+      analysis: { coverage: { benchmarks: [{ id: "load", covers: { load: { a: "swept" } } }] } },
+    })
+    writeFileSync(
+      path.join(dir, "benchmarks", "s", "suite.mjs"),
+      'export default { functions: [{ id: "load", covers: { load: { a: "swept", b: "fixed: one value is enough" } } }] }\n',
+    )
+    expect(scanCoverage(dir)).toMatchObject({ state: "checked", suites: ["s"], findings: [] })
+    // And a suite that drops a benchmark is judged without it, whatever the results still say.
+    writeFileSync(
+      path.join(dir, "benchmarks", "s", "suite.mjs"),
+      "export default { functions: [] }\n",
+    )
+    expect(scanCoverage(dir).findings.map((f: { kind: string }) => f.kind)).toEqual([
+      "unbenchmarked",
+    ])
+  })
+  it("loads the package a suite imports by name from the working tree, never a stale installed copy", () => {
+    getBaseline("main", api)
+    put("package.json", { name: "pkg", type: "module", exports: { "./covers": "./covers.mjs" } })
+    writeFileSync(
+      path.join(dir, "covers.mjs"),
+      'export const covers = { load: { a: "swept", b: "swept" } }\n',
+    )
+    // An older release installed at the root: it has no `./covers` export, so loading it would fail.
+    put("node_modules/pkg/package.json", { name: "pkg", type: "module", exports: {} })
+    const suite = path.join(dir, "benchmarks", "s", "suite.mjs")
+    mkdirSync(path.dirname(suite), { recursive: true })
+    writeFileSync(
+      suite,
+      'import { covers } from "pkg/covers"\nexport default { functions: [{ id: "load", covers }] }\n',
+    )
+    expect(scanCoverage(dir)).toMatchObject({ state: "checked", suites: ["s"], findings: [] })
+  })
+  it("reads the package name only from a package.json that has one", () => {
+    expect(getPackageName('{"name":"pkg"}')).toBe("pkg")
+    expect(getPackageName('{"name":7}')).toBe("")
+    expect(getPackageName("{}")).toBe("")
+    expect(getPackageName("null")).toBe("")
+    expect(getPackageName("not json")).toBe("")
+  })
+  it("reads a declaration even when the results predate coverage", () => {
+    getBaseline("main", api)
+    put("benchmarks/s/results.json", { analysis: {} })
+    writeFileSync(
+      path.join(dir, "benchmarks", "s", "suite.mjs"),
+      'export default { functions: [{ id: "load", covers: { load: { a: "swept", b: "swept" } } }] }\n',
+    )
+    expect(scanCoverage(dir)).toMatchObject({ state: "checked", stale: [], findings: [] })
+  })
   it("tolerates results with no analysis at all", () => {
-    baseline("main", api)
+    getBaseline("main", api)
     put("benchmarks/bare/results.json", {})
     put("benchmarks/null/results.json", null)
     expect(scanCoverage(dir)).toMatchObject({ state: "no-coverage", stale: ["bare", "null"] })
   })
 })
 
-describe("benchmarkCoverageCheck (policy)", () => {
+describe("createBenchmarkCoverageCheck (policy)", () => {
   const judge = (value: unknown) =>
-    benchmarkCoverageCheck().policy(makeContext(makeJsonResult(value)))
+    createBenchmarkCoverageCheck().policy(makeContext(makeJsonResult(value)))
   it("runs the bundled script and asks for JSON", () => {
-    const check = benchmarkCoverageCheck()
+    const check = createBenchmarkCoverageCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-benchmark-coverage\.mjs$/)
@@ -878,7 +1173,7 @@ describe("benchmarkCoverageCheck (policy)", () => {
   })
   // Built while the file is collected, as test/parts.test.ts does: calling it inside a test would cover every
   // line of the standard here, and only this one line is asserted.
-  const wired = standardChecks().BenchmarkCoverage
+  const wired = createStandardChecks({}).BenchmarkCoverage
   it("runs after ApiContract, which writes the current API it reads", () => {
     expect(wired.dependsOn).toEqual(["ApiContract"])
   })
@@ -888,6 +1183,45 @@ describe("benchmarkCoverageCheck (policy)", () => {
       rationale:
         "BenchmarkCoverage: this package has no API under `.repo-contract/api-contract/`, so it has no public functions to cover.",
     })
+  })
+  it("fails a package with no API when a suite cannot be loaded", async () => {
+    const unloadable = {
+      kind: "unloadable",
+      message: "The suite `benchmarks/s/suite.mjs` could not be loaded: x",
+    }
+    expect(await judge({ ok: true, state: "no-api", findings: [unloadable] })).toEqual({
+      outcome: "fail",
+      rationale:
+        "BenchmarkCoverage: 1 benchmark suite(s) could not be loaded. Fix each so `node --input-type=module -e 'await import(\"./benchmarks/<name>/suite.mjs\")'` loads it:\n- The suite `benchmarks/s/suite.mjs` could not be loaded: x",
+    })
+  })
+  it("passes a package with no API whatever other finding is reported", async () => {
+    const finding = { kind: "uncovered", message: "one" }
+    expect((await judge({ ok: true, state: "no-api", findings: [finding] })).outcome).toBe("pass")
+  })
+  it("counts a suite that cannot be loaded among the gaps once there are functions to cover", async () => {
+    const finding = { kind: "unloadable", message: "one" }
+    const { outcome, rationale } = await judge({ ok: true, state: "checked", findings: [finding] })
+    expect(outcome).toBe("fail")
+    expect(rationale).toMatch(/^BenchmarkCoverage: 1 gap\(s\) between/u)
+  })
+  it("passes a checked package whose report lists no findings", async () => {
+    const value = { ok: true, state: "checked", functions: 1, suites: ["a"] }
+    expect((await judge(value)).outcome).toBe("pass")
+  })
+  it("fails with the unloadable suites and the suites to re-render together", async () => {
+    const unloadable = { kind: "unloadable", message: "one" }
+    const result = await judge({
+      ok: true,
+      state: "no-coverage",
+      stale: ["a"],
+      findings: [unloadable],
+    })
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale.split("\n").slice(1)).toEqual([
+      "- one",
+      "- benchmarks/a/results.json does not say what it covers: re-render it with `benchmark --render`",
+    ])
   })
   it("fails, naming the suites to re-render", async () => {
     expect(await judge({ ok: true, state: "no-coverage", stale: ["a", "b"] })).toEqual({
@@ -906,7 +1240,7 @@ describe("benchmarkCoverageCheck (policy)", () => {
     ).toEqual({
       outcome: "fail",
       rationale:
-        "BenchmarkCoverage: 2 gap(s) between the public functions that take several inputs and the benchmarks that cover them:\n- one\n- two",
+        "BenchmarkCoverage: 2 gap(s) between the public functions that take several inputs and the benchmarks that cover them. Add a benchmark for each, or record why it is not covered:\n- one\n- two",
     })
   })
   it("passes when everything is covered", async () => {
@@ -919,9 +1253,13 @@ describe("benchmarkCoverageCheck (policy)", () => {
     })
   })
   it("fails closed on output that is not the envelope or a run that did not finish", async () => {
-    const bad = await benchmarkCoverageCheck().policy(makeContext(makeResult({ stdout: "oops" })))
-    expect(bad.rationale).toBe("BenchmarkCoverage: output could not be parsed as JSON.\noops")
-    const stuck = await benchmarkCoverageCheck().policy(
+    const bad = await createBenchmarkCoverageCheck().policy(
+      makeContext(makeResult({ stdout: "oops" })),
+    )
+    expect(bad.rationale).toBe(
+      "BenchmarkCoverage: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
+    const stuck = await createBenchmarkCoverageCheck().policy(
       makeContext(makeResult({ status: "timed_out" })),
     )
     expect(stuck.rationale).toBe(

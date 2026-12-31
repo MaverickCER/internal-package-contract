@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Builds a static `docs/benchmarks/index.html` from one or more benchmark history files. It draws one line
 // chart per group, tiers as series, each annotated with the group's current growth class
 // (classify-complexity.mjs). A package runs it from its own `docs:benchmarks` script on deploy; the page is
@@ -17,15 +19,22 @@
 import { readFileSync } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 import { classifyGroup } from "./classify-complexity.mjs"
 import { DEFAULT_GATES } from "./gates.mjs"
+import { getPolicyTags } from "../page-policy.mjs"
 import { readJson } from "./lib/results.mjs"
-import { describeProvenance, groupKind, isDerivedGroup, packageCostRows } from "./page-sections.mjs"
+import {
+  describeProvenance,
+  groupKind,
+  getIsDerivedGroup,
+  getPackageCostRows,
+} from "./page-sections.mjs"
+import { writeFileAtomicAsync } from "../write-file-atomic.mjs"
+import { getIsEntryPoint } from "../entry-point.mjs"
 
 // The page's prose lives in one data file. Every package that generates a page then says the same
 // thing, and the wording can be reviewed as text.
-const copy = JSON.parse(readFileSync(new URL("./page-copy.json", import.meta.url), "utf8"))
+const COPY = JSON.parse(readFileSync(new URL("./page-copy.json", import.meta.url), "utf8"))
 
 const DEFAULT_MAX_ENTRIES = 200
 
@@ -59,13 +68,19 @@ export function parseArgs(argv) {
   const args = { histories: [], maxEntries: DEFAULT_MAX_ENTRIES }
   // An iterator, so a flag takes the next argument as its value without any index to advance.
   const items = argv[Symbol.iterator]()
-  const value = () => items.next().value
-  for (const arg of items) {
-    if (arg === "--out") args.out = value()
-    else if (arg === "--history") args.histories.push(value())
-    else if (arg === "--max-entries") args.maxEntries = Number(value())
-    else if (arg === "--readme") args.readme = value()
-    else if (arg === "--repo") args.repo = value()
+  let arg
+  // A flag with nothing after it is named in `missing`, not read as a value of `undefined`.
+  const getValue = () => {
+    const next = items.next()
+    if (next.done === true) args.missing ??= arg
+    return next.value
+  }
+  for (arg of items) {
+    if (arg === "--out") args.out = getValue()
+    else if (arg === "--history") args.histories.push(getValue())
+    else if (arg === "--max-entries") args.maxEntries = Number(getValue())
+    else if (arg === "--readme") args.readme = getValue()
+    else if (arg === "--repo") args.repo = getValue()
     else if (arg === "--help" || arg === "-h") args.help = true
   }
   return args
@@ -74,7 +89,9 @@ export function parseArgs(argv) {
 function parseHistorySpec(spec) {
   const [label, historyPath] = spec.split("|")
   if (!label || !historyPath) {
-    throw new Error(`--history must be "label|path/to/history.json"; got: ${spec}`)
+    throw new Error(
+      `--history must be "label|path/to/history.json"; got: ${spec}. Pass it in that form.`,
+    )
   }
   return { label, historyPath }
 }
@@ -125,7 +142,7 @@ function buildGroupData(group, entries, tierOrder) {
 
   // A group is only discovered from an entry that measured it, so there is always one.
   // A derived group (the overhead) is a difference of two noisy medians, so it is not given a class.
-  if (isDerivedGroup(group)) {
+  if (getIsDerivedGroup(group)) {
     return { group, series, complexityClass: null, exponent: null, points: 0, reason: "derived" }
   }
   const latest = entries.findLast((entry) => entry.measurements?.[group])
@@ -133,7 +150,7 @@ function buildGroupData(group, entries, tierOrder) {
 }
 
 /** The version of the package an entry was measured at: the first recorded version that is not the suite's own. */
-function entryVersion(entry) {
+function getEntryVersion(entry) {
   for (const [key, value] of Object.entries(entry.versions ?? {})) {
     if (key !== "benchmarkSuiteVersion" && typeof value === "string") return value
   }
@@ -161,7 +178,7 @@ export async function buildPageModel({ histories, maxEntries, readme, repo }) {
         timestamp: e.timestamp ?? null,
         commit: typeof e.gitCommit === "string" ? e.gitCommit : null,
         pullRequest: Number.isInteger(e.pullRequest) ? e.pullRequest : null,
-        version: entryVersion(e),
+        version: getEntryVersion(e),
         runner: typeof e.runner === "string" ? e.runner : null,
         cpuModel: typeof e.cpuModel === "string" ? e.cpuModel : null,
       })),
@@ -176,7 +193,7 @@ export async function buildPageModel({ histories, maxEntries, readme, repo }) {
     const costRows =
       costIndex === -1
         ? []
-        : packageCostRows(
+        : getPackageCostRows(
             entries[costIndex].measurements,
             tierOrder,
             DEFAULT_GATES.noiseFloorBaselineMs,
@@ -193,13 +210,26 @@ export async function buildPageModel({ histories, maxEntries, readme, repo }) {
   }
 }
 
-/** Escapes text for use in HTML element content or a double-quoted attribute. */
+/** Escapes text for use in HTML element content or a quoted attribute: the five characters that HTML gives meaning. */
 export function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+}
+
+/**
+ * Whether a URL may be a link on the page: an https URL, or a relative one with no scheme. Any other scheme, such as
+ * `javascript:`, and a protocol-relative `//host` are refused, so the page links to nothing it did not mean to.
+ * @param {unknown} url
+ * @returns {url is string}
+ */
+export function getIsLinkable(url) {
+  if (typeof url !== "string" || url === "") return false
+  if (/^https:\/\//iu.test(url)) return true
+  return !url.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/iu.test(url)
 }
 
 /** @param {number} ms @returns {string} */
@@ -210,7 +240,7 @@ export function formatMs(ms) {
 }
 
 /** @param {string | null} iso @returns {string} the date part, or an en dash. */
-function dateOf(iso) {
+function getDateOf(iso) {
   return iso ? String(iso).slice(0, 10) : "–"
 }
 
@@ -220,7 +250,7 @@ function dateOf(iso) {
  * @param {number} index
  */
 function runLabel(run, index) {
-  return `${run.version ? `v${run.version}` : `run ${String(index + 1)}`}, ${dateOf(run.timestamp)}`
+  return `${run.version ? `v${run.version}` : `run ${String(index + 1)}`}, ${getDateOf(run.timestamp)}`
 }
 
 /**
@@ -273,8 +303,8 @@ export function renderChartSvg(group, tierOrder, tierColorIndex, runs, idPrefix)
   const plotH = HEIGHT - PAD.top - PAD.bottom
   const maxIndex = Math.max(...allPoints.map((p) => p.index))
   const maxY = Math.max(...allPoints.map((p) => p.medianMs)) * 1.08 || 1
-  const x = (i) => PAD.left + (maxIndex === 0 ? plotW / 2 : (i / maxIndex) * plotW)
-  const y = (v) => PAD.top + plotH - (v / maxY) * plotH
+  const getX = (i) => PAD.left + (maxIndex === 0 ? plotW / 2 : (i / maxIndex) * plotW)
+  const getY = (v) => PAD.top + plotH - (v / maxY) * plotH
 
   const parts = [
     `<svg class="chart" role="img" aria-labelledby="${idPrefix}-t ${idPrefix}-d" viewBox="0 0 ${String(WIDTH)} ${String(HEIGHT)}">`,
@@ -311,7 +341,10 @@ export function renderChartSvg(group, tierOrder, tierColorIndex, runs, idPrefix)
     const slot = tierColorIndex[tier] ?? 0
     for (const segment of segments) {
       const d = segment
-        .map((p, i) => `${i === 0 ? "M" : "L"}${x(p.index).toFixed(1)} ${y(p.medianMs).toFixed(1)}`)
+        .map(
+          (p, i) =>
+            `${i === 0 ? "M" : "L"}${getX(p.index).toFixed(1)} ${getY(p.medianMs).toFixed(1)}`,
+        )
         .join(" ")
       parts.push(
         `<path class="series-line s${String(slot + 1)}" d="${d}" stroke-dasharray="${DASHES[slot % DASHES.length]}"/>`,
@@ -322,15 +355,15 @@ export function renderChartSvg(group, tierOrder, tierColorIndex, runs, idPrefix)
     used.push({ tier, slot, end })
   }
   // Direct labels at the end of each line, nudged apart when two ends are close.
-  used.sort((a, b) => y(a.end.medianMs) - y(b.end.medianMs))
+  used.sort((a, b) => getY(a.end.medianMs) - getY(b.end.medianMs))
   let lastLabelY = -Infinity
   for (const { tier, slot, end } of used) {
-    const cy = y(end.medianMs)
+    const cy = getY(end.medianMs)
     const labelY = Math.max(cy + 3, lastLabelY + 10)
     lastLabelY = labelY
     parts.push(
-      `<circle class="series-dot s${String(slot + 1)}" cx="${x(end.index).toFixed(1)}" cy="${cy.toFixed(1)}" r="3.5"/>`,
-      `<text class="series-label" x="${(x(end.index) + 7).toFixed(1)}" y="${labelY.toFixed(1)}">${escapeHtml(tier)}</text>`,
+      `<circle class="series-dot s${String(slot + 1)}" cx="${getX(end.index).toFixed(1)}" cy="${cy.toFixed(1)}" r="3.5"/>`,
+      `<text class="series-label" x="${(getX(end.index) + 7).toFixed(1)}" y="${labelY.toFixed(1)}">${escapeHtml(tier)}</text>`,
     )
   }
   parts.push("</svg>")
@@ -366,13 +399,13 @@ function renderList(items) {
 
 /** The page's statement of purpose: why the benchmarks exist, what they show and what they do not. */
 function renderPurpose() {
-  const { purpose } = copy
+  const { purpose } = COPY
   return `<section class="purpose" aria-labelledby="purpose-h"><h2 id="purpose-h">${escapeHtml(purpose.heading)}</h2>${purpose.why.map((text) => `<p>${escapeHtml(text)}</p>`).join("")}<h3>${escapeHtml(purpose.shows.heading)}</h3>${renderList(purpose.shows.items)}<h3>${escapeHtml(purpose.doesNotShow.heading)}</h3>${renderList(purpose.doesNotShow.items)}</section>`
 }
 
 /** How to read the results, with the qualifications a careful reader needs. */
 function renderInterpretation() {
-  return `<section class="methodology" aria-labelledby="interpretation-h"><h2 id="interpretation-h">${escapeHtml(copy.interpretation.heading)}</h2>${renderList(copy.interpretation.items)}</section>`
+  return `<section class="methodology" aria-labelledby="interpretation-h"><h2 id="interpretation-h">${escapeHtml(COPY.interpretation.heading)}</h2>${renderList(COPY.interpretation.items)}</section>`
 }
 
 /**
@@ -383,7 +416,7 @@ function renderInterpretation() {
  */
 function renderPackageCost(cost, id) {
   if (!cost) return ""
-  const { packageCost } = copy
+  const { packageCost } = COPY
   const c = packageCost.columns
   const head = [c.size, c.baseline, c.withPackage, c.added, c.relative]
     .map((label) => `<th scope="col">${escapeHtml(label)}</th>`)
@@ -395,7 +428,7 @@ function renderPackageCost(cost, id) {
     )
     .join("")
   const commit = cost.run.commit ? `, commit ${cost.run.commit.slice(0, 7)}` : ""
-  return `<section class="package-cost" aria-labelledby="${id}"><h3 id="${id}">${escapeHtml(packageCost.heading)}</h3><p>${escapeHtml(packageCost.intro)}</p><p>${escapeHtml(packageCost.formula)}</p><p>${escapeHtml(packageCost.noise)}</p><table><caption>Latest run measuring both: ${escapeHtml(dateOf(cost.run.timestamp))}${escapeHtml(commit)}</caption><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></section>`
+  return `<section class="package-cost" aria-labelledby="${id}"><h3 id="${id}">${escapeHtml(packageCost.heading)}</h3><p>${escapeHtml(packageCost.intro)}</p><p>${escapeHtml(packageCost.formula)}</p><p>${escapeHtml(packageCost.noise)}</p><table><caption>Latest run measuring both: ${escapeHtml(getDateOf(cost.run.timestamp))}${escapeHtml(commit)}</caption><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></section>`
 }
 
 /**
@@ -404,20 +437,25 @@ function renderPackageCost(cost, id) {
  * @param {object} group
  * @param {string[]} tierOrder
  * @param {object[]} runs
- * @param {string | undefined} repoUrl - a GitHub repository URL, to link commits and pull requests.
+ * @param {string | undefined} repoUrl - a GitHub repository URL, to link commits and pull requests. Only an
+ *   `https:` URL is linked.
  * @returns {string}
  */
 export function renderDataTable(group, tierOrder, runs, repoUrl) {
   const tiers = tierOrder.filter((tier) => group.series.some((s) => s.tier === tier))
+  // Only an https repository is linked; each segment from the history file is URL-encoded, then the whole link escaped.
+  const linkable = typeof repoUrl === "string" && repoUrl.startsWith("https://")
   const link = (text, href) =>
-    repoUrl ? `<a href="${escapeHtml(repoUrl)}${href}">${escapeHtml(text)}</a>` : escapeHtml(text)
+    linkable
+      ? `<a href="${escapeHtml(`${String(repoUrl)}${href}`)}">${escapeHtml(text)}</a>`
+      : escapeHtml(text)
   const head = `<tr><th scope="col">Run</th><th scope="col">Date</th><th scope="col">Version</th><th scope="col">Commit</th><th scope="col">PR</th>${tiers.map((t) => `<th scope="col">${escapeHtml(t)} (median)</th>`).join("")}</tr>`
   const rows = runs.map((run, index) => {
     const cells = tiers.map((tier) => {
       const point = group.series.find((s) => s.tier === tier).points[index]
       return `<td>${point ? escapeHtml(formatMedian(point)) : "–"}</td>`
     })
-    return `<tr><th scope="row">${String(index + 1)}</th><td>${escapeHtml(dateOf(run.timestamp))}</td><td>${run.version ? escapeHtml(run.version) : "–"}</td><td>${run.commit ? link(run.commit.slice(0, 7), `/commit/${run.commit}`) : "–"}</td><td>${run.pullRequest ? link(`#${String(run.pullRequest)}`, `/pull/${String(run.pullRequest)}`) : "–"}</td>${cells.join("")}</tr>`
+    return `<tr><th scope="row">${String(index + 1)}</th><td>${escapeHtml(getDateOf(run.timestamp))}</td><td>${run.version ? escapeHtml(run.version) : "–"}</td><td>${run.commit ? link(run.commit.slice(0, 7), `/commit/${encodeURIComponent(run.commit)}`) : "–"}</td><td>${run.pullRequest ? link(`#${String(run.pullRequest)}`, `/pull/${encodeURIComponent(String(run.pullRequest))}`) : "–"}</td>${cells.join("")}</tr>`
   })
   return `<details class="data"><summary>Data table for ${escapeHtml(group.group)}</summary><table><caption>${escapeHtml(group.group)}: median time per recorded run</caption><thead>${head}</thead><tbody>${rows.join("")}</tbody></table></details>`
 }
@@ -425,18 +463,18 @@ export function renderDataTable(group, tierOrder, runs, repoUrl) {
 /** @param {string} name @returns {string} the group's definition as a paragraph, or nothing for an unknown kind. */
 function groupDefinition(name) {
   const kind = groupKind(name)
-  return kind ? `<p class="kind">${escapeHtml(copy.groups[kind])}</p>` : ""
+  return kind ? `<p class="kind">${escapeHtml(COPY.groups[kind])}</p>` : ""
 }
 
-function badgeText(g) {
+function getBadgeText(g) {
   if (g.complexityClass) {
     const fit = typeof g.rSquared === "number" ? ` (R² ${g.rSquared.toFixed(2)})` : ""
     return `Inferred complexity: ${g.complexityClass}${fit}`
   }
   if (g.reason === "no-size-variation")
     return "Inferred complexity: unavailable (no size variation across tiers)"
-  if (g.reason === "derived") return copy.badges.derived
-  if (g.reason === "poor-fit") return copy.badges.poorFit
+  if (g.reason === "derived") return COPY.badges.derived
+  if (g.reason === "poor-fit") return COPY.badges.poorFit
   return "Inferred complexity: unavailable (fewer than 2 tiers with recorded inputs)"
 }
 
@@ -458,7 +496,7 @@ export function renderHtml(model) {
         .map((group, gi) => {
           const id = `c${String(ci)}g${String(gi)}`
           const chart = renderChartSvg(group, category.tierOrder, tierColorIndex, category.runs, id)
-          return `<article class="chart-card"><h3>${escapeHtml(group.group)}</h3>${groupDefinition(group.group)}<p class="class-badge${group.complexityClass ? "" : " unknown"}">${escapeHtml(badgeText(group))}</p>${chart || '<p class="empty">No data</p>'}${chart ? renderDataTable(group, category.tierOrder, category.runs, model.repoUrl) : ""}</article>`
+          return `<article class="chart-card"><h3>${escapeHtml(group.group)}</h3>${groupDefinition(group.group)}<p class="class-badge${group.complexityClass ? "" : " unknown"}">${escapeHtml(getBadgeText(group))}</p>${chart || '<p class="empty">No data</p>'}${chart ? renderDataTable(group, category.tierOrder, category.runs, model.repoUrl) : ""}</article>`
         })
         .join("")
       return `<section class="category" aria-labelledby="cat${String(ci)}"><h2 id="cat${String(ci)}">${escapeHtml(category.label)}</h2><p class="sub">${String(category.entryCount)} of ${String(category.totalEntryCount)} recorded run(s) shown (most recent ${String(model.maxEntries)} max). ${escapeHtml(category.provenance)} Each chart's data is available as a table beneath it.</p>${renderPackageCost(category.packageCost, `cost${String(ci)}`)}<ul class="legend" aria-label="Series">${legend}</ul><div class="grid">${cards}</div></section>`
@@ -479,13 +517,8 @@ export function renderHtml(model) {
       `  .s${String(i + 1)} { stroke: var(--series-${String(i + 1)}); }\n  .series-dot.s${String(i + 1)} { fill: var(--series-${String(i + 1)}); stroke: var(--surface-1); }`,
   ).join("\n")
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Benchmark history</title>
-<style>
+  // The page's only style is inline, so its policy allows it by hash and nothing else.
+  const css = `
   :root {
     color-scheme: light;
     --surface-1: #fcfcfb;
@@ -571,13 +604,22 @@ ${seriesRules}
     .axis-label, .series-label { fill: CanvasText; }
     .chart-card, section.methodology, .class-badge { border-color: CanvasText; }
   }
-</style>
+`
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+${getPolicyTags({ styles: [css] })}
+<title>Benchmark history</title>
+<style>${css}</style>
 </head>
 <body>
 <main>
   <h1>Benchmark history</h1>
   <p class="lede">Committed benchmark history, rendered fresh on every deploy. Each chart names the version and date of its first and last run, and every figure is also available as a table that links the commit and pull request it was measured at.</p>
-  ${model.readmeUrl ? `<p class="lede">New here? <a href="${escapeHtml(model.readmeUrl)}">Read this package's benchmarks guide</a> for what is measured, how to read the results, and how they are documented.</p>` : ""}
+  ${getIsLinkable(model.readmeUrl) ? `<p class="lede">New here? <a href="${escapeHtml(model.readmeUrl)}">Read this package's benchmarks guide</a> for what is measured, how to read the results, and how they are documented.</p>` : ""}
 
   ${renderPurpose()}
   ${renderInterpretation()}
@@ -599,6 +641,10 @@ ${body}
  */
 export async function run(argv, io) {
   const args = parseArgs(argv)
+  if (args.missing !== undefined) {
+    io.error(`${args.missing} needs a value after it. Run with --help for the arguments it takes.`)
+    return 1
+  }
   if (args.help || !args.out || args.histories.length === 0) {
     io.error(
       "Usage: node render-page.mjs --out <docs/benchmarks/index.html> --history 'label|path/to/history.json' [--history ...] [--max-entries 200] [--readme <url of the package's benchmarks/README.md>] [--repo <https://github.com/owner/repo, to link commits and pull requests>]",
@@ -612,7 +658,7 @@ export async function run(argv, io) {
   const html = renderHtml(model)
 
   await fs.mkdir(path.dirname(args.out), { recursive: true })
-  await fs.writeFile(args.out, html)
+  await writeFileAtomicAsync(args.out, html)
   io.log(`[render-page] wrote ${args.out} (${model.categories.length} categories)`)
   return 0
 }
@@ -620,8 +666,8 @@ export async function run(argv, io) {
 // The process entry point: three lines that hand argv to `run` (tested in-process) and turn its result
 // into an exit code. Its test spawns the script, which coverage cannot attribute to this file.
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, StringLiteral, ArrowFunction, MethodExpression, ObjectLiteral: process entry point, exercised only by spawning the script
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
-if (isMain) {
+const IS_MAIN = getIsEntryPoint(import.meta.url)
+if (IS_MAIN) {
   run(process.argv.slice(2), { log: console.log, error: console.error })
     .then((code) => {
       process.exitCode = code

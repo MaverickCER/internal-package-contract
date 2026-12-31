@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Build and release helpers that every package used to carry its own copy of. A package runs one from
 // package.json as `internal-package-contract tool <name>`, from its own root. A name that is not a tool prints
 // the list with what each does.
@@ -41,7 +43,7 @@ export const TOOLS = Object.freeze({
 /**
  * @param {readonly string[]} argv - the tool's name, then its own arguments.
  * @param {string} cwd - the package's root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @returns {Promise<number>} the exit code.
  */
 export async function run(argv, cwd, io) {
@@ -51,7 +53,7 @@ export async function run(argv, cwd, io) {
     const known = Object.entries(TOOLS).map(
       ([key, { summary }]) => `  ${key.padEnd(20)} ${summary}`,
     )
-    io.err(
+    io.writeError(
       `[tool] ${name === undefined ? "name a tool" : `unknown tool: ${name}`}. Available:\n${known.join("\n")}\n`,
     )
     return 2

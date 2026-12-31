@@ -19,22 +19,35 @@
  * - `EnvContract`: `ci/env.schema.ts`.
  * - `GitHooks`: a clone that runs the hooks. Not judged in CI.
  * - `GeneratedRegions`: the README's `supported-versions` region against `package.json`.
+ * - `LockfileAgreement`: `package.json` against the root entry of `package-lock.json`.
  *
- * What it leaves out of `standardChecks()`, and why (every omission, so nothing is missing by accident):
- * - `Build`, `Packaging`, `TypeResolution`, `NoMinify`, `DistNoUrls`, `Size`, `PackedConsumer`: this package
- *   has no `dist/`, no build, and is never packed for npm (consumers install it from git).
- * - `ApiContract`, `ApiDocs`, `ApiDocsReport`, `Schema`, `ReadmeExample`: consumers import this package's raw
+ * What it leaves out of `createStandardChecks`, and why (every omission, so nothing is missing by accident):
+ * - `Build`, `NoMinify`, `DistNoUrls`, `BuiltChunks`: this package has no build and no `dist/`; it publishes its
+ *   TypeScript source.
+ * - `Size`: this package runs in Node at development time; no app bundles its code.
+ * - `PackedConsumer`: it imports each export with plain Node, which refuses to strip types under `node_modules`
+ *   (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). This package's `.ts` entries are loaded through `tsx`
+ *   (`bin/contract.mjs`) or a consumer's own TypeScript tooling, and its config exports (`tsconfig.json`,
+ *   `config/markdownlint.jsonc`, the TypeDoc plugins) are read by the tools they configure, not imported.
+ * - `TypeResolution`: `@arethetypeswrong/cli` judges built declaration files. The exports here are TypeScript
+ *   sources and config files, so its findings (CommonJS resolution of an ESM-only package, no types for a JSON or
+ *   ESLint config) describe no import a consumer makes.
+ * - `Packaging`: publint's one finding is `template/package/package.json`, the manifest `init` copies into a new
+ *   package; Node never reads it from here.
+ * - `TypeDocConfig`: this package builds no API site, so it has no `typedoc.json` to check; the bundled
+ *   `config/typedoc.json` it ships is pinned by test/typedoc-config.test.ts.
+ * - `ApiContract`, `ApiDocs`, `ApiDocsReport`, `DocComments`, `Schema`, `ReadmeExample`: consumers import this package's raw
  *   TypeScript by path (`checks/*`, `./benchmark` and the other exports), and there is no build that emits the
- *   declarations API Extractor reads. Those exports are not diffed; README "Stability" says review decides. The
+ *   declarations API Extractor reads. Those exports are not diffed; docs/release.md, "Stability", says review decides. The
  *   CLI surface is what `SurfaceContract` guards.
- * - `ReadmeStructure`, `LandingPage`, `Accessibility`, `ScorecardWorkflow`, `EngineMatrix`,
- *   `BundledDependencies`: for published packages; this one is private (`"private": true`), so each
- *   would pass vacuously.
+ * - `SourceRules`: this package has no `src/`. `eslint.self.config.mjs` holds the same rules for its own folders.
+ * - `ReadmeStructure`: this README keeps a shorter layout (one install, one quick start, what a package gets, links)
+ *   than the ten sections the check asks of a package's README.
+ * - `LandingPage`, `Accessibility`: this repository has no landing page (`docs/site.json`) and builds no docs site.
  * - `PinConsistency`, `ManagedFiles`: judge a consumer's pin of this package and the files it manages there;
  *   this repository is the source of both, not a consumer, so each would pass vacuously.
- * - `BenchmarkCoverage`, `BenchmarkComplexity`, `BenchmarkGuides`: the suites under `benchmarks/` are committed,
- *   but their `results.json` is not (`npm run benchmark` writes it; README, "Benchmarks"), and the guides here are
- *   the canonical copies the check compares consumers against.
+ * - `BenchmarkCoverage`, `BenchmarkComplexity`: the suites under `benchmarks/` are committed, but their
+ *   `results.json` is not (`npm run benchmark` writes it).
  * - `AdoptionMode`, `PromptBlocks`: this package is not adopting its own standard and has no scaffold prompts;
  *   each would pass vacuously.
  * - `CodeRabbit`: the review bot is configured per consumer repository, not here.
@@ -53,70 +66,95 @@
 import crossSpawn, { sync as crossSpawnSync } from "cross-spawn"
 import { defineRepoContract } from "repo-contract"
 import type { CheckDefinitionConfig } from "repo-contract"
-import { format, license, lint, typecheck } from "repo-contract/presets"
-import { ENTRY_SHELLS, NON_RUNTIME, SCOPE_DIRS } from "./scope.mjs"
-import { architecture } from "./checks/architecture.js"
+import { format, lint, typecheck } from "repo-contract/presets"
+import { ENTRY_SHELLS, NON_RUNTIME, SCOPE_DIRS, SCOPE_FILES } from "./scope.mjs"
+import { createArchitectureCheck } from "./checks/architecture.js"
 import { createBranchProtection } from "./checks/branch-protection.js"
-import { commits } from "./checks/commits.js"
-import { coverage } from "./checks/coverage.js"
-import { crap } from "./checks/crap.js"
-import { deadCode } from "./checks/dead-code.js"
-import { duplication } from "./checks/duplication.js"
-import { docsFragments } from "./checks/docs-fragments.js"
-import { proseCheck } from "./checks/prose.js"
-import { docsLinks } from "./checks/docs-links.js"
-import { docsMarkdown } from "./checks/docs-markdown.js"
-import { cleanCheckoutCheck } from "./checks/clean-checkout.js"
-import { codeScanning } from "./checks/code-scanning.js"
-import { envContractCheck } from "./checks/env-contract.js"
-import { generatedRegionsCheck } from "./checks/generated-regions.js"
-import { gitHooksCheck } from "./checks/git-hooks.js"
-import { surfaceContract } from "./checks/surface-contract.js"
-import { gitHygiene } from "./checks/git-hygiene.js"
-import { githubActions } from "./checks/github-actions.js"
-import { mutation } from "./checks/mutation.js"
-import { securityDeps } from "./checks/security-deps.js"
-import { securityDevDeps } from "./checks/security-dev-deps.js"
-import { securitySecrets } from "./checks/security-secrets.js"
-import { securitySocket } from "./checks/security-socket.js"
-import { suppressions } from "./checks/suppressions.js"
-import { tests } from "./checks/tests.js"
+import { createCommitsCheck } from "./checks/commits.js"
+import { COVERAGE_CHECK } from "./checks/coverage.js"
+import { CRAP_CHECK } from "./checks/crap.js"
+import { createDeadCodeCheck } from "./checks/dead-code.js"
+import { DUPLICATION_IGNORE, DUPLICATION_CHECK } from "./checks/duplication.js"
+import { DOCS_FRAGMENTS_CHECK } from "./checks/docs-fragments.js"
+import { createProseCheck } from "./checks/prose.js"
+import { createDocsLinksCheck } from "./checks/docs-links.js"
+import { createDocumentedImportsCheck } from "./checks/documented-imports.js"
+import { createDocsMarkdownCheck } from "./checks/docs-markdown.js"
+import { createCleanCheckoutCheck } from "./checks/clean-checkout.js"
+import { createCodeScanningCheck } from "./checks/code-scanning.js"
+import { createEnvContractCheck } from "./checks/env-contract.js"
+import { createGeneratedRegionsCheck } from "./checks/generated-regions.js"
+import { createGitHooksCheck } from "./checks/git-hooks.js"
+import { createLockfileAgreementCheck } from "./checks/lockfile-agreement.js"
+import { createSurfaceContractCheck } from "./checks/surface-contract.js"
+import { GIT_HYGIENE_CHECK } from "./checks/git-hygiene.js"
+import { createGithubActionsCheck } from "./checks/github-actions.js"
+import { createMutationCheck } from "./checks/mutation.js"
+import { createSecurityDepsCheck } from "./checks/security-deps.js"
+import { createSecurityDevDepsCheck } from "./checks/security-dev-deps.js"
+import { createSecuritySecretsCheck } from "./checks/security-secrets.js"
+import { createSecuritySocketCheck } from "./checks/security-socket.js"
+import { createSiblingRangesCheck } from "./checks/sibling-ranges.js"
+import { createSuppressionsCheck } from "./checks/suppressions.js"
+import { createBehaviorChangesCheck } from "./checks/behavior-changes.js"
+import { createBenchmarkGuidesCheck } from "./checks/benchmark-guides.js"
+import { createBundledDependenciesCheck } from "./checks/bundled-dependencies.js"
+import { createEngineMatrixCheck } from "./checks/engine-matrix.js"
+import { createLicensesCheck } from "./checks/licenses.js"
+import { createScorecardWorkflowCheck } from "./checks/scorecard-workflow.js"
+import { createUpdateFramesCheck } from "./checks/update-frames.js"
+import { createTestsCheck } from "./checks/tests.js"
 
 /** A check's `run` array, which every check here writes as `[tool, "src", ...flags]`; `[tool, ...flags]` is what is left after the scan path. */
-function flagsOf(check: CheckDefinitionConfig): string[] {
+function getFlagsOf(check: CheckDefinitionConfig): string[] {
   return (check.run as readonly string[]).slice(2)
 }
 
+/** `flags` without `flag` and the value after it, wherever the pair sits. */
+function getWithoutFlag(flags: readonly string[], flag: string): string[] {
+  const at = flags.indexOf(flag)
+  return at === -1 ? [...flags] : [...flags.slice(0, at), ...flags.slice(at + 2)]
+}
+
 /** Retargets `crap4ts` from the consumer's `src/` at this repository's own trees, leaving out the entry shells (see scope.mjs). */
-function crapOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
+function getCrapOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
   return {
     ...check,
     run: [
       "crap4ts",
       ...SCOPE_DIRS,
+      ...SCOPE_FILES,
       ...[...NON_RUNTIME, ...ENTRY_SHELLS].flatMap((glob) => ["--ignore", glob]),
-      ...flagsOf(check),
+      ...getFlagsOf(check),
     ],
   }
 }
 
-/** Retargets `jscpd`, which takes the ignore globs as one comma-separated option. */
-function duplicationOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
+/**
+ * Retargets `jscpd`, which takes the ignore globs as one comma-separated option, so the consumer run's own
+ * `--ignore` pair is replaced by one that holds both lists.
+ */
+function getDuplicationOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
   return {
     ...check,
     run: [
       "jscpd",
       ...SCOPE_DIRS,
+      ...SCOPE_FILES,
       "--ignore",
-      [...NON_RUNTIME, ...ENTRY_SHELLS].join(","),
-      ...flagsOf(check),
+      [...DUPLICATION_IGNORE, ...NON_RUNTIME, ...ENTRY_SHELLS].join(","),
+      ...getWithoutFlag(getFlagsOf(check), "--ignore"),
     ],
   }
 }
 
 /** Retargets `depcruise`. */
-function architectureOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
-  return { ...check, run: ["depcruise", ...SCOPE_DIRS, ...flagsOf(check)] }
+function getArchitectureOverScope(check: CheckDefinitionConfig): CheckDefinitionConfig {
+  // eslint.config.mjs imports the lint rules in scripts/eslint/, which nothing else does.
+  return {
+    ...check,
+    run: ["depcruise", ...SCOPE_DIRS, ...SCOPE_FILES, "eslint.config.mjs", ...getFlagsOf(check)],
+  }
 }
 
 export default defineRepoContract({
@@ -124,41 +162,52 @@ export default defineRepoContract({
   env: process.env,
   killProcessTree: crossSpawnSync,
   checks: {
-    Lint: lint(),
+    // This repository's own config adds the type-aware promise rules to the baseline (eslint.self.config.mjs).
+    Lint: { ...lint(), run: ["eslint", "-c", "eslint.self.config.mjs", ".", "--format", "json"] },
     Format: { ...format, run: ["prettier", "--check", "."] },
     Typecheck: { ...typecheck, run: ["tsc", "--noEmit", "-p", "tsconfig.self.json"] },
     // `isolated`: the single heaviest check (Vitest with V8 coverage
     // instrumentation), same reasoning as `contract.ts`'s own `Tests`.
-    Tests: { ...tests(), isolated: true },
-    Architecture: architectureOverScope(architecture()),
-    GithubActions: githubActions,
-    GitHygiene: gitHygiene,
-    CleanCheckout: cleanCheckoutCheck(),
+    Tests: { ...createTestsCheck(), isolated: true },
+    Architecture: getArchitectureOverScope(createArchitectureCheck()),
+    GithubActions: createGithubActionsCheck(process.env),
+    GitHygiene: GIT_HYGIENE_CHECK,
+    CleanCheckout: createCleanCheckoutCheck(),
     BranchProtection: createBranchProtection(),
-    Coverage: { ...coverage, dependsOn: ["Tests"] },
-    Crap: { ...crapOverScope(crap), dependsOn: ["Coverage"] },
-    Duplication: duplicationOverScope(duplication),
-    // The preset reads this repo's `.licensee.json` (OSI-approved plus Blue Oak Gold and a short
-    // allow-list of public-domain or attribution-only licenses its tooling dependencies carry).
-    Licenses: license,
-    DocsMarkdown: docsMarkdown(),
-    DocsLinks: docsLinks,
-    DocsFragments: docsFragments,
-    GeneratedRegions: generatedRegionsCheck(),
-    Prose: proseCheck(),
+    Coverage: { ...COVERAGE_CHECK, dependsOn: ["Tests"] },
+    Crap: { ...getCrapOverScope(CRAP_CHECK), dependsOn: ["Coverage"] },
+    Duplication: getDuplicationOverScope(DUPLICATION_CHECK),
+    // Reads this repo's `.licensee.json` (OSI-approved plus Blue Oak Gold and a short allow-list of
+    // public-domain or attribution-only licenses its tooling dependencies carry).
+    Licenses: createLicensesCheck(),
+    DocsMarkdown: createDocsMarkdownCheck(),
+    DocsLinks: createDocsLinksCheck(process.env),
+    SiblingRanges: createSiblingRangesCheck(process.env),
+    DocsFragments: DOCS_FRAGMENTS_CHECK,
+    DocumentedImports: createDocumentedImportsCheck(),
+    GeneratedRegions: createGeneratedRegionsCheck(),
+    Prose: createProseCheck(),
     // Same reviewed-exceptions filter contract.ts's own SecurityDeps uses (see
     // checks/security-deps.ts): dogfooded here rather than duplicated.
-    SecurityDeps: securityDeps(),
-    SecurityDevDeps: securityDevDeps(),
-    SecuritySecrets: securitySecrets(),
-    SecuritySocket: securitySocket(),
-    Suppressions: suppressions(),
-    DeadCode: deadCode(),
-    Commits: commits(),
-    SurfaceContract: surfaceContract(),
-    CodeScanning: codeScanning(),
-    EnvContract: envContractCheck(),
-    GitHooks: gitHooksCheck(),
-    Mutation: { ...mutation(), isolated: true },
+    SecurityDeps: createSecurityDepsCheck(),
+    SecurityDevDeps: createSecurityDevDepsCheck(),
+    SecuritySecrets: createSecuritySecretsCheck(),
+    SecuritySocket: createSecuritySocketCheck(process.env),
+    // Optional for a consumer; on here, so the update time frames in SECURITY.md hold for what IPC ships.
+    UpdateFrames: createUpdateFramesCheck(),
+    EngineMatrix: createEngineMatrixCheck(),
+    BundledDependencies: createBundledDependenciesCheck(),
+    BenchmarkGuides: createBenchmarkGuidesCheck(),
+    ScorecardWorkflow: createScorecardWorkflowCheck(),
+    Suppressions: createSuppressionsCheck(),
+    DeadCode: createDeadCodeCheck(),
+    Commits: createCommitsCheck(),
+    SurfaceContract: createSurfaceContractCheck(),
+    BehaviorChanges: createBehaviorChangesCheck(),
+    CodeScanning: createCodeScanningCheck(),
+    EnvContract: createEnvContractCheck(),
+    GitHooks: createGitHooksCheck(),
+    LockfileAgreement: createLockfileAgreementCheck(),
+    Mutation: { ...createMutationCheck(process.env), isolated: true },
   },
 })

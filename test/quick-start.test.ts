@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { OPTIONAL_CHECKS, optionalChecks } from "../checks/optional.js"
-import { quickStartCheck } from "../checks/quick-start.js"
-import { COMPLETE_V2, makeContext, makeJsonResult, makeResult, unexcepted } from "./support.js"
+import { OPTIONAL_CHECKS, createOptionalChecks } from "../checks/optional.js"
+import { createQuickStartCheck } from "../checks/quick-start.js"
+import { COMPLETE_V2, makeContext, makeJsonResult, makeResult, getUnexcepted } from "./support.js"
 
 const INSTALL = "npm install --save-dev ../tarball/p-1.0.0.tgz"
 
 /** What `repo-contract quick-start --json` prints when the install is the command that failed. */
-const failedInstall = (output: string) => ({
+const getFailedInstall = (output: string) => ({
   schemaVersion: 1,
   readme: "README.md",
   state: "failed",
@@ -17,20 +17,20 @@ const failedInstall = (output: string) => ({
   output,
 })
 
-const NETWORK_RATIONALE = (output: string) =>
+const getNETWORK_RATIONALE = (output: string) =>
   `the quick start could not reach the network, so it was not judged. README.md's quick start failed at command 1, \`${INSTALL}\`: it exited 1. Its last output:\n  ${output}`
 
-describe("quickStartCheck", () => {
+describe("createQuickStartCheck", () => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "quick-start-"))
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   const judge = (report: unknown) =>
-    quickStartCheck({ cwd: dir }).policy(makeContext(makeJsonResult(report)))
+    createQuickStartCheck({ cwd: dir }).policy(makeContext(makeJsonResult(report)))
 
   it("runs repo-contract's quick-start command on README.md with a five-minute budget", () => {
-    const check = quickStartCheck({ cwd: dir })
+    const check = createQuickStartCheck({ cwd: dir })
     expect(check.run).toEqual([
       "repo-contract",
       "quick-start",
@@ -70,7 +70,7 @@ describe("quickStartCheck", () => {
   })
 
   it("fails a command that broke for a reason other than the network, with its output", async () => {
-    const verdict = await judge(failedInstall("npm error code E404"))
+    const verdict = await judge(getFailedInstall("npm error code E404"))
     expect(verdict).toEqual({
       outcome: "fail",
       rationale: `QuickStart: README.md's quick start failed at command 1, \`${INSTALL}\`: it exited 1. Its last output:\n  npm error code E404`,
@@ -78,7 +78,7 @@ describe("quickStartCheck", () => {
   })
 
   it("fails when repo-contract's quick-start command is not installed", async () => {
-    const verdict = await quickStartCheck({ cwd: dir }).policy(
+    const verdict = await createQuickStartCheck({ cwd: dir }).policy(
       makeContext(
         makeResult({
           status: "spawn_error",
@@ -96,16 +96,16 @@ describe("quickStartCheck", () => {
   it("records a degradation, not a failure, when a command could not reach the network", async () => {
     for (const code of ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT"]) {
       const output = `npm error code ${code}`
-      expect(await judge(failedInstall(output)), code).toEqual({
+      expect(await judge(getFailedInstall(output)), code).toEqual({
         outcome: "warn",
-        rationale: unexcepted("environment:QuickStart:network", NETWORK_RATIONALE(output)),
+        rationale: getUnexcepted("environment:QuickStart:network", getNETWORK_RATIONALE(output)),
       })
     }
   })
 
   it("does not read a code inside a longer word as a network error", async () => {
     for (const output of ["XENOTFOUND", "ENOTFOUNDX"]) {
-      expect((await judge(failedInstall(output))).outcome, output).toBe("fail")
+      expect((await judge(getFailedInstall(output))).outcome, output).toBe("fail")
     }
   })
 
@@ -120,8 +120,8 @@ describe("quickStartCheck", () => {
   })
 
   it("reads the environment registry of the working directory when given none", async () => {
-    const verdict = await quickStartCheck().policy(
-      makeContext(makeJsonResult(failedInstall("npm error code ENOTFOUND"))),
+    const verdict = await createQuickStartCheck().policy(
+      makeContext(makeJsonResult(getFailedInstall("npm error code ENOTFOUND"))),
     )
     expect(verdict.outcome).toBe("warn")
     expect(verdict.rationale).toContain("environment:QuickStart:network")
@@ -144,7 +144,7 @@ describe("quickStartCheck", () => {
         ],
       }),
     )
-    const verdict = await judge(failedInstall("npm error code ENOTFOUND"))
+    const verdict = await judge(getFailedInstall("npm error code ENOTFOUND"))
     expect(verdict.outcome).toBe("warn")
     expect(verdict.rationale).toMatch(
       /^Not evaluated \(accepted by environment:QuickStart:network\)/,
@@ -168,9 +168,9 @@ describe("QuickStart, the optional check", () => {
       path.join(dir, "package.json"),
       JSON.stringify({ "internal-package-contract": { checks: ["QuickStart"] } }),
     )
-    const checks = optionalChecks(dir)
+    const checks = createOptionalChecks(dir)
     expect(Object.keys(checks)).toEqual(["QuickStart"])
     expect(checks["QuickStart"]?.dependsOn).toEqual(["Tests"])
-    expect(checks["QuickStart"]?.run).toEqual(quickStartCheck().run)
+    expect(checks["QuickStart"]?.run).toEqual(createQuickStartCheck().run)
   })
 })

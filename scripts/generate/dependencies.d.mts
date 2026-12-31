@@ -1,4 +1,6 @@
-export function dependencyRegion(
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
+export function getDependencyRegion(
   pkg: {
     name: string
     dependencies?: unknown

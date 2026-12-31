@@ -2,21 +2,28 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   ALWAYS,
   DOCUMENTATION,
   WORKFLOWS,
-  changedFiles,
-  gitIn,
+  getChangedFiles,
+  getGitIn,
   selectChanged,
 } from "../scripts/changed.mjs"
-import { DEFAULT_LOGS, LOG_MODES, parseRunOptions } from "../scripts/contract-options.mjs"
+import {
+  DEFAULT_LOGS,
+  LOG_MODES,
+  OPTION_KEYS,
+  parseFormat,
+  parseRunOptions,
+} from "../scripts/contract-options.mjs"
 import {
   REPO_CONTRACT_LOG_DIRECTORY as LOG_DIRECTORY,
   repoContractLogs,
 } from "repo-contract/helpers"
 import { processTrouble, runContract } from "../scripts/contract-run.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let dir: string
 beforeEach(() => {
@@ -68,7 +75,7 @@ describe("parseRunOptions", () => {
   })
 })
 
-const evidence = (over: Record<string, unknown> = {}) => ({
+const getEvidence = (over: Record<string, unknown> = {}) => ({
   command: "eslint",
   args: [".", "--format", "a b"],
   status: "completed",
@@ -135,7 +142,7 @@ describe("selectChanged", () => {
 
 describe("selectChanged -- what counts as documentation", () => {
   const available = [...ALWAYS, ...DOCUMENTATION, ...WORKFLOWS, "Lint"]
-  const isDoc = (file: string) => selectChanged([file], available).ids !== undefined
+  const getIsDoc = (file: string) => selectChanged([file], available).ids !== undefined
   it("takes markdown and text files, the docs folder, changesets, a LICENSE and CODEOWNERS", () => {
     for (const file of [
       "a.md",
@@ -148,7 +155,7 @@ describe("selectChanged -- what counts as documentation", () => {
       "LICENSE.APACHE",
       "CODEOWNERS",
     ]) {
-      expect(isDoc(file), file).toBe(true)
+      expect(getIsDoc(file), file).toBe(true)
     }
   })
   it("leaves out what only looks like documentation", () => {
@@ -163,7 +170,7 @@ describe("selectChanged -- what counts as documentation", () => {
       "NOTLICENSE",
       "CODEOWNERS.bak",
     ]) {
-      expect(isDoc(file), file).toBe(false)
+      expect(getIsDoc(file), file).toBe(false)
     }
   })
   it("adds the documentation checks for documentation and the workflow checks for a workflow, each only when it changed", () => {
@@ -181,37 +188,40 @@ describe("selectChanged -- what counts as documentation", () => {
   })
 })
 
-describe("gitIn -- the real git", () => {
+describe("getGitIn -- the real git", () => {
   it("returns what git printed, and undefined when it failed", () => {
-    const sh = (...args: string[]) =>
+    const getSh = (...args: string[]) =>
       spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
         cwd: dir,
         encoding: "utf8",
       })
-    sh("init", "-q")
+    getSh("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q")
+    getSh("config", "core.hooksPath", getEmptyHooksPath())
     writeFileSync(path.join(dir, "a.txt"), "x")
-    sh("add", "a.txt")
-    sh("commit", "-q", "-m", "first")
+    getSh("add", "a.txt")
+    getSh("commit", "-q", "-m", "first")
     writeFileSync(path.join(dir, "a.txt"), "y")
     writeFileSync(path.join(dir, "new.txt"), "z")
-    const git = gitIn(dir)
+    const git = getGitIn(dir)
     expect(git(["rev-parse", "--is-inside-work-tree"])).toBe("true\n")
     expect(git(["rev-parse", "--verify", "--quiet", "no-such-ref"])).toBeUndefined()
-    expect(changedFiles(dir)).toEqual(["a.txt", "new.txt"])
+    expect(getChangedFiles(dir)).toEqual(["a.txt", "new.txt"])
   })
 })
 
-describe("changedFiles", () => {
-  const git = (table: Record<string, string | undefined>) => (args: string[]) =>
+describe("getChangedFiles", () => {
+  const getGit = (table: Record<string, string | undefined>) => (args: string[]) =>
     table[args.join(" ")]
   it("is undefined outside a git working tree, or when git cannot say", () => {
-    expect(changedFiles(dir, git({}))).toBeUndefined()
-    expect(changedFiles(dir, git({ "rev-parse --is-inside-work-tree": "false\n" }))).toBeUndefined()
+    expect(getChangedFiles(dir, getGit({}))).toBeUndefined()
+    expect(
+      getChangedFiles(dir, getGit({ "rev-parse --is-inside-work-tree": "false\n" })),
+    ).toBeUndefined()
   })
   it("joins what differs from the upstream branch, what is uncommitted, and what is new, without repeats", () => {
-    const files = changedFiles(
+    const files = getChangedFiles(
       dir,
-      git({
+      getGit({
         "rev-parse --is-inside-work-tree": "true\n",
         "rev-parse --abbrev-ref --symbolic-full-name @{upstream}": "origin/feature\n",
         "rev-parse --verify --quiet origin/feature": "abc\n",
@@ -228,7 +238,7 @@ describe("changedFiles", () => {
       asked.push(args.join(" "))
       return table[args.join(" ")]
     }
-    const files = changedFiles(
+    const files = getChangedFiles(
       dir,
       run({
         "rev-parse --is-inside-work-tree": "true\n",
@@ -242,7 +252,7 @@ describe("changedFiles", () => {
     expect(asked).not.toContain("rev-parse --verify --quiet ")
     asked.length = 0
     expect(
-      changedFiles(
+      getChangedFiles(
         dir,
         run({
           "rev-parse --is-inside-work-tree": "true\n",
@@ -254,7 +264,7 @@ describe("changedFiles", () => {
     expect(asked).not.toContain("rev-parse --verify --quiet undefined")
   })
   it("does not take a missing upstream for a base, and survives a failing diff against the base", () => {
-    const files = changedFiles(
+    const files = getChangedFiles(
       dir,
       (args) =>
         (
@@ -268,7 +278,7 @@ describe("changedFiles", () => {
     )
     expect(files).toEqual(["m.ts"])
     expect(
-      changedFiles(
+      getChangedFiles(
         dir,
         (args) =>
           (
@@ -282,15 +292,17 @@ describe("changedFiles", () => {
   })
   it("treats a git that fails after the first question as having nothing to add, and trims each name", () => {
     expect(
-      changedFiles(
+      getChangedFiles(
         dir,
-        git({
+        getGit({
           "rev-parse --is-inside-work-tree": "true\n",
           "diff --name-only HEAD": "a.ts\r\n  b.ts  \n",
         }),
       ),
     ).toEqual(["a.ts", "b.ts"])
-    expect(changedFiles(dir, git({ "rev-parse --is-inside-work-tree": "true\n" }))).toEqual([])
+    expect(getChangedFiles(dir, getGit({ "rev-parse --is-inside-work-tree": "true\n" }))).toEqual(
+      [],
+    )
   })
   it("falls back to origin/main, then origin/master, when there is no upstream", () => {
     const base = {
@@ -299,9 +311,9 @@ describe("changedFiles", () => {
       "ls-files --others --exclude-standard": "",
     }
     expect(
-      changedFiles(
+      getChangedFiles(
         dir,
-        git({
+        getGit({
           ...base,
           "rev-parse --verify --quiet origin/main": "x",
           "diff --name-only origin/main...HEAD": "m.ts\n",
@@ -309,40 +321,40 @@ describe("changedFiles", () => {
       ),
     ).toEqual(["m.ts"])
     expect(
-      changedFiles(
+      getChangedFiles(
         dir,
-        git({
+        getGit({
           ...base,
           "rev-parse --verify --quiet origin/master": "x",
           "diff --name-only origin/master...HEAD": "n.ts\n",
         }),
       ),
     ).toEqual(["n.ts"])
-    expect(changedFiles(dir, git(base))).toEqual([])
+    expect(getChangedFiles(dir, getGit(base))).toEqual([])
   })
   it("runs real git when no seam is given", () => {
-    expect(changedFiles(dir)).toBeUndefined()
+    expect(getChangedFiles(dir)).toBeUndefined()
   })
 })
 
 // The folder the logs are kept in, written with / as the command says it on every platform.
-const logsShown = LOG_DIRECTORY.split(path.sep).join("/")
+const LOGS_SHOWN = LOG_DIRECTORY.split(path.sep).join("/")
 
 describe("runContract: progress, logs, --changed and --json", () => {
-  const evidenceFor = (ids: string[]) => ({
+  const getEvidenceFor = (ids: string[]) => ({
     version: 1,
     startedAt: "2026-01-01T00:00:00.000Z",
     completedAt: "2026-01-01T00:00:01.000Z",
     durationMs: 1000,
     checks: Object.fromEntries(
-      ids.map((id) => [id, evidence({ durationMs: 1500, stdout: `${id} output` })]),
+      ids.map((id) => [id, getEvidence({ durationMs: 1500, stdout: `${id} output` })]),
     ),
   })
   type Hooks = {
     onEvidence?: (id: string, e: unknown) => void
     onVerdict?: (id: string, r: { outcome: string; rationale: string }) => void
   }
-  const engine =
+  const getEngine =
     (
       outcomes: Record<string, "pass" | "fail">,
       calls: unknown[] = [],
@@ -352,7 +364,7 @@ describe("runContract: progress, logs, --changed and --json", () => {
     async (_config: unknown, options?: Hooks & { checks?: string[] }) => {
       calls.push(options)
       const ids = options?.checks ?? Object.keys(outcomes)
-      const ev = evidenceFor(ids)
+      const ev = getEvidenceFor(ids)
       const checks = Object.fromEntries(
         ids.map((id) => [id, { outcome: outcomes[id], rationale: `${id} said so` }]),
       )
@@ -368,7 +380,7 @@ describe("runContract: progress, logs, --changed and --json", () => {
         verdict: { passed: !ids.some((id) => outcomes[id] === "fail"), checks },
       })
     }
-  const go = async (
+  const getGo = async (
     outcomes: Record<string, "pass" | "fail">,
     over: Record<string, unknown> = {},
     useHooks = true,
@@ -378,7 +390,7 @@ describe("runContract: progress, logs, --changed and --json", () => {
     let notes = ""
     const calls: unknown[] = []
     const result = await runContract({
-      runRepoContract: engine(outcomes, calls, useHooks, probe) as never,
+      runRepoContract: getEngine(outcomes, calls, useHooks, probe) as never,
       config: { checks: Object.fromEntries(Object.keys(outcomes).map((id) => [id, {}])) },
       cwd: dir,
       title: "T",
@@ -395,39 +407,41 @@ describe("runContract: progress, logs, --changed and --json", () => {
   const log = (id: string) => readFileSync(path.join(dir, LOG_DIRECTORY, `${id}.log`), "utf8")
 
   it("prints a line as each check finishes, with how long it took and how many are done", async () => {
-    const { text } = await go({ Lint: "pass", Tests: "fail" })
+    const { text } = await getGo({ Lint: "pass", Tests: "fail" })
     expect(text).toContain("[contract] Lint finished in 1.5s (1 of 2)")
     expect(text).toContain("[contract] Tests finished in 1.5s (2 of 2)")
-    expect((await go({ Lint: "pass" })).notes).toBe("")
-    expect((await go({}, {}, false)).notes).toBe("")
+    expect((await getGo({ Lint: "pass" })).notes).toBe("")
+    expect((await getGo({}, {}, false)).notes).toBe("")
     expect(text.indexOf("Lint finished")).toBeLessThan(text.indexOf("[PASS] Lint"))
   })
   it("says a failure on the console as its verdict arrives, before the report, and not a pass", async () => {
-    const { text } = await go({ Lint: "pass", Tests: "fail" })
+    const { text } = await getGo({ Lint: "pass", Tests: "fail" })
     expect(text).toContain("[contract] FAIL Tests: Tests said so")
     expect(text).not.toContain("[contract] FAIL Lint")
+    const painted = await getGo({ Tests: "fail" }, { env: { FORCE_COLOR: "1" } })
+    expect(painted.text).toContain("[contract] \u001B[31mFAIL\u001B[0m Tests: Tests said so")
     expect(text.indexOf("[contract] FAIL Tests")).toBeLessThan(text.indexOf("[FAIL] Tests"))
   })
   it("names the check once in that early line when the rationale already starts with its id", async () => {
     const run = async (_config: unknown, options?: Hooks) => {
-      options?.onEvidence?.("Tests", evidenceFor(["Tests"]).checks["Tests"])
+      options?.onEvidence?.("Tests", getEvidenceFor(["Tests"]).checks["Tests"])
       options?.onVerdict?.("Tests", { outcome: "fail", rationale: "Tests: broken\nmore" })
       return Promise.resolve({
-        evidence: evidenceFor(["Tests"]),
+        evidence: getEvidenceFor(["Tests"]),
         verdict: {
           passed: false,
           checks: { Tests: { outcome: "fail", rationale: "Tests: broken\nmore" } },
         },
       })
     }
-    const { text } = await go({ Tests: "fail" }, { runRepoContract: run })
+    const { text } = await getGo({ Tests: "fail" }, { runRepoContract: run })
     expect(text).toContain("[contract] FAIL Tests: broken\n")
     expect(text).toContain("[FAIL] Tests: broken\nmore\n")
     expect(text).not.toContain("Tests: Tests:")
   })
   it("writes each log as its evidence arrives and leads it with the verdict as that arrives, before the run ends", async () => {
     const seen: string[] = []
-    await go({ Lint: "pass", Tests: "fail" }, {}, true, async () => {
+    await getGo({ Lint: "pass", Tests: "fail" }, {}, true, async () => {
       await repoContractLogs({ cwd: dir, mode: "failing" }).flush()
       seen.push(log("Tests").split("\n")[0] ?? "")
       seen.push(String(existsSync(path.join(dir, LOG_DIRECTORY, "Lint.log"))))
@@ -435,34 +449,37 @@ describe("runContract: progress, logs, --changed and --json", () => {
     expect(seen).toEqual(["Verdict: FAIL", "false"])
   })
   it("writes a log for what did not pass, led by its verdict, and none for what passed", async () => {
-    const { text } = await go({ Lint: "pass", Tests: "fail" })
+    const { text } = await getGo({ Lint: "pass", Tests: "fail" })
     expect(existsSync(path.join(dir, LOG_DIRECTORY, "Lint.log"))).toBe(false)
     expect(log("Tests").startsWith("Verdict: FAIL\n\nTests said so\n\n=== evidence ===")).toBe(true)
     expect(log("Tests")).toContain("Tests output")
     expect(text).toContain("Logs: ")
   })
   it("writes no log, and complains of none, for a check that never ran because an earlier one failed", async () => {
-    const { text } = await go({ Lint: "fail", SecuritySocket: "pass" }, { argv: ["--logs", "all"] })
+    const { text } = await getGo(
+      { Lint: "fail", SecuritySocket: "pass" },
+      { argv: ["--logs", "all"] },
+    )
     expect(text).not.toContain("could not write a log")
     expect(existsSync(path.join(dir, LOG_DIRECTORY, "SecuritySocket.log"))).toBe(false)
     expect(existsSync(path.join(dir, LOG_DIRECTORY, "Lint.log"))).toBe(true)
   })
   it("says which logs it kept, by what the mode asks for", async () => {
-    const failing = await go({ Lint: "pass", Tests: "fail" })
-    expect(failing.text).toContain(`Logs: ${logsShown}/<Check>.log (checks that did not pass)\n`)
-    const all = await go({ Lint: "pass", Tests: "fail" }, { argv: ["--logs", "all"] })
-    expect(all.text).toContain(`Logs: ${logsShown}/<Check>.log (every check)\n`)
+    const failing = await getGo({ Lint: "pass", Tests: "fail" })
+    expect(failing.text).toContain(`Logs: ${LOGS_SHOWN}/<Check>.log (checks that did not pass)\n`)
+    const all = await getGo({ Lint: "pass", Tests: "fail" }, { argv: ["--logs", "all"] })
+    expect(all.text).toContain(`Logs: ${LOGS_SHOWN}/<Check>.log (every check)\n`)
   })
   it("writes a log for every check with --logs all, and none with --logs off", async () => {
-    await go({ Lint: "pass", Tests: "fail" }, { argv: ["--logs", "all"] })
+    await getGo({ Lint: "pass", Tests: "fail" }, { argv: ["--logs", "all"] })
     expect(log("Lint").startsWith("Verdict: PASS")).toBe(true)
     rmSync(path.join(dir, "reports"), { recursive: true, force: true })
-    const off = await go({ Lint: "pass", Tests: "fail" }, { argv: ["--logs=off"] })
+    const off = await getGo({ Lint: "pass", Tests: "fail" }, { argv: ["--logs=off"] })
     expect(existsSync(path.join(dir, LOG_DIRECTORY))).toBe(false)
     expect(off.text).not.toContain("Logs: ")
   })
   it("still writes the logs when the engine reports nothing as it goes, from what it returns", async () => {
-    const { text, notes } = await go({ Lint: "pass", Tests: "fail" }, {}, false)
+    const { text, notes } = await getGo({ Lint: "pass", Tests: "fail" }, {}, false)
     expect(log("Tests").startsWith("Verdict: FAIL")).toBe(true)
     expect(text).not.toContain("finished in")
     expect(notes).toContain("does not report checks as they finish (it needs 0.11.0 or later)")
@@ -473,19 +490,19 @@ describe("runContract: progress, logs, --changed and --json", () => {
       path.join(dir, ".repo-contract/adoption.json"),
       JSON.stringify({ version: 1, startedAt: "2026-01-01", expiresAt: "2999-01-01", enforce: [] }),
     )
-    await go({ Lint: "fail" })
+    await getGo({ Lint: "fail" })
     expect(log("Lint").startsWith("Verdict: FAIL (advisory)\n\nLint said so")).toBe(true)
   })
   it("reports a log it could not write once, and carries on", async () => {
     mkdirSync(path.join(dir, "reports/contract"), { recursive: true })
     writeFileSync(path.join(dir, "reports/contract/logs"), "a file where the folder should be")
-    const { text, passed } = await go({ Lint: "fail", Tests: "fail" })
+    const { text, passed } = await getGo({ Lint: "fail", Tests: "fail" })
     expect(passed).toBe(false)
     expect(text.match(/could not write a log/g)).toHaveLength(1)
   })
   it("with --changed, runs only the checks the changed files can affect, and says so", async () => {
     const config = { checks: { GitHygiene: {}, DocsLinks: {}, Lint: {} } }
-    const { text, calls } = await go(
+    const { text, calls } = await getGo(
       { GitHygiene: "pass", DocsLinks: "pass", Lint: "pass" },
       { argv: ["--changed"], changed: () => ["README.md"], config },
     )
@@ -496,14 +513,14 @@ describe("runContract: progress, logs, --changed and --json", () => {
   })
   it("with --changed, runs everything when source changed, or when git cannot say", async () => {
     const config = { checks: { GitHygiene: {}, Lint: {} } }
-    const source = await go(
+    const source = await getGo(
       { GitHygiene: "pass", Lint: "pass" },
       { argv: ["--changed"], changed: () => ["src/a.ts"], config },
     )
     expect(source.text).toContain(
       "src/a.ts changed, which can affect any check; running 2 of 2 checks.",
     )
-    const unknown = await go(
+    const unknown = await getGo(
       { GitHygiene: "pass", Lint: "pass" },
       { argv: ["--changed"], changed: () => undefined, config },
     )
@@ -511,22 +528,68 @@ describe("runContract: progress, logs, --changed and --json", () => {
   })
   it("with --changed and --checks, runs only the checks both ask for", async () => {
     const config = { checks: { GitHygiene: {}, DocsLinks: {}, Lint: {} } }
-    const { calls } = await go(
+    const { calls } = await getGo(
       { GitHygiene: "pass", DocsLinks: "pass", Lint: "pass" },
       { argv: ["--changed", "--checks", "DocsLinks,Lint"], changed: () => ["README.md"], config },
     )
     expect((calls[0] as { checks: string[] }).checks).toEqual(["DocsLinks"])
   })
+  it("with --changed and --checks, refuses a filter that leaves no check to run", async () => {
+    const config = { checks: { GitHygiene: {}, DocsLinks: {}, Lint: {} } }
+    await expect(
+      getGo(
+        { GitHygiene: "pass", DocsLinks: "pass", Lint: "pass" },
+        { argv: ["--changed", "--checks", "Lint"], changed: () => ["README.md"], config },
+      ),
+    ).rejects.toMatchObject({
+      usage: true,
+      message:
+        "--changed leaves none of Lint to run: only documentation changed, and none of them is affected. Run without --changed to run them anyway.",
+    })
+  })
+  it("names every check asked for when the --changed filter leaves none of them", async () => {
+    await expect(
+      getGo(
+        { Lint: "pass", Tests: "pass", DocsLinks: "pass" },
+        { argv: ["--changed", "--checks", "Lint,Tests"], changed: () => ["README.md"] },
+      ),
+    ).rejects.toThrow("--changed leaves none of Lint, Tests to run:")
+  })
+  it("waits for the checkout's lock as long as asked, says so on the error stream, and gives the lock back", async () => {
+    const release = vi.fn()
+    const waits: unknown[] = []
+    const lock = (cwd: string, options: { waitMinutes: number; say: (line: string) => void }) => {
+      waits.push([cwd, options.waitMinutes])
+      options.say("waiting for another run\n")
+      return Promise.resolve(release)
+    }
+    const { text, notes } = await getGo({ Lint: "pass" }, { argv: ["--lock-wait", "7"], lock })
+    expect(waits).toEqual([[dir, 7]])
+    expect(notes).toBe("waiting for another run\n")
+    expect(text).not.toContain("waiting for another run")
+    expect(release).toHaveBeenCalledOnce()
+  })
+  it("refuses a --changed filter that leaves nothing before it builds anything", async () => {
+    const config = { checks: { GitHygiene: {}, DocsLinks: {}, Lint: {} } }
+    const prepare = vi.fn()
+    await expect(
+      getGo(
+        { GitHygiene: "pass", DocsLinks: "pass", Lint: "pass" },
+        { argv: ["--changed", "--checks", "Lint"], changed: () => ["README.md"], config, prepare },
+      ),
+    ).rejects.toMatchObject({ usage: true })
+    expect(prepare).not.toHaveBeenCalled()
+  })
   it("with --changed and --checks, still runs the checks asked for when the change affects everything", async () => {
     const config = { checks: { GitHygiene: {}, DocsLinks: {}, Lint: {} } }
-    const { calls } = await go(
+    const { calls } = await getGo(
       { GitHygiene: "pass", DocsLinks: "pass", Lint: "pass" },
       { argv: ["--changed", "--checks", "Lint"], changed: () => ["package.json"], config },
     )
     expect((calls[0] as { checks: string[] }).checks).toEqual(["Lint"])
   })
   it("with --json, prints the report as one JSON document and nothing else", async () => {
-    const { text, passed } = await go({ Lint: "pass", Tests: "fail" }, { argv: ["--json"] })
+    const { text, passed } = await getGo({ Lint: "pass", Tests: "fail" }, { argv: ["--json"] })
     expect(passed).toBe(false)
     const report = JSON.parse(text)
     expect(report.passed).toBe(false)
@@ -536,9 +599,10 @@ describe("runContract: progress, logs, --changed and --json", () => {
     expect(text.endsWith("}\n")).toBe(true)
   })
   it("with --json, hides the progress and the --changed note too, but still sets the exit code", async () => {
-    const { text } = await go(
-      { Lint: "fail" },
-      { argv: ["--json", "--changed"], changed: () => ["README.md"] },
+    const config = { checks: { DocsLinks: {}, Lint: {} } }
+    const { text } = await getGo(
+      { DocsLinks: "fail", Lint: "pass" },
+      { argv: ["--json", "--changed"], changed: () => ["README.md"], config },
     )
     expect(text).not.toContain("[contract]")
     expect(() => JSON.parse(text)).not.toThrow()
@@ -550,5 +614,117 @@ describe("processTrouble", () => {
     expect(processTrouble({ status: "completed", exitCode: 0 })).toBe("")
     expect(processTrouble({ status: "completed", exitCode: 2 })).toBe(" (exit code 2)")
     expect(processTrouble({ status: "timed_out", exitCode: null })).toBe(" (timed_out)")
+  })
+})
+
+describe("the options block in package.json", () => {
+  const getOptions = (value: unknown) =>
+    writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "p", "internal-package-contract": value }),
+    )
+
+  it("accepts every key the standard reads", () => {
+    getOptions(Object.fromEntries(OPTION_KEYS.map((key) => [key, key === "logs" ? "all" : {}])))
+    expect(parseRunOptions([], {}, dir).logs).toBe("all")
+  })
+
+  it("accepts the githubActions block the shellcheck setting reads (scripts/actionlint/shellcheck.mjs)", () => {
+    getOptions({ githubActions: { shellcheck: "skip" } })
+    expect(() => parseRunOptions([], {}, dir)).not.toThrow()
+  })
+
+  it("accepts the naming block the Naming scan reads (scripts/naming/scan.mjs readNamingConfig)", () => {
+    getOptions({ naming: { verbs: [{ name: "issue", reason: "A token is issued." }] } })
+    expect(() => parseRunOptions([], {}, dir)).not.toThrow()
+  })
+
+  it("accepts the apiContract block ApiContract reads (checks/api-contract.ts readApiContractOptions)", () => {
+    getOptions({ apiContract: { requireDeprecation: false } })
+    expect(() => parseRunOptions([], {}, dir)).not.toThrow()
+  })
+
+  it("refuses a key the standard does not read, naming it and the keys it does", () => {
+    getOptions({ copies: {}, logz: "all" })
+    expect(() => parseRunOptions([], {}, dir)).toThrow(
+      `package.json "internal-package-contract" has a key the standard does not read: "logz". Fix its name or remove it; the keys are ${OPTION_KEYS.join(", ")}.`,
+    )
+    getOptions({ ["__proto__"]: {} })
+    expect(() => parseRunOptions([], {}, dir)).toThrow('does not read: "__proto__"')
+  })
+
+  it("accepts a ci block that names services contract.yml offers", () => {
+    for (const ci of [
+      {},
+      { services: [] },
+      { services: ["postgres16"] },
+      { codeScanning: true },
+      { services: ["postgres16"], codeScanning: false },
+    ]) {
+      getOptions({ ci })
+      expect(parseRunOptions([], {}, dir).logs, JSON.stringify(ci)).toBe(DEFAULT_LOGS)
+    }
+  })
+
+  it("refuses a ci block with an unknown service, naming it and the ones offered", () => {
+    getOptions({ ci: { services: ["postgres16", "redis"] } })
+    expect(() => parseRunOptions([], {}, dir)).toThrow(
+      'package.json "internal-package-contract"."ci" must be { "services": [...], "codeScanning": true or false } with services contract.yml offers (postgres16, mongodb8), not "redis". Fix it, such as { "services": ["postgres16"], "codeScanning": true }.',
+    )
+  })
+
+  it("refuses a ci block that is not { services: [...] }", () => {
+    for (const ci of [
+      null,
+      [],
+      "postgres16",
+      { services: "postgres16" },
+      { service: [] },
+      { services: [], extra: 1 },
+      { codeScanning: "yes" },
+    ]) {
+      getOptions({ ci })
+      expect(() => parseRunOptions([], {}, dir), JSON.stringify(ci)).toThrow(
+        'package.json "internal-package-contract"."ci" must be { "services": [...], "codeScanning": true or false } with services contract.yml offers (postgres16, mongodb8). Fix it',
+      )
+    }
+  })
+
+  it("marks every refusal as a mistake in how it is used", () => {
+    const getUsage = (argv: string[], env = {}) => {
+      try {
+        parseFormat(argv)
+        parseRunOptions(argv, env, dir)
+      } catch (error) {
+        return [(error as { usage?: boolean }).usage, (error as Error).message]
+      }
+      return undefined
+    }
+    expect(getUsage(["--logs", "some"])?.[0]).toBe(true)
+    expect(getUsage(["--format", "yaml"])).toEqual([
+      true,
+      '--format must be one of json, sarif, junit, not "yaml". Name one of them.',
+    ])
+    expect(getUsage(["--format", "sarif", "--json"])).toEqual([
+      true,
+      "--json and --format sarif ask for different output. Give --format sarif alone, or --json alone.",
+    ])
+    for (const value of [[], { x: 1 }, { ci: 5 }]) {
+      getOptions(value)
+      expect(getUsage([])?.[0], JSON.stringify(value)).toBe(true)
+    }
+    getOptions({ x: 1, y: 2 })
+    expect(getUsage([])?.[1]).toContain('does not read: "x", "y". Fix')
+    getOptions({ ci: { services: ["a", "b"] } })
+    expect(getUsage([])?.[1]).toContain('(postgres16, mongodb8), not "a", "b". Fix it')
+  })
+
+  it("refuses an options block that is not an object", () => {
+    for (const value of [[], "x", 3, null]) {
+      getOptions(value)
+      expect(() => parseRunOptions([], {}, dir), JSON.stringify(value)).toThrow(
+        'package.json "internal-package-contract" must be an object of options. Make it one, such as { "logs": "failing" }.',
+      )
+    }
   })
 })

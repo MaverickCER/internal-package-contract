@@ -1,0 +1,19 @@
+{
+  "exceptions": [
+    {
+      "id": "naming:verb:src/adapters/sqlite.ts:pragma",
+      "version": 2,
+      "justification": "The driver calls the adapter's pragma method by name.",
+      "ruleBroken": "A function name starts with a verb.",
+      "attempted": "Renaming it; the driver then never calls it.",
+      "constraint": "The driver's interface fixes the method name.",
+      "whyPreferable": "A wrapper with a verb name would still have to expose pragma.",
+      "residualRisk": "None: the name is the driver's.",
+      "revisitWhen": "The driver lets the method be named.",
+      "expires": "",
+      "kind": "verb",
+      "file": "src/adapters/sqlite.ts",
+      "name": "pragma"
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+{
+  "about": "Every platform skip in test/: the line of each skipIf/runIf whose condition names the platform (a constant holding one, such as posixOnly, is listed at its declaration and covers every call of it), and the POSIX behaviour that keeps it off Windows. ci/platform-skips.ts checks the source against this list (test/platform-skips.test.ts) and a run's report against it in CI: on Windows every skipped test sits inside a listed site and every site skips something; elsewhere nothing is skipped.",
+  "sites": [
+    {
+      "file": "test/actionlint-export.test.ts",
+      "line": 58,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake actionlint written as an executable shebang script"
+    },
+    {
+      "file": "test/actionlint-shellcheck.test.ts",
+      "line": 59,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the execute permission bit decides whether a file can run"
+    },
+    {
+      "file": "test/actionlint.test.ts",
+      "line": 157,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the executable bit on the unpacked binary (Windows keeps no executable bit)"
+    },
+    {
+      "file": "test/check-branch-protection.test.ts",
+      "line": 70,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake gh written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/code-scanning-alerts.test.ts",
+      "line": 88,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake gh written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/hooks.test.ts",
+      "line": 33,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the execute permission bit on the shipped git hooks"
+    },
+    {
+      "file": "test/network-guard-exact.test.ts",
+      "line": 264,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the cache is off unless a POSIX mode shows the folder is this user's alone"
+    },
+    {
+      "file": "test/network-guard.test.ts",
+      "line": 395,
+      "condition": "process.platform === \"win32\"",
+      "posix": "file and folder permission bits (chmod, mode checks) decide whether the cache folder is trusted"
+    },
+    {
+      "file": "test/run-lock.test.ts",
+      "line": 154,
+      "condition": "process.platform === \"win32\"",
+      "posix": "signals a process can catch; on Windows kill() ends the process outright"
+    },
+    {
+      "file": "test/security-dev-deps.test.ts",
+      "line": 353,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake npm written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/security-dev-deps.test.ts",
+      "line": 370,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake npm written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/security-dev-deps.test.ts",
+      "line": 387,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake npm written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/smoke-floor.test.ts",
+      "line": 79,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the installed command is a shell script with an executable bit, which spawnSync starts without a shell"
+    },
+    {
+      "file": "test/socket-package-score.test.ts",
+      "line": 108,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a fake socket CLI written as an executable shebang script on PATH"
+    },
+    {
+      "file": "test/socket-score-cache-exact.test.ts",
+      "line": 23,
+      "condition": "process.platform === \"win32\"",
+      "posix": "permission bits and file modes"
+    },
+    {
+      "file": "test/socket-score-cache.test.ts",
+      "line": 66,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a folder only the current user can write (permission bits)"
+    },
+    {
+      "file": "test/socket-score-cache.test.ts",
+      "line": 82,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the cache is read and written only in a trusted folder (permission bits)"
+    },
+    {
+      "file": "test/spawn-injection.test.ts",
+      "line": 321,
+      "condition": "process.platform === \"win32\"",
+      "posix": "a file name may hold a character Windows does not allow"
+    },
+    {
+      "file": "test/typedoc-config-check.test.ts",
+      "line": 328,
+      "condition": "process.platform === \"win32\"",
+      "posix": "chmod 000 makes a file unreadable"
+    },
+    {
+      "file": "test/unit/coderabbitai/review-exact.test.ts",
+      "line": 337,
+      "condition": "process.getuid?.() === 0 || process.platform === \"win32\"",
+      "posix": "chmod makes a file read-only, which root ignores"
+    },
+    {
+      "file": "test/workspaces.test.ts",
+      "line": 154,
+      "condition": "process.platform === \"win32\" || process.getuid?.() === 0",
+      "posix": "a folder's read permission bit stops its listing"
+    },
+    {
+      "file": "test/write-file-atomic.test.ts",
+      "line": 72,
+      "condition": "process.platform === \"win32\"",
+      "posix": "an existing file's permission bits (0o755) survive the atomic replace"
+    },
+    {
+      "file": "test/write-file-atomic.test.ts",
+      "line": 83,
+      "condition": "process.platform === \"win32\"",
+      "posix": "the permission bits passed as mode (0o600) are set on the written file"
+    }
+  ]
+}

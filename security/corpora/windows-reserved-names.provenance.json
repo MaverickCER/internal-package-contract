@@ -1,0 +1,26 @@
+{
+  "source": "Microsoft Learn, Naming Files, Paths, and Namespaces",
+  "url": "https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file",
+  "readAt": "2026-12-23T21:22:00Z",
+  "rereadAt": "2026-12-23T21:26:22Z",
+  "method": "curl, raw HTML saved, tags stripped before searching",
+  "sha256": "0c90a6eccdbf80458a19141bb6c031f19d57c13ff582afcd175f8d3ccec8655a",
+  "sha256Reread": "0c90a6eccdbf80458a19141bb6c031f19d57c13ff582afcd175f8d3ccec8655a",
+  "otherReader": {
+    "reader": "a second, independent read",
+    "readAt": "2026-12-23T21:21Z",
+    "sha256Prefix": "2253432b",
+    "note": "This copy's hash differs from the second read. Two reads of 4 minutes apart here gave one hash, so the page changed between reads or the servers answered differently. The reserved-name sentence is the same in the copy used here."
+  },
+  "copyUsed": "the 21:22:00Z read, sha256 0c90a6ec…8655a",
+  "quotes": [
+    "Do not use the following reserved names for the name of a file: CON, PRN, AUX, NUL, COM1, COM2, COM3, COM4, COM5, COM6, COM7, COM8, COM9, COM¹, COM², COM³, LPT1, LPT2, LPT3, LPT4, LPT5, LPT6, LPT7, LPT8, LPT9, LPT¹, LPT², and LPT³.",
+    "Also avoid these names followed immediately by an extension; for example, NUL.txt and NUL.tar.gz are both equivalent to NUL.",
+    "Windows recognizes the 8-bit ISO/IEC 8859-1 superscript digits ¹, ², and ³ as digits and treats them as valid parts of COM# and LPT# device names, making them reserved in every directory.",
+    "Do not end a file or directory name with a space or a period.",
+    "Do not assume case sensitivity. For example, consider the names OSCAR, Oscar, and oscar to be the same"
+  ],
+  "notListed": ["COM0", "LPT0", "CONIN$", "CONOUT$"],
+  "notListedNote": "COM0 appears once on the page, in a sentence about Global?? symlinks, not in the reserved list. None of the four is in the corpus.",
+  "caseRule": "The page says names that differ only in case are the same file (the OSCAR, Oscar, oscar sentence), so mixed-case reserved names and the collision case follow from it."
+}

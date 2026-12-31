@@ -16,14 +16,15 @@ import {
   NOT_RUN,
   STANDARD,
   compare,
-  nestedDependencies,
-  satisfies,
-  outcomesOf,
+  getNestedDependencies,
+  getSatisfies,
+  getOutcomesOf,
   run,
   runContract,
   verifyConsumer,
-  workspaceOf,
+  getWorkspaceOf,
 } from "../scripts/verify-consumers/run.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let root: string
 beforeEach(() => {
@@ -52,7 +53,7 @@ process.exit(mark === "bad" ? 1 : 0)
 `
 
 /** A copy of the standard, or of a consumer's installed one, that prints what its mark says. */
-const standardAt = (
+const getStandardAt = (
   dir: string,
   mark: string,
   dependencies: Record<string, string> = {},
@@ -67,7 +68,7 @@ const standardAt = (
   return path.join(root, dir)
 }
 
-const consumerAt = (dir: string, installed = "good"): string => {
+const getConsumerAt = (dir: string, installed = "good"): string => {
   put(`${dir}/package.json`, "{}")
   put(`${dir}/src/a.ts`, "export {}")
   put(`${dir}/node_modules/other/package.json`, "{}")
@@ -77,10 +78,14 @@ const consumerAt = (dir: string, installed = "good"): string => {
   return path.join(root, dir)
 }
 
-const withIo = () => {
+const wrapWithIo = () => {
   const out: string[] = []
   const err: string[] = []
-  return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+  return {
+    out,
+    err,
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+  }
 }
 
 describe("NOT_RUN", () => {
@@ -146,7 +151,7 @@ describe("compare", () => {
   })
 })
 
-describe("outcomesOf", () => {
+describe("getOutcomesOf", () => {
   it("reads each check's outcome and rationale, and an empty rationale when there is none", () => {
     put(
       "report.json",
@@ -157,14 +162,14 @@ describe("outcomesOf", () => {
         ],
       }),
     )
-    expect([...outcomesOf(path.join(root, "report.json"))]).toEqual([
+    expect([...getOutcomesOf(path.join(root, "report.json"))]).toEqual([
       ["A", { outcome: "pass", rationale: "fine" }],
       ["B", { outcome: "warn", rationale: "" }],
     ])
   })
 })
 
-describe("satisfies", () => {
+describe("getSatisfies", () => {
   it.each([
     ["1.2.3", "^1.2.3", true],
     ["1.2.4", "^1.2.3", true],
@@ -206,44 +211,48 @@ describe("satisfies", () => {
     ["1.2.3", "^1.2.3 || ^2.0.0", false],
     ["1.2.3", "github:owner/repo", false],
   ])("%s against %s is %s", (version, range, expected) => {
-    expect(satisfies(version, range)).toBe(expected)
+    expect(getSatisfies(version, range)).toBe(expected)
   })
 })
 
-describe("nestedDependencies", () => {
-  const installed = (dir: string, name: string, version: string): void =>
+describe("getNestedDependencies", () => {
+  const getInstalled = (dir: string, name: string, version: string): void =>
     put(`${dir}/node_modules/${name}/package.json`, JSON.stringify({ version }))
 
   it("names what is missing or at a version that does not satisfy, and nothing that does", () => {
-    const standard = standardAt("standard", "good", {
+    const standard = getStandardAt("standard", "good", {
       fine: "^1.0.0",
       old: "^2.0.0",
       absent: "^1.0.0",
       "@scope/pkg": "3.0.0",
     })
-    const consumer = consumerAt("consumer")
-    installed("consumer", "fine", "1.4.0")
-    installed("consumer", "old", "1.9.0")
-    installed("consumer", "@scope/pkg", "3.0.0")
-    expect(nestedDependencies(standard, consumer)).toEqual([
+    const consumer = getConsumerAt("consumer")
+    getInstalled("consumer", "fine", "1.4.0")
+    getInstalled("consumer", "old", "1.9.0")
+    getInstalled("consumer", "@scope/pkg", "3.0.0")
+    expect(getNestedDependencies(standard, consumer)).toEqual([
       { name: "old", wanted: "^2.0.0", installed: "1.9.0" },
       { name: "absent", wanted: "^1.0.0", installed: undefined },
     ])
   })
 
   it("has nothing to nest for a standard that depends on nothing", () => {
-    expect(nestedDependencies(standardAt("standard", "good"), consumerAt("consumer"))).toEqual([])
+    expect(
+      getNestedDependencies(getStandardAt("standard", "good"), getConsumerAt("consumer")),
+    ).toEqual([])
     put("bare/package.json", "{}")
     put("bare/node_modules/x/package.json", "{}")
-    expect(nestedDependencies(path.join(root, "bare"), consumerAt("consumer"))).toEqual([])
+    expect(getNestedDependencies(path.join(root, "bare"), getConsumerAt("consumer"))).toEqual([])
   })
 })
 
-describe("workspaceOf", () => {
+describe("getWorkspaceOf", () => {
   it("copies the checkout and shares its packages, leaving the standard it has installed in place", () => {
-    const consumer = consumerAt("consumer")
-    spawnSync("git", ["init", "-q"], { cwd: consumer })
-    const work = workspaceOf({ consumer, standard: undefined })
+    const consumer = getConsumerAt("consumer")
+    spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], {
+      cwd: consumer,
+    })
+    const work = getWorkspaceOf({ consumer, standard: undefined })
     try {
       expect(readFileSync(path.join(work, "src/a.ts")).toString()).toBe("export {}")
       expect(lstatSync(path.join(work, "node_modules/other")).isSymbolicLink()).toBe(true)
@@ -257,7 +266,7 @@ describe("workspaceOf", () => {
   })
 
   it("makes its copy where a leftover can be told from anything else", () => {
-    const work = workspaceOf({ consumer: consumerAt("consumer"), standard: undefined })
+    const work = getWorkspaceOf({ consumer: getConsumerAt("consumer"), standard: undefined })
     try {
       expect(path.basename(work).startsWith("ipc-verify-consumers-")).toBe(true)
     } finally {
@@ -266,10 +275,10 @@ describe("workspaceOf", () => {
   })
 
   it("replaces the installed standard with a copy of what the given one publishes, and nothing else of it", () => {
-    const consumer = consumerAt("consumer")
-    const standard = standardAt("standard", "bad")
+    const consumer = getConsumerAt("consumer")
+    const standard = getStandardAt("standard", "bad")
     put("standard/UNPUBLISHED", "x")
-    const work = workspaceOf({ consumer, standard })
+    const work = getWorkspaceOf({ consumer, standard })
     try {
       const installed = path.join(work, "node_modules", STANDARD)
       expect(lstatSync(installed).isSymbolicLink()).toBe(false)
@@ -278,7 +287,10 @@ describe("workspaceOf", () => {
       expect(existsSync(path.join(installed, "UNPUBLISHED"))).toBe(false)
       // Nothing is nested when every package the standard needs is already installed at a version that satisfies it.
       expect(existsSync(path.join(installed, "node_modules"))).toBe(false)
-      expect(readdirSync(path.join(work, "node_modules")).sort()).toEqual([STANDARD, "other"])
+      expect(readdirSync(path.join(work, "node_modules")).sort()).toEqual(["@maverickcer", "other"])
+      expect(readdirSync(path.join(work, "node_modules", "@maverickcer"))).toEqual([
+        "internal-package-contract",
+      ])
       // The checkout's own installed standard is untouched.
       expect(readFileSync(path.join(consumer, "node_modules", STANDARD, "MARK")).toString()).toBe(
         "good",
@@ -288,11 +300,73 @@ describe("workspaceOf", () => {
     }
   })
 
+  it("links the standard's sibling packages, and drops the standard under its earlier name", () => {
+    const consumer = getConsumerAt("consumer")
+    put("consumer/node_modules/@maverickcer/sibling/package.json", "{}")
+    put("consumer/node_modules/internal-package-contract/package.json", "{}")
+    const standard = getStandardAt("standard", "bad")
+    const own = getWorkspaceOf({ consumer, standard: undefined })
+    const work = getWorkspaceOf({ consumer, standard })
+    try {
+      expect(readdirSync(path.join(own, "node_modules")).sort()).toEqual([
+        "@maverickcer",
+        "internal-package-contract",
+        "other",
+      ])
+      const modules = path.join(work, "node_modules")
+      expect(readdirSync(modules).sort()).toEqual(["@maverickcer", "other"])
+      const scope = path.join(modules, "@maverickcer")
+      expect(readdirSync(scope).sort()).toEqual(["internal-package-contract", "sibling"])
+      expect(lstatSync(path.join(scope, "sibling")).isSymbolicLink()).toBe(true)
+      expect(lstatSync(path.join(scope, "internal-package-contract")).isSymbolicLink()).toBe(false)
+    } finally {
+      rmSync(own, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
+  it("excludes only by the entries that start with `!`", () => {
+    const consumer = getConsumerAt("consumer")
+    const standard = getStandardAt("standard", "bad")
+    // "ARK" is what "MARK" would exclude if its first letter were read as the mark.
+    put("standard/package.json", JSON.stringify({ name: STANDARD, files: ["bin", "MARK", "ARK"] }))
+    put("standard/ARK", "x")
+    const work = getWorkspaceOf({ consumer, standard })
+    try {
+      expect(existsSync(path.join(work, "node_modules", STANDARD, "ARK"))).toBe(true)
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
+  it("leaves out what a `!` entry in the standard's files excludes, as the published tarball does", () => {
+    const consumer = getConsumerAt("consumer")
+    const standard = getStandardAt("standard", "bad")
+    put(
+      "standard/package.json",
+      JSON.stringify({ name: STANDARD, files: ["bin", "MARK", "!**/[Tt][Oo][Dd][Oo].[Mm][Dd]"] }),
+    )
+    put("standard/bin/TODO.md", "private notes")
+    let work = ""
+    // The `!` entry is a pattern, not a path: copying it as one throws.
+    expect(() => {
+      work = getWorkspaceOf({ consumer, standard })
+    }).not.toThrow()
+    try {
+      const installed = path.join(work, "node_modules", STANDARD)
+      expect(existsSync(path.join(installed, "bin", "contract.mjs"))).toBe(true)
+      expect(existsSync(path.join(installed, "bin", "TODO.md"))).toBe(false)
+      expect(readFileSync(path.join(installed, "MARK")).toString()).toBe("bad")
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
   it("gives the copy its own version of a package it needs that the checkout lacks or has at another version, and shares the rest", () => {
-    const consumer = consumerAt("consumer")
+    const consumer = getConsumerAt("consumer")
     put("consumer/node_modules/shared/package.json", JSON.stringify({ version: "1.5.0" }))
     put("consumer/node_modules/stale/package.json", JSON.stringify({ version: "1.0.0" }))
-    const standard = standardAt("standard", "good", {
+    const standard = getStandardAt("standard", "good", {
       shared: "^1.0.0",
       stale: "^2.0.0",
       missing: "^1.0.0",
@@ -300,7 +374,7 @@ describe("workspaceOf", () => {
     })
     for (const name of ["stale", "missing", "@s/scoped"])
       put(`standard/node_modules/${name}/marker.txt`, name)
-    const work = workspaceOf({ consumer, standard })
+    const work = getWorkspaceOf({ consumer, standard })
     try {
       const nested = path.join(work, "node_modules", STANDARD, "node_modules")
       expect(readdirSync(nested).sort()).toEqual(["@s", "missing", "stale"])
@@ -315,12 +389,14 @@ describe("workspaceOf", () => {
   })
 
   it("leaves out a file git lists that has been deleted from the working tree", () => {
-    const consumer = consumerAt("consumer")
+    const consumer = getConsumerAt("consumer")
     put("consumer/gone.txt", "x")
-    spawnSync("git", ["init", "-q"], { cwd: consumer })
+    spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], {
+      cwd: consumer,
+    })
     spawnSync("git", ["add", "-A"], { cwd: consumer })
     rmSync(path.join(consumer, "gone.txt"))
-    const work = workspaceOf({ consumer, standard: undefined })
+    const work = getWorkspaceOf({ consumer, standard: undefined })
     try {
       expect(existsSync(path.join(work, "gone.txt"))).toBe(false)
       expect(existsSync(path.join(work, "src/a.ts"))).toBe(true)
@@ -332,8 +408,8 @@ describe("workspaceOf", () => {
 
 describe("runContract", () => {
   it("runs the contract the copy has installed, from the copy, without the checks it is told to leave out", () => {
-    const consumer = consumerAt("consumer", "good")
-    const work = workspaceOf({ consumer, standard: undefined })
+    const consumer = getConsumerAt("consumer", "good")
+    const work = getWorkspaceOf({ consumer, standard: undefined })
     try {
       const result = runContract(work, ["Mutation", "Coverage"])
       expect(result.status).toBe(0)
@@ -347,8 +423,8 @@ describe("runContract", () => {
   })
 
   it("reports how it exited, and that it wrote no report when it did not", () => {
-    const failing = workspaceOf({ consumer: consumerAt("c1", "bad"), standard: undefined })
-    const silent = workspaceOf({ consumer: consumerAt("c2", "silent"), standard: undefined })
+    const failing = getWorkspaceOf({ consumer: getConsumerAt("c1", "bad"), standard: undefined })
+    const silent = getWorkspaceOf({ consumer: getConsumerAt("c2", "silent"), standard: undefined })
     try {
       expect(runContract(failing, []).status).toBe(1)
       expect(runContract(silent, [])).toEqual({ report: undefined, status: 0 })
@@ -361,9 +437,9 @@ describe("runContract", () => {
 
 describe("verifyConsumer", () => {
   it("says what got worse with this standard, and nothing for what was already wrong", () => {
-    const consumer = consumerAt("consumer", "warn")
-    const standard = standardAt("standard", "bad")
-    const { out, io } = withIo()
+    const consumer = getConsumerAt("consumer", "warn")
+    const standard = getStandardAt("standard", "bad")
+    const { out, io } = wrapWithIo()
     const result = verifyConsumer({ consumer, standard, skip: [], keep: false, io })
     expect(result.problem).toBeUndefined()
     expect(result.regressions).toEqual([
@@ -375,11 +451,11 @@ describe("verifyConsumer", () => {
   })
 
   it("says which packages an install would add its own copy of", () => {
-    const consumer = consumerAt("consumer", "good")
+    const consumer = getConsumerAt("consumer", "good")
     put("consumer/node_modules/old/package.json", JSON.stringify({ version: "1.0.0" }))
-    const standard = standardAt("standard", "good", { old: "^2.0.0", absent: "^1.0.0" })
+    const standard = getStandardAt("standard", "good", { old: "^2.0.0", absent: "^1.0.0" })
     for (const name of ["old", "absent"]) put(`standard/node_modules/${name}/package.json`, "{}")
-    const { out, io } = withIo()
+    const { out, io } = wrapWithIo()
     verifyConsumer({ consumer, standard, skip: [], keep: false, io })
     expect(out.join("")).toContain(
       "  note: this standard wants old ^2.0.0; the checkout has 1.0.0, so an install would add its own.\n",
@@ -391,11 +467,11 @@ describe("verifyConsumer", () => {
 
   it("finds nothing when this standard does what the installed one did", () => {
     const result = verifyConsumer({
-      consumer: consumerAt("consumer", "good"),
-      standard: standardAt("standard", "good"),
+      consumer: getConsumerAt("consumer", "good"),
+      standard: getStandardAt("standard", "good"),
       skip: [],
       keep: false,
-      io: withIo().io,
+      io: wrapWithIo().io,
     })
     expect(result).toEqual({ regressions: [], improvements: [] })
   })
@@ -404,10 +480,10 @@ describe("verifyConsumer", () => {
     put("bare/package.json", "{}")
     const result = verifyConsumer({
       consumer: path.join(root, "bare"),
-      standard: standardAt("standard", "good"),
+      standard: getStandardAt("standard", "good"),
       skip: [],
       keep: false,
-      io: withIo().io,
+      io: wrapWithIo().io,
     })
     expect(result.problem).toBe("it has no node_modules; run `npm install` there first")
     expect(result.regressions).toEqual([])
@@ -415,20 +491,20 @@ describe("verifyConsumer", () => {
 
   it("is a problem, naming which one, when a contract writes no report", () => {
     const installedSilent = verifyConsumer({
-      consumer: consumerAt("c1", "silent"),
-      standard: standardAt("s1", "good"),
+      consumer: getConsumerAt("c1", "silent"),
+      standard: getStandardAt("s1", "good"),
       skip: [],
       keep: false,
-      io: withIo().io,
+      io: wrapWithIo().io,
     })
     expect(installedSilent.problem).toBe("the contract did not write a report (installed standard)")
     expect(installedSilent.regressions).toEqual([])
     const thisSilent = verifyConsumer({
-      consumer: consumerAt("c2", "good"),
-      standard: standardAt("s2", "silent"),
+      consumer: getConsumerAt("c2", "good"),
+      standard: getStandardAt("s2", "silent"),
       skip: [],
       keep: false,
-      io: withIo().io,
+      io: wrapWithIo().io,
     })
     expect(thisSilent.problem).toBe("the contract did not write a report (this standard)")
     expect(thisSilent.regressions).toEqual([])
@@ -439,19 +515,19 @@ describe("verifyConsumer", () => {
       name.startsWith("ipc-verify-consumers-"),
     ).length
     verifyConsumer({
-      consumer: consumerAt("c1", "good"),
-      standard: standardAt("s1", "good"),
+      consumer: getConsumerAt("c1", "good"),
+      standard: getStandardAt("s1", "good"),
       skip: [],
       keep: false,
-      io: withIo().io,
+      io: wrapWithIo().io,
     })
     expect(
       readdirSync(tmpdir()).filter((name) => name.startsWith("ipc-verify-consumers-")).length,
     ).toBe(before)
-    const { out, io } = withIo()
+    const { out, io } = wrapWithIo()
     verifyConsumer({
-      consumer: consumerAt("c2", "good"),
-      standard: standardAt("s2", "good"),
+      consumer: getConsumerAt("c2", "good"),
+      standard: getStandardAt("s2", "good"),
       skip: [],
       keep: true,
       io,
@@ -465,7 +541,7 @@ describe("verifyConsumer", () => {
 })
 
 /** What each throwaway copy of a run was told to skip, read from the copies a `--keep` run left. */
-const skippedIn = (output: string): string[][] => {
+const getSkippedIn = (output: string): string[][] => {
   const kept = /copies kept: (.+), (.+)\n/.exec(output)
   const copies = [kept?.[1], kept?.[2]].map((copy) => copy ?? "")
   try {
@@ -482,18 +558,18 @@ const skippedIn = (output: string): string[][] => {
 
 describe("run", () => {
   it("says how it is used when given nothing, or an option it does not know", () => {
-    const none = withIo()
+    const none = wrapWithIo()
     expect(run([], root, none.io)).toBe(1)
     expect(none.err.join("")).toContain("Usage: internal-package-contract verify-consumers")
-    const unknown = withIo()
+    const unknown = wrapWithIo()
     expect(run(["--nope"], root, unknown.io)).toBe(1)
     expect(unknown.err.join("")).toContain("unknown option --nope")
   })
 
   it("exits 0 and says so when no consumer got worse", () => {
-    consumerAt("consumer", "good")
-    const standard = standardAt("standard", "good")
-    const { out, err, io } = withIo()
+    getConsumerAt("consumer", "good")
+    const standard = getStandardAt("standard", "good")
+    const { out, err, io } = wrapWithIo()
     expect(run(["../consumer"], standard, io)).toBe(0)
     expect(out.join("")).toContain("consumer\n")
     expect(out.join("")).toContain("  no check got worse.\n")
@@ -502,19 +578,19 @@ describe("run", () => {
   })
 
   it("exits 1 naming each check that got worse, first line of its reason only", () => {
-    consumerAt("consumer", "good")
-    const standard = standardAt("standard", "bad")
-    const { out, err, io } = withIo()
+    getConsumerAt("consumer", "good")
+    const standard = getStandardAt("standard", "bad")
+    const { out, err, io } = wrapWithIo()
     expect(run(["../consumer"], standard, io)).toBe(1)
     expect(err.join("")).toBe("  Lint: pass -> fail. lint says bad\n")
     expect(out.join("")).toContain("A consumer got worse or could not be checked.\n")
   })
 
   it("checks every consumer it is given, and one that cannot be checked fails the run", () => {
-    consumerAt("one", "good")
+    getConsumerAt("one", "good")
     put("two/package.json", "{}")
-    const standard = standardAt("standard", "good")
-    const { out, err, io } = withIo()
+    const standard = getStandardAt("standard", "good")
+    const { out, err, io } = wrapWithIo()
     expect(run(["../one", "../two"], standard, io)).toBe(1)
     expect(out.join("")).toContain("one\n")
     expect(out.join("")).toContain("two\n")
@@ -524,44 +600,46 @@ describe("run", () => {
   })
 
   it("skips only what it always does when told nothing, and keeps no copies", () => {
-    const consumer = consumerAt("consumer", "good")
-    const { out, io } = withIo()
-    run([consumer], standardAt("standard", "good"), io)
+    const consumer = getConsumerAt("consumer", "good")
+    const { out, io } = wrapWithIo()
+    run([consumer], getStandardAt("standard", "good"), io)
     expect(out.join("")).not.toContain("copies kept")
-    const { out: kept, io: keptIo } = withIo()
-    run([consumer, "--keep"], standardAt("standard2", "good"), keptIo)
-    for (const skipped of skippedIn(kept.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
+    const { out: kept, io: keptIo } = wrapWithIo()
+    run([consumer, "--keep"], getStandardAt("standard2", "good"), keptIo)
+    for (const skipped of getSkippedIn(kept.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
   })
 
   it("reads the checks to skip from the argument after --skip, wherever it is, and never as a checkout", () => {
-    const consumer = consumerAt("consumer", "good")
-    const { out, err, io } = withIo()
-    expect(run(["--skip", "Lint", consumer, "--keep"], standardAt("standard", "good"), io)).toBe(0)
+    const consumer = getConsumerAt("consumer", "good")
+    const { out, err, io } = wrapWithIo()
+    expect(run(["--skip", "Lint", consumer, "--keep"], getStandardAt("standard", "good"), io)).toBe(
+      0,
+    )
     expect(err).toEqual([])
     expect(out.join("")).not.toContain("Lint\n")
-    for (const skipped of skippedIn(out.join("")))
+    for (const skipped of getSkippedIn(out.join("")))
       expect(skipped).toEqual([...NOT_RUN, "Lint"].sort())
   })
 
   it("ignores an empty --skip rather than skipping a check called nothing", () => {
-    const consumer = consumerAt("consumer", "good")
-    const { out, io } = withIo()
-    run([consumer, "--skip", "", "--keep"], standardAt("standard", "good"), io)
-    for (const skipped of skippedIn(out.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
+    const consumer = getConsumerAt("consumer", "good")
+    const { out, io } = wrapWithIo()
+    run([consumer, "--skip", "", "--keep"], getStandardAt("standard", "good"), io)
+    for (const skipped of getSkippedIn(out.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
   })
 
   it("takes a --skip with nothing after it as skipping nothing more", () => {
-    const consumer = consumerAt("consumer", "good")
-    const { out, err, io } = withIo()
-    expect(run([consumer, "--keep", "--skip"], standardAt("standard", "good"), io)).toBe(0)
+    const consumer = getConsumerAt("consumer", "good")
+    const { out, err, io } = wrapWithIo()
+    expect(run([consumer, "--keep", "--skip"], getStandardAt("standard", "good"), io)).toBe(0)
     expect(err).toEqual([])
-    for (const skipped of skippedIn(out.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
+    for (const skipped of getSkippedIn(out.join(""))) expect(skipped).toEqual([...NOT_RUN].sort())
   })
 
   it("leaves out the checks it is told to as well as the ones it always does", () => {
-    const consumer = consumerAt("consumer", "good")
-    const standard = standardAt("standard", "good")
-    const { out, io } = withIo()
+    const consumer = getConsumerAt("consumer", "good")
+    const standard = getStandardAt("standard", "good")
+    const { out, io } = wrapWithIo()
     run([consumer, "--skip", "Lint,Docs", "--keep"], standard, io)
     const kept = /copies kept: (.+), (.+)\n/.exec(out.join(""))
     const copies = [kept?.[1], kept?.[2]].map((copy) => copy ?? "")

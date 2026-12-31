@@ -6,7 +6,7 @@
 #
 # This same hooks/ directory does double duty: `internal-package-contract init`
 # installs it verbatim into a CONSUMER's repo (env-cap, data-cap, ...) via
-# node_modules/internal-package-contract/hooks, *and* this repository's own
+# node_modules/@maverickcer/internal-package-contract/hooks, *and* this repository's own
 # self-hosting setup points core.hooksPath at this exact copy of itself. The two
 # contexts need different commands: a consumer is validated through
 # bin/contract.mjs, the published CLI, against contract.ts's consumer-facing
@@ -27,7 +27,7 @@
 # It does NOT hold for the README's own documented local-dev alternative,
 # `file:../internal-package-contract` (or any other absolute-path `file:`
 # dependency): npm installs those as a live symlink straight into that
-# checkout, so a consumer's node_modules/internal-package-contract/hooks is
+# checkout, so a consumer's node_modules/@maverickcer/internal-package-contract/hooks is
 # reachable through a symlink to this exact hooks/ directory, and
 # repo-contract.config.ts leaks through with it -- confirmed by hand: a fresh
 # scratch consumer installed via `file:` with an absolute path had its `git

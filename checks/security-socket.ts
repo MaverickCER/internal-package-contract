@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `SecuritySocket`: every alert on the package's own Socket.dev page is fixed or accepted by a
  * committed record.
@@ -71,9 +73,9 @@ import {
   SOCKET_EXCEPTION_TYPES,
   EXCEPTION_V2_FIELD_KEYS,
   SECURITY_EXCEPTION_FIELD_KEYS,
-  emptyV2Fields,
+  createEmptyV2Fields,
   evaluateFindingVerdict,
-  isValidNonEmptyStringField,
+  getIsValidNonEmptyStringField,
   loadAndReconcileExceptionRegistry,
   validateExceptionRegistry,
   validateSecurityExceptionFields,
@@ -85,12 +87,13 @@ import type {
   ExceptionType,
   PersistedExceptionRegistry,
 } from "./exception-record.js"
-import { degraded } from "./environment-exceptions.js"
-import { abnormalTermination, packageRoot } from "./shared.js"
-import { socketGuidance } from "./socket-guidance.js"
+import { CWE_UNTRUSTWORTHY_COMPONENT, formatCweSuffix } from "./cwe.js"
+import { judgeDegradation } from "./environment-exceptions.js"
+import { describeAbnormalTermination, PACKAGE_ROOT, type Env } from "./shared.js"
+import { formatSocketGuidance } from "./socket-guidance.js"
 import type { SocketProblem } from "./socket-guidance.js"
 
-const SCRIPT_PATH = path.join(packageRoot, "scripts", "socket-package-score.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "socket-package-score.mjs")
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/socket.json"
 
 /** Socket's own recognized severity tiers: what a *raw alert* may report. Anything else normalizes to `"unknown"` (never a value Socket itself sends). */
@@ -149,7 +152,7 @@ export function createSocketStub(alert: NormalizedSocketAlert, id: string): Sock
     remediation: "",
     method: "",
     exceptionType: "",
-    ...emptyV2Fields(),
+    ...createEmptyV2Fields(),
     package: alert.package,
     packageVersion: alert.version,
     type: alert.type,
@@ -161,7 +164,7 @@ export function createSocketStub(alert: NormalizedSocketAlert, id: string): Sock
  * `value` is `""` or one of `allowed`: pushes a descriptive message onto `errors` otherwise.
  * @internal Exported for direct unit coverage: see this module's own doc comment.
  */
-export function isValidOptionalEnumField(
+export function getIsValidOptionalEnumField(
   value: unknown,
   at: string,
   allowed: readonly string[],
@@ -176,7 +179,7 @@ export function isValidOptionalEnumField(
   const valid = value === "" || (typeof value === "string" && allowed.includes(value))
   if (!valid) {
     errors.push(
-      `${at} must be "" or one of ${allowed.map((v) => JSON.stringify(v)).join(", ")} (got ${JSON.stringify(value)}).`,
+      `${at} must be "" or one of ${allowed.map((v) => JSON.stringify(v)).join(", ")} (got ${JSON.stringify(value)}). Set it to one of those.`,
     )
   }
   return valid
@@ -191,10 +194,14 @@ export const SOCKET_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SocketExceptionRec
     const security = validateSecurityExceptionFields(raw, index, SOCKET_EXCEPTION_TYPES, errors)
 
     const { package: pkg, packageVersion, type, severity } = raw
-    const pkgValid = isValidNonEmptyStringField(pkg, `${at}.package`, errors)
-    const versionValid = isValidNonEmptyStringField(packageVersion, `${at}.packageVersion`, errors)
-    const typeValid = isValidNonEmptyStringField(type, `${at}.type`, errors)
-    const severityValid = isValidOptionalEnumField(
+    const pkgValid = getIsValidNonEmptyStringField(pkg, `${at}.package`, errors)
+    const versionValid = getIsValidNonEmptyStringField(
+      packageVersion,
+      `${at}.packageVersion`,
+      errors,
+    )
+    const typeValid = getIsValidNonEmptyStringField(type, `${at}.type`, errors)
+    const severityValid = getIsValidOptionalEnumField(
       severity,
       `${at}.severity`,
       [...RECORD_SEVERITY_VALUES],
@@ -209,7 +216,7 @@ export const SOCKET_EXCEPTION_SCHEMA: ExceptionRegistrySchema<SocketExceptionRec
     const derived = deriveSocketExceptionId(identity)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own package/packageVersion/type (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own package/packageVersion/type (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -263,11 +270,11 @@ const VALID_SOCKET_REQUIREMENTS = [
 ] as const
 
 /** @internal Exported for direct unit coverage: see this module's own doc comment. */
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function getIsPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 /** @internal Exported for direct unit coverage: see this module's own doc comment. */
-export function safeString(value: unknown): string {
+export function formatSafeString(value: unknown): string {
   return typeof value === "string" ? value : ""
 }
 
@@ -275,19 +282,19 @@ export function safeString(value: unknown): string {
  * Recognizes Socket's own "not authenticated" JSON envelope: `{ "ok": false, "message": "Auth Error", ... }`.
  * @internal Exported for direct unit coverage: see this module's own doc comment.
  */
-export function isAuthError(parsed: unknown): boolean {
+export function getIsAuthError(parsed: unknown): boolean {
   return (
-    isPlainObject(parsed) &&
+    getIsPlainObject(parsed) &&
     parsed["ok"] === false &&
     (parsed["message"] === "Auth Error" || parsed["message"] === "AuthError")
   )
 }
 
 /** The HTTP-style `data.code` of a failed Socket envelope (compared strictly, so any type is safe). */
-function failureCode(parsed: unknown): unknown {
-  if (!isPlainObject(parsed)) return undefined
+function getFailureCode(parsed: unknown): unknown {
+  if (!getIsPlainObject(parsed)) return undefined
   const data = parsed["data"]
-  return isPlainObject(data) ? data["code"] : undefined
+  return getIsPlainObject(data) ? data["code"] : undefined
 }
 
 /**
@@ -295,15 +302,15 @@ function failureCode(parsed: unknown): unknown {
  * @internal Exported for direct unit coverage: see this module's own doc comment.
  */
 export function classifyProblem(stderr: string, parsed: unknown): SocketProblem | undefined {
-  const code = failureCode(parsed)
+  const code = getFailureCode(parsed)
   if (code === 401 || code === 403) return "token-rejected"
-  if (isAuthError(parsed)) return "not-authenticated"
+  if (getIsAuthError(parsed)) return "not-authenticated"
   if (code === 429) return "rate-limited"
   if (code === "ENOENT") return "cli-not-installed"
   const NETWORK_ERROR_CODES = /\b(ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|EAI_AGAIN)\b/
   if (NETWORK_ERROR_CODES.test(stderr)) return "network-unreachable"
-  if (isPlainObject(parsed) && parsed["ok"] === false) {
-    const text = `${safeString(parsed["message"])} ${safeString(parsed["cause"])}`
+  if (getIsPlainObject(parsed) && parsed["ok"] === false) {
+    const text = `${formatSafeString(parsed["message"])} ${formatSafeString(parsed["cause"])}`
     if (NETWORK_ERROR_CODES.test(text) || /network|unreachable|could not connect/i.test(text)) {
       return "network-unreachable"
     }
@@ -336,7 +343,7 @@ export function normalizeAlert(
   raw: unknown,
   selfPackage?: string,
 ): NormalizedSocketAlert | undefined {
-  if (!isPlainObject(raw)) return undefined
+  if (!getIsPlainObject(raw)) return undefined
   const { name, example, severity: severityRaw, category, scope } = raw
   if (typeof name !== "string" || name.length === 0) return undefined
   if (typeof example !== "string") return undefined
@@ -382,7 +389,7 @@ export function evaluateAlert(
   )
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly SocketExceptionRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly SocketExceptionRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -406,8 +413,8 @@ type SocketRunOutcome =
       readonly note: string
     }
 
-/** Everything a CI run or a developer machine may export, narrowed to what the guidance reads. */
-type Env = Readonly<Record<string, string | undefined>>
+// `Env` lives in shared.ts, so a check that needs only the type does not import this check.
+export type { Env } from "./shared.js"
 
 /**
  * Parses stdout as JSON; `null` when it is not (a literal JSON `null` is equally unusable).
@@ -431,7 +438,7 @@ function parseEnvelope(stdout: string): unknown {
  * @internal Exported for direct unit coverage: see this module's own doc comment.
  */
 export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOutcome {
-  const terminated = abnormalTermination(result, "socket-package-score")
+  const terminated = describeAbnormalTermination(result, "socket-package-score")
   if (terminated) return { kind: "fail", rationale: terminated }
 
   const parsed = parseEnvelope(result.stdout)
@@ -442,10 +449,10 @@ export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOu
       rationale:
         problem === undefined
           ? `The Socket score script produced no parseable JSON output (exit code ${String(result.exitCode)}).`
-          : socketGuidance(problem, env),
+          : formatSocketGuidance(problem, env),
     }
   }
-  if (!isPlainObject(parsed) || typeof parsed["ok"] !== "boolean") {
+  if (!getIsPlainObject(parsed) || typeof parsed["ok"] !== "boolean") {
     return {
       kind: "fail",
       rationale: 'The Socket score script produced JSON with no recognized "ok" boolean field.',
@@ -462,11 +469,12 @@ export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOu
       return {
         kind: "degraded",
         code: "no-key",
-        rationale: `the Socket scan did not run, so its alerts were not checked.\n${socketGuidance(problem, env)}`,
+        rationale: `the Socket scan did not run, so its alerts were not checked.\n${formatSocketGuidance(problem, env)}`,
       }
     }
-    if (problem !== undefined) return { kind: "fail", rationale: socketGuidance(problem, env) }
-    const detail = [safeString(parsed["message"]), safeString(parsed["cause"])]
+    if (problem !== undefined)
+      return { kind: "fail", rationale: formatSocketGuidance(problem, env) }
+    const detail = [formatSafeString(parsed["message"]), formatSafeString(parsed["cause"])]
       .filter((part) => part.length > 0)
       .join(": ")
     return {
@@ -476,7 +484,7 @@ export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOu
   }
 
   const data = parsed["data"]
-  if (!isPlainObject(data)) {
+  if (!getIsPlainObject(data)) {
     return {
       kind: "fail",
       rationale: "The Socket score script reported success without a data object.",
@@ -496,7 +504,7 @@ export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOu
   if (!Array.isArray(rawAlerts)) {
     return { kind: "fail", rationale: 'The Socket score script\'s "alerts" is not an array.' }
   }
-  const selfPackage = safeString(data["package"])
+  const selfPackage = formatSafeString(data["package"])
   const normalized = rawAlerts.map((raw) => normalizeAlert(raw, selfPackage))
   const malformedIndex = normalized.findIndex((alert) => alert === undefined)
   if (malformedIndex !== -1) {
@@ -506,8 +514,8 @@ export function interpretSocketRun(result: CheckEvidence, env: Env): SocketRunOu
     }
   }
   const unique = new Map((normalized as NormalizedSocketAlert[]).map((alert) => [alert.id, alert]))
-  const scored = safeString(data["scoredVersion"])
-  const requested = safeString(data["requestedVersion"])
+  const scored = formatSafeString(data["scoredVersion"])
+  const requested = formatSafeString(data["requestedVersion"])
   const note =
     scored !== "" && requested !== "" && scored !== requested
       ? ` (scored the latest published version ${scored}; ${requested} is not on Socket yet)`
@@ -531,9 +539,10 @@ export function evaluateFinalVerdict(
   if (configErrors.length > 0) {
     return {
       outcome: "fail",
-      rationale: ["SOCKET_POLICY is misconfigured:", ...configErrors.map((e) => `- ${e}`)].join(
-        "\n",
-      ),
+      rationale: [
+        "SOCKET_POLICY is misconfigured. Fix each entry:",
+        ...configErrors.map((e) => `- ${e}`),
+      ].join("\n"),
     }
   }
   // Stryker restore all
@@ -567,26 +576,34 @@ export function evaluateFinalVerdict(
         : d.verdict === "unmatched"
           ? "no reconciled exception record (registry integrity failure)"
           : `exception incomplete (missing: ${d.missing.join(", ")})`
-    return `- ${d.alert.id} [${d.alert.severity}]: ${detail}`
+    return `- ${d.alert.id} [${d.alert.severity}]${formatCweSuffix([CWE_UNTRUSTWORTHY_COMPONENT])}: ${detail}`
   })
 
   return {
     outcome: "fail",
     rationale: [
-      `${String(offenders.length + registry.staleRecords.length)} Socket alert(s) or stale record(s) need attention:`,
+      `${String(offenders.length + registry.staleRecords.length)} Socket alert(s) or stale record(s) need attention. Fix or record each one:`,
       ...offenderLines,
       ...staleLines,
     ].join("\n"),
   }
 }
 
-export function securitySocket(): CheckDefinitionConfig {
+/**
+ * @param env - the environment to inspect for CI, passed in by the caller.
+ * @returns the `SecuritySocket` check.
+ */
+export function createSecuritySocketCheck(env: Env): CheckDefinitionConfig {
   return {
     run: ["node", SCRIPT_PATH],
     policy: async ({ result }): Promise<PolicyResult> => {
-      const run = interpretSocketRun(result, process.env)
+      const run = interpretSocketRun(result, env)
       if (run.kind === "degraded") {
-        return degraded({ check: "SecuritySocket", code: run.code, rationale: run.rationale })
+        return judgeDegradation({
+          check: "SecuritySocket",
+          code: run.code,
+          rationale: run.rationale,
+        })
       }
       if (run.kind !== "ok") return { outcome: run.kind, rationale: run.rationale }
 
@@ -594,7 +611,7 @@ export function securitySocket(): CheckDefinitionConfig {
       const persisted = await loadAndReconcileExceptionRegistry(
         registryPath,
         REGISTRY_RELATIVE_PATH,
-        registrySchema,
+        REGISTRY_SCHEMA,
         run.alerts,
         createSocketStub,
       )

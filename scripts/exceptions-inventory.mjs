@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // "What rules are we breaking on purpose, and why?" answered once, across every exception registry.
 //
 //   internal-package-contract exceptions [--json]
@@ -11,7 +13,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
+import { getIsEntryPoint } from "./entry-point.mjs"
 
 /** Where a repository keeps its exception registries. */
 export const REGISTRY_DIR = ".repo-contract/exceptions"
@@ -26,7 +28,7 @@ const V2_FIELDS = [
 ]
 
 /** @param {unknown} value @returns {boolean} */
-function blank(value) {
+function getBlank(value) {
   return typeof value !== "string" || value.trim() === ""
 }
 
@@ -47,7 +49,7 @@ function describeRecord(record, now) {
     /^\d{4}-\d{2}-\d{2}$/.test(flat.expires) &&
     flat.expires < now.toISOString().slice(0, 10)
   const incomplete =
-    blank(flat.justification) || (!legacy && V2_FIELDS.some((key) => blank(flat[key])))
+    getBlank(flat.justification) || (!legacy && V2_FIELDS.some((key) => getBlank(flat[key])))
   return { type, legacy, expired, incomplete }
 }
 
@@ -57,7 +59,9 @@ function describeRecord(record, now) {
  */
 export function summarizeRegistries(registries, now = new Date()) {
   const summaries = registries.map(({ name, records }) => {
-    const byType = {}
+    // Keyed by each record's own type, so it has no prototype a type such as `__proto__` could reach.
+    /** @type {Record<string, number>} */
+    const byType = Object.create(null)
     let legacy = 0
     let expired = 0
     let incomplete = 0
@@ -97,7 +101,8 @@ export function collectInventory(cwd, now = new Date()) {
     try {
       const parsed = JSON.parse(readFileSync(path.join(dir, file)).toString())
       const records = Array.isArray(parsed?.exceptions) ? parsed.exceptions : undefined
-      if (records === undefined) throw new Error('no "exceptions" array')
+      if (records === undefined)
+        throw new Error('no "exceptions" array. Add an "exceptions" list to the registry file.')
       registries.push({ name, records })
     } catch (error) {
       errors.push({ name, error: error instanceof Error ? error.message : String(error) })
@@ -149,7 +154,7 @@ export function runInventory(argv, cwd, out) {
 }
 
 // Stryker disable BlockStatement, ConditionalExpression, CallExpression, LogicalOperator, MethodExpression: process entry point, exercised only by spawning the script
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (getIsEntryPoint(import.meta.url)) {
   runInventory(process.argv.slice(2), process.cwd(), process.stdout)
 }
 // Stryker restore BlockStatement, ConditionalExpression, CallExpression, LogicalOperator, MethodExpression

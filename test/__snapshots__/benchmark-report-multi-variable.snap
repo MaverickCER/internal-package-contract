@@ -4,7 +4,7 @@ What does adopting this package add to latency, CPU, memory and compute spend, a
 
 ## What adopting this package costs
 
-For a typical workload of **80 items** per operation, routing the work through `demo` adds **1.80 ms** per operation compared with a bare-minimum baseline (**225% of the baseline**). Overall, it grows O(n) with workload size (measured exponent 0.88). At list prices that is on the order of **~$0.01 per million operations** of compute.
+For a typical workload of **80 items** per operation, routing the work through `demo` adds **1.80 ms** per operation. Against a bare-minimum baseline, that is **225% of the baseline**. Overall, it grows O(n) with workload size (measured exponent 0.88). At list prices that is on the order of **~$0.01 per million operations** of compute.
 
 > The relative figure and the growth class are the steadier ones. Both come from the same run, so they depend far less on the machine than a time does. Runtime behaviour and contention on the runner still move them. The growth class is an empirical fit to the sizes tested, not a proof of asymptotic complexity. Dollar figures are **order-of-magnitude** estimates from published list prices on shared hardware (see _Cost model_ below). They show scale, not a budget.
 
@@ -56,9 +56,9 @@ Every function the package exposes is measured on its own across the full size l
 
 > **Could not be determined.** The big-O of these could not be measured, so they are not checked against their documentation:
 >
-> - `load` (varying size): only 1 size size gave a usable measurement and a growth rate needs at least 2; lost: n10 failed (boom)
+> - `load` (varying size): only 1 size gave a usable measurement, and a growth rate needs at least 2. Lost: n10 failed (boom)
 
-### `load`
+### load
 
 **Why we benchmark it.** Loads every field of every item once.
 
@@ -83,7 +83,7 @@ Every function the package exposes is measured on its own across the full size l
 | 80 | 800 µs | 960 µs | 400 µs | 800 B | 1,250 |
 | 160 | 1.60 ms | 1.92 ms | 800 µs | 1.6 KiB | 625 |
 
-##### Varying `widths`
+#### Varying widths
 
 How many fields each item has.
 
@@ -98,7 +98,7 @@ How many fields each item has.
 | 80 | 640 µs | 768 µs | 320 µs | 800 B | 1,563 |
 | 160 | 2.56 ms | 3.07 ms | 1.28 ms | 1.6 KiB | 391 |
 
-##### Varying `size`
+#### Varying size
 
 How deeply each item nests.
 
@@ -119,7 +119,7 @@ _No function declared how it is used in the end-to-end run (`inEndToEnd`), so th
 
 ## Cost model
 
-Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040 per vCPU-hour, billed on CPU time). **High** is duration-and-memory-priced functions ($0.000017 per GB-second, billed on wall time, at least 128 MB reserved). Both are rounded list prices and change over time; override them in `benchmark.config.json` → `costRates` to match your platform and negotiated pricing.
+Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040 per vCPU-hour, billed on CPU time). **High** is duration-and-memory-priced functions ($0.000017 per GB-second, billed on wall time, at least 128 MB reserved). Both are rounded list prices and change over time. Override them in `benchmark.config.json` → `costRates` to match your platform and negotiated pricing.
 
 ## Environment and method
 
@@ -128,4 +128,4 @@ Estimates use two bracketing price shapes. **Low** is CPU-priced compute ($0.040
 - Git: `abc1234` on `main`
 - Sizes: 20, 40, 80, 160 items: One item processed per unit of n.
 
-**Do not compare these numbers with another machine's, another day's, or another package's.** They show how _this_ package's cost changes between runs on comparable hardware, and how it scales with size. See [READING-BENCHMARKS.md](READING-BENCHMARKS.md).
+**Do not compare these numbers with another machine's, another day's, or another package's.** They show how _this_ package's cost changes between runs on comparable hardware. They also show how it scales with size. See [READING-BENCHMARKS.md](READING-BENCHMARKS.md).

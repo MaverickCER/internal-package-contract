@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { docsFragments } from "../checks/docs-fragments.js"
+import { DOCS_FRAGMENTS_CHECK } from "../checks/docs-fragments.js"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
 let cwd: string
@@ -15,9 +15,11 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true })
 })
 
-describe("docsFragments (policy)", () => {
+describe("DOCS_FRAGMENTS_CHECK (policy)", () => {
   it("passes when the scan found nothing broken", async () => {
-    const result = await docsFragments.policy(makeContext(makeJsonResult({ ok: true, broken: [] })))
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
+      makeContext(makeJsonResult({ ok: true, broken: [] })),
+    )
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Docs (fragments): every local heading link resolves.",
@@ -25,7 +27,9 @@ describe("docsFragments (policy)", () => {
   })
 
   it("fails when the scan itself terminated abnormally, naming check-docs-fragments (not a blank tool name) in the rationale", async () => {
-    const result = await docsFragments.policy(makeContext(makeResult({ status: "timed_out" })))
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(result).toEqual({
       outcome: "fail",
       rationale: "check-docs-fragments did not run to completion (status: timed_out).",
@@ -33,7 +37,7 @@ describe("docsFragments (policy)", () => {
   })
 
   it("fails, appending printed output, when the scan's output could not be parsed as JSON", async () => {
-    const result = await docsFragments.policy(
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
       makeContext(
         makeResult({
           output: { format: "json", success: false, error: "bad" },
@@ -43,30 +47,32 @@ describe("docsFragments (policy)", () => {
     )
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Docs (fragments): output could not be parsed as JSON.\nraw output",
+      rationale:
+        "Docs (fragments): output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\nraw output",
     })
   })
 
   it("fails when the scan itself reported ok: false", async () => {
-    const result = await docsFragments.policy(
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
       makeContext(makeJsonResult({ ok: false, error: "glob failed" })),
     )
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Docs (fragments): scan failed: glob failed.",
+      rationale: "Docs (fragments): scan failed: glob failed. Fix that, then run the check again.",
     })
   })
 
   it("falls back to 'unknown error' when the scan reports ok: false with no error field at all", async () => {
-    const result = await docsFragments.policy(makeContext(makeJsonResult({ ok: false })))
+    const result = await DOCS_FRAGMENTS_CHECK.policy(makeContext(makeJsonResult({ ok: false })))
     expect(result).toEqual({
       outcome: "fail",
-      rationale: "Docs (fragments): scan failed: unknown error.",
+      rationale:
+        "Docs (fragments): scan failed: unknown error. Fix that, then run the check again.",
     })
   })
 
   it("treats a missing broken field as no broken links (not just an empty array)", async () => {
-    const result = await docsFragments.policy(makeContext(makeJsonResult({ ok: true })))
+    const result = await DOCS_FRAGMENTS_CHECK.policy(makeContext(makeJsonResult({ ok: true })))
     expect(result).toEqual({
       outcome: "pass",
       rationale: "Docs (fragments): every local heading link resolves.",
@@ -74,7 +80,7 @@ describe("docsFragments (policy)", () => {
   })
 
   it("fails, listing each broken fragment with its available headings", async () => {
-    const result = await docsFragments.policy(
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -93,14 +99,14 @@ describe("docsFragments (policy)", () => {
     expect(result).toEqual({
       outcome: "fail",
       rationale: [
-        "Docs (fragments): 1 broken heading link(s):",
+        "Docs (fragments): 1 broken heading link(s). Fix each link or heading:",
         "- CONTRIBUTING.md:26: #expected--golden-regression-fixtures does not match any heading in examples/README.md. Available: golden-regression-testing, looking-for-something-specific",
       ].join("\n"),
     })
   })
 
   it("reports '(no headings)' when the target file has none", async () => {
-    const result = await docsFragments.policy(
+    const result = await DOCS_FRAGMENTS_CHECK.policy(
       makeContext(
         makeJsonResult({
           ok: true,

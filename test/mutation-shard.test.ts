@@ -6,12 +6,12 @@ import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   expandMutate,
-  fileOfTarget,
-  filesOfTargets,
+  getFileOfTarget,
+  getFilesOfTargets,
   loadStrykerConfig,
   mutateGlobsOf,
-  shardMutation,
-  shardSpecOf,
+  getShardMutation,
+  getShardSpecOf,
 } from "../scripts/mutation/shard.mjs"
 
 let root: string
@@ -27,23 +27,23 @@ const put = (file: string, bytes: number): void => {
   writeFileSync(path.join(root, file), "x".repeat(bytes))
 }
 
-describe("shardSpecOf", () => {
+describe("getShardSpecOf", () => {
   it("reads the selector from IPC_MUTATION_SHARD", () => {
-    expect(shardSpecOf({ IPC_MUTATION_SHARD: "2/5" })).toBe("2/5")
+    expect(getShardSpecOf({ IPC_MUTATION_SHARD: "2/5" })).toBe("2/5")
   })
 
   it("is undefined, not a string, when the variable is not set", () => {
-    expect(shardSpecOf({})).toBeUndefined()
+    expect(getShardSpecOf({})).toBeUndefined()
   })
 
   it("treats an absent, empty or blank variable as no sharding", () => {
-    expect(shardSpecOf({})).toBeUndefined()
-    expect(shardSpecOf({ IPC_MUTATION_SHARD: "" })).toBeUndefined()
-    expect(shardSpecOf({ IPC_MUTATION_SHARD: "  " })).toBeUndefined()
+    expect(getShardSpecOf({})).toBeUndefined()
+    expect(getShardSpecOf({ IPC_MUTATION_SHARD: "" })).toBeUndefined()
+    expect(getShardSpecOf({ IPC_MUTATION_SHARD: "  " })).toBeUndefined()
   })
 
   it("trims the selector", () => {
-    expect(shardSpecOf({ IPC_MUTATION_SHARD: " 1/3 " })).toBe("1/3")
+    expect(getShardSpecOf({ IPC_MUTATION_SHARD: " 1/3 " })).toBe("1/3")
   })
 })
 
@@ -173,28 +173,28 @@ describe("expandMutate", () => {
   })
 })
 
-describe("fileOfTarget and filesOfTargets", () => {
+describe("getFileOfTarget and getFilesOfTargets", () => {
   it("name the file of a target, with or without ranges", () => {
-    expect(fileOfTarget("src/a.ts")).toBe("src/a.ts")
-    expect(fileOfTarget("src/a.ts:1-10")).toBe("src/a.ts")
-    expect(fileOfTarget("src/a.ts:1-10,src/a.ts:20:1-30:4")).toBe("src/a.ts")
+    expect(getFileOfTarget("src/a.ts")).toBe("src/a.ts")
+    expect(getFileOfTarget("src/a.ts:1-10")).toBe("src/a.ts")
+    expect(getFileOfTarget("src/a.ts:1-10,src/a.ts:20:1-30:4")).toBe("src/a.ts")
   })
 
   it("do not take a colon followed by something other than a range for one", () => {
-    expect(fileOfTarget("src/a:1.ts")).toBe("src/a:1.ts")
-    expect(fileOfTarget("src/a:x-y.ts")).toBe("src/a:x-y.ts")
-    expect(fileOfTarget("src/a:1-.ts")).toBe("src/a:1-.ts")
+    expect(getFileOfTarget("src/a:1.ts")).toBe("src/a:1.ts")
+    expect(getFileOfTarget("src/a:x-y.ts")).toBe("src/a:x-y.ts")
+    expect(getFileOfTarget("src/a:1-.ts")).toBe("src/a:1-.ts")
   })
 
   it("list each file once, sorted", () => {
-    expect(filesOfTargets(["src/b.ts", "src/a.ts:1-2,src/a.ts:5-6", "src/b.ts"])).toEqual([
+    expect(getFilesOfTargets(["src/b.ts", "src/a.ts:1-2,src/a.ts:5-6", "src/b.ts"])).toEqual([
       "src/a.ts",
       "src/b.ts",
     ])
   })
 })
 
-describe("shardMutation", () => {
+describe("getShardMutation", () => {
   const sizes: Record<string, number> = {
     "src/big.ts": 100,
     "src/mid.ts": 60,
@@ -202,11 +202,11 @@ describe("shardMutation", () => {
     "src/tiny.ts": 1,
   }
   const files = Object.keys(sizes)
-  const sizeOf = (file: string): number => sizes[file] as number
+  const getSizeOf = (file: string): number => sizes[file] as number
 
   it("gives each shard a disjoint part and together all the files", () => {
     const parts = [1, 2].map((index) =>
-      shardMutation({ spec: `${String(index)}/2`, files, sizeOf }),
+      getShardMutation({ spec: `${String(index)}/2`, files, sizeOf: getSizeOf }),
     )
     const lists = parts.map((part) => part.args[1]?.split(",") ?? [])
     expect([...lists[0]!, ...lists[1]!].sort()).toEqual([...files].sort())
@@ -214,14 +214,14 @@ describe("shardMutation", () => {
   })
 
   it("balances by size, heaviest first", () => {
-    const first = shardMutation({ spec: "1/2", files, sizeOf })
-    const second = shardMutation({ spec: "2/2", files, sizeOf })
+    const first = getShardMutation({ spec: "1/2", files, sizeOf: getSizeOf })
+    const second = getShardMutation({ spec: "2/2", files, sizeOf: getSizeOf })
     expect(first.args).toEqual(["--mutate", "src/big.ts,src/tiny.ts"])
     expect(second.args).toEqual(["--mutate", "src/mid.ts,src/small.ts"])
   })
 
   it("restricts the run to the shard and keys the restriction by the selector and the files", () => {
-    const part = shardMutation({ spec: "1/2", files, sizeOf })
+    const part = getShardMutation({ spec: "1/2", files, sizeOf: getSizeOf })
     expect(part).toEqual({
       skip: false,
       args: ["--mutate", "src/big.ts,src/tiny.ts"],
@@ -230,49 +230,61 @@ describe("shardMutation", () => {
   })
 
   it("runs every file as one shard of one", () => {
-    const part = shardMutation({ spec: "1/1", files, sizeOf })
+    const part = getShardMutation({ spec: "1/1", files, sizeOf: getSizeOf })
     expect(part.args[1]?.split(",").sort()).toEqual([...files].sort())
   })
 
   it("is the same plan every time", () => {
-    expect(shardMutation({ spec: "2/3", files, sizeOf })).toEqual(
-      shardMutation({ spec: "2/3", files: [...files].reverse(), sizeOf }),
+    expect(getShardMutation({ spec: "2/3", files, sizeOf: getSizeOf })).toEqual(
+      getShardMutation({ spec: "2/3", files: [...files].reverse(), sizeOf: getSizeOf }),
     )
   })
 
   it("refuses a selector that is not i/n", () => {
-    expect(() => shardMutation({ spec: "two", files, sizeOf })).toThrow(/IPC_MUTATION_SHARD/)
-    expect(() => shardMutation({ spec: "0/2", files, sizeOf })).toThrow(/IPC_MUTATION_SHARD/)
-    expect(() => shardMutation({ spec: "3/2", files, sizeOf })).toThrow(/IPC_MUTATION_SHARD/)
+    expect(() => getShardMutation({ spec: "two", files, sizeOf: getSizeOf })).toThrow(
+      /IPC_MUTATION_SHARD/,
+    )
+    expect(() => getShardMutation({ spec: "0/2", files, sizeOf: getSizeOf })).toThrow(
+      /IPC_MUTATION_SHARD/,
+    )
+    expect(() => getShardMutation({ spec: "3/2", files, sizeOf: getSizeOf })).toThrow(
+      /IPC_MUTATION_SHARD/,
+    )
   })
 
   it("names the selector's problem, not only that there is one", () => {
-    expect(() => shardMutation({ spec: "3/2", files, sizeOf })).toThrow(/3/)
+    expect(() => getShardMutation({ spec: "3/2", files, sizeOf: getSizeOf })).toThrow(/3/)
   })
 
   it("refuses more shards than files, because an empty shard would have no report to merge", () => {
-    expect(() => shardMutation({ spec: "1/5", files, sizeOf })).toThrow(/4 file/)
+    expect(() => getShardMutation({ spec: "1/5", files, sizeOf: getSizeOf })).toThrow(/4 file/)
   })
 
   it("allows as many slices as there are files", () => {
     const parts = [1, 2, 3, 4].map((index) =>
-      shardMutation({ spec: `${String(index)}/4`, files, sizeOf }),
+      getShardMutation({ spec: `${String(index)}/4`, files, sizeOf: getSizeOf }),
     )
     expect(parts.map((part) => part.args[1]?.split(",").length)).toEqual([1, 1, 1, 1])
   })
 
   it("keeps a target's ranges in the shard that mutates it", () => {
     const ranged = ["src/a.ts:1-10,src/a.ts:20-30", "src/b.ts"]
-    const part = shardMutation({ spec: "1/2", files: ranged, sizeOf: (target) => target.length })
-    const other = shardMutation({ spec: "2/2", files: ranged, sizeOf: (target) => target.length })
-    expect([part.args[1], other.args[1]].sort()).toEqual([
+    const part = getShardMutation({ spec: "1/2", files: ranged, sizeOf: (target) => target.length })
+    const other = getShardMutation({
+      spec: "2/2",
+      files: ranged,
+      sizeOf: (target) => target.length,
+    })
+    expect([String(part.args[1]), String(other.args[1])].sort()).toEqual([
       "src/a.ts:1-10,src/a.ts:20-30",
       "src/b.ts",
     ])
   })
 
   it("refuses a package with nothing to mutate", () => {
-    expect(() => shardMutation({ spec: "1/1", files: [], sizeOf })).toThrow(/nothing to mutate/)
+    expect(() => getShardMutation({ spec: "1/1", files: [], sizeOf: getSizeOf })).toThrow(
+      /nothing to mutate/,
+    )
   })
 })
 

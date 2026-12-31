@@ -13,8 +13,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-const script = path.resolve(__dirname, "../scripts/socket-package-score.mjs")
-const fixture = readFileSync(
+const SCRIPT = path.resolve(__dirname, "../scripts/socket-package-score.mjs")
+const FIXTURE = readFileSync(
   path.join(__dirname, "fixtures/socket-score-data-cap-0.4.0.json"),
   "utf8",
 )
@@ -60,15 +60,20 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(cwd, { recursive: true, force: true }))
 
-function run(
-  pkg: unknown,
-  config: unknown,
-  pathOverride?: string,
-  extraEnv: Record<string, string> = {},
-): { readonly out: ScoreOutput; readonly calls: Record<string, number> } {
+function run({
+  pkg,
+  config,
+  pathOverride,
+  extraEnv = {},
+}: {
+  pkg: unknown
+  config: unknown
+  pathOverride?: string
+  extraEnv?: Record<string, string>
+}): { readonly out: ScoreOutput; readonly calls: Record<string, number> } {
   if (pkg !== undefined) writeFileSync(path.join(cwd, "package.json"), JSON.stringify(pkg))
   if (config !== undefined) installFakes(binDir, config)
-  const result = spawnSync(process.execPath, [script], {
+  const result = spawnSync(process.execPath, [SCRIPT], {
     cwd,
     encoding: "utf8",
     env: {
@@ -98,28 +103,29 @@ interface ScoreOutput {
   }
 }
 
-const notFound = JSON.stringify({ ok: false, message: "Socket API error", data: { code: 404 } })
+const NOT_FOUND = JSON.stringify({ ok: false, message: "Socket API error", data: { code: 404 } })
 
 describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => {
   it("skips when there is no package.json", () => {
-    const { out } = run(undefined, undefined)
+    const { out } = run({ pkg: undefined, config: undefined })
     expect(out).toEqual({ ok: true, data: { skipped: "no package.json in the working directory" } })
   })
 
   it("skips a private or unnamed package", () => {
     const reason = "package is private or unnamed, so nothing is published"
     expect(
-      run({ name: "x", version: "1.0.0", private: true }, { socket: {} }).out.data.skipped,
+      run({ pkg: { name: "x", version: "1.0.0", private: true }, config: { socket: {} } }).out.data
+        .skipped,
     ).toBe(reason)
-    expect(run({ version: "1.0.0" }, { socket: {} }).out.data.skipped).toBe(reason)
-    expect(run({ name: "x" }, { socket: {} }).out.data.skipped).toBe(reason)
+    expect(run({ pkg: { version: "1.0.0" }, config: { socket: {} } }).out.data.skipped).toBe(reason)
+    expect(run({ pkg: { name: "x" }, config: { socket: {} } }).out.data.skipped).toBe(reason)
   })
 
   it("flattens the package's own and transitive alerts from a real captured score", () => {
-    const { out } = run(
-      { name: "data-cap", version: "0.4.0" },
-      { socket: { "npm/data-cap@0.4.0": fixture } },
-    )
+    const { out } = run({
+      pkg: { name: "data-cap", version: "0.4.0" },
+      config: { socket: { "npm/data-cap@0.4.0": FIXTURE } },
+    })
     // spawn argv: [node-script] package score npm data-cap@0.4.0; key is argv[5]
     expect(out.ok).toBe(true)
     expect(out.data).toMatchObject({
@@ -147,32 +153,38 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
 
   it("tolerates a score with no self or transitive section", () => {
     const body = JSON.stringify({ ok: true, data: { purl: "p" } })
-    const { out } = run({ name: "a", version: "1.0.0" }, { socket: { "npm/a@1.0.0": body } })
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": body } },
+    })
     expect(out.data.alerts).toEqual([])
-    const noData = run(
-      { name: "a", version: "1.0.0" },
-      { socket: { "npm/a@1.0.0": JSON.stringify({ ok: true }) } },
-    )
+    const noData = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": JSON.stringify({ ok: true }) } },
+    })
     expect(noData.out.data.alerts).toEqual([])
   })
 
   it("falls back to the latest published version when this one is unknown to Socket", () => {
-    const { out } = run(
-      { name: "data-cap", version: "9.9.9" },
-      { socket: { "npm/data-cap@9.9.9": notFound, "npm/data-cap@0.4.0": fixture }, npm: '"0.4.0"' },
-    )
+    const { out } = run({
+      pkg: { name: "data-cap", version: "9.9.9" },
+      config: {
+        socket: { "npm/data-cap@9.9.9": NOT_FOUND, "npm/data-cap@0.4.0": FIXTURE },
+        npm: '"0.4.0"',
+      },
+    })
     expect(out.data).toMatchObject({ requestedVersion: "9.9.9", scoredVersion: "0.4.0" })
   })
 
   it("reports an unpublished package when npm has no such package either", () => {
-    const { out } = run(
-      { name: "brand-new", version: "1.0.0" },
-      {
-        socket: { "npm/brand-new@1.0.0": notFound },
+    const { out } = run({
+      pkg: { name: "brand-new", version: "1.0.0" },
+      config: {
+        socket: { "npm/brand-new@1.0.0": NOT_FOUND },
         npm: JSON.stringify({ error: { code: "E404" } }),
         npmExit: 1,
       },
-    )
+    })
     expect(out).toEqual({ ok: true, data: { unpublished: true, requestedVersion: "1.0.0" } })
   })
 
@@ -182,48 +194,51 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
       message: "Auth Error",
       cause: "You need to provide an API token.",
     }
-    const { out } = run(
-      { name: "a", version: "1.0.0" },
-      { socket: { "npm/a@1.0.0": JSON.stringify(envelope) } },
-    )
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": JSON.stringify(envelope) } },
+    })
     expect(out).toEqual(envelope)
   })
 
   it("waits out HTTP 429 and succeeds on a later attempt", () => {
     const limited = JSON.stringify({ ok: false, message: "Socket API error", data: { code: 429 } })
-    const { out, calls } = run(
-      { name: "a", version: "1.0.0" },
-      {
+    const { out, calls } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: {
         socket: {
           "npm/a@1.0.0": [limited, limited, JSON.stringify({ ok: true, data: { purl: "p" } })],
         },
       },
-    )
+    })
     expect(out.ok).toBe(true)
     expect(calls["npm/a@1.0.0"]).toBe(3)
   })
 
   it("gives up on persistent 429 after the retry budget and reports it", () => {
     const limited = JSON.stringify({ ok: false, message: "Socket API error", data: { code: 429 } })
-    const { out, calls } = run(
-      { name: "a", version: "1.0.0" },
-      { socket: { "npm/a@1.0.0": limited } },
-    )
+    const { out, calls } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": limited } },
+    })
     expect(out.data.code).toBe(429)
     expect(calls["npm/a@1.0.0"]).toBe(4)
   })
 
   it("reports unparseable CLI output, truncating the cause", () => {
-    const { out } = run(
-      { name: "a", version: "1.0.0" },
-      { socket: { "npm/a@1.0.0": "x".repeat(900) } },
-    )
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": "x".repeat(900) } },
+    })
     expect(out.message).toBe("Unparseable Output")
     expect((out.cause as string).length).toBe(500)
   })
 
   it("reports an empty CLI output without a cause", () => {
-    const { out } = run({ name: "a", version: "1.0.0" }, { socket: { "npm/a@1.0.0": "" } })
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: { socket: { "npm/a@1.0.0": "" } },
+    })
     expect(out).toMatchObject({ ok: false, message: "Unparseable Output", cause: "" })
   })
 
@@ -237,11 +252,11 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
     const nodeOnly = path.join(cwd, "node-only-bin")
     mkdirSync(nodeOnly)
     symlinkSync(process.execPath, path.join(nodeOnly, "node"))
-    const { out } = run(
-      { name: "a", version: "1.0.0" },
-      undefined,
-      `${npmOnly}${path.delimiter}${nodeOnly}`,
-    )
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: undefined,
+      pathOverride: `${npmOnly}${path.delimiter}${nodeOnly}`,
+    })
     expect(out).toMatchObject({
       ok: false,
       message: "Spawn Error",
@@ -253,7 +268,11 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
   it("reports a missing npm as a failed lookup, not as an unpublished package", () => {
     const empty = path.join(cwd, "empty-bin")
     mkdirSync(empty)
-    const { out } = run({ name: "a", version: "1.0.0" }, undefined, empty)
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: undefined,
+      pathOverride: empty,
+    })
     expect(out).toMatchObject({
       ok: false,
       message: "npm Lookup Failed",
@@ -262,14 +281,14 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
   })
 
   it("does not treat a transient npm failure as an unpublished version", () => {
-    const { out } = run(
-      { name: "a", version: "1.0.0" },
-      {
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: {
         socket: {},
         npm: JSON.stringify({ error: { code: "ETIMEDOUT", summary: "network timeout" } }),
         npmExit: 1,
       },
-    )
+    })
     expect(out).toMatchObject({
       ok: false,
       message: "npm Lookup Failed",
@@ -279,9 +298,9 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
   })
 
   it("does not call a failed lookup of the latest version 'never published'", () => {
-    const { out } = run(
-      { name: "a", version: "1.0.0" },
-      {
+    const { out } = run({
+      pkg: { name: "a", version: "1.0.0" },
+      config: {
         socket: { "npm/a@1.0.0": JSON.stringify({ ok: false, data: { code: 404 } }) },
         npmFor: {
           "a@1.0.0": '"1.0.0"',
@@ -289,7 +308,7 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
         },
         npmExit: 0,
       },
-    )
+    })
     expect(out).toMatchObject({
       ok: false,
       message: "npm Lookup Failed",
@@ -299,52 +318,64 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
 
   describe("score cache", () => {
     const pkg = { name: "data-cap", version: "0.4.0" }
-    const config = { socket: { "npm/data-cap@0.4.0": fixture }, npm: '"0.4.0"' }
+    const config = { socket: { "npm/data-cap@0.4.0": FIXTURE }, npm: '"0.4.0"' }
 
     it("serves a repeat run from the cache without asking Socket again", () => {
-      const first = run(pkg, config)
+      const first = run({ pkg, config })
       expect(first.calls["npm/data-cap@0.4.0"]).toBe(1)
       expect(first.out.data["cached"]).toBeUndefined()
 
-      const second = run(undefined, undefined)
+      const second = run({ pkg: undefined, config: undefined })
       expect(second.calls["npm/data-cap@0.4.0"]).toBe(1)
       expect(second.out.data).toMatchObject({ cached: true, scoredVersion: "0.4.0" })
       expect(second.out.data.alerts).toEqual(first.out.data.alerts)
     })
 
     it("scans again once the cached entry is older than the lifetime", () => {
-      run(pkg, config)
+      run({ pkg, config })
       const entry = path.join(cwd, "score-cache", "data-cap@0.4.0.json")
       const stored = JSON.parse(readFileSync(entry, "utf8"))
       writeFileSync(entry, JSON.stringify({ ...stored, savedAt: Date.now() - 25 * 3_600_000 }))
-      expect(run(undefined, undefined).calls["npm/data-cap@0.4.0"]).toBe(2)
+      expect(run({ pkg: undefined, config: undefined }).calls["npm/data-cap@0.4.0"]).toBe(2)
     })
 
     it("honors a custom lifetime in hours", () => {
-      run(pkg, config)
+      run({ pkg, config })
       const entry = path.join(cwd, "score-cache", "data-cap@0.4.0.json")
       const stored = JSON.parse(readFileSync(entry, "utf8"))
       writeFileSync(entry, JSON.stringify({ ...stored, savedAt: Date.now() - 3 * 3_600_000 }))
-      const shortLived = run(undefined, undefined, undefined, { IPC_SOCKET_CACHE_TTL_HOURS: "2" })
+      const shortLived = run({
+        pkg: undefined,
+        config: undefined,
+        extraEnv: { IPC_SOCKET_CACHE_TTL_HOURS: "2" },
+      })
       expect(shortLived.calls["npm/data-cap@0.4.0"]).toBe(2)
     })
 
     it("treats a nonsense lifetime as the default 24 hours", () => {
-      run(pkg, config)
-      const reused = run(undefined, undefined, undefined, { IPC_SOCKET_CACHE_TTL_HOURS: "-5" })
+      run({ pkg, config })
+      const reused = run({
+        pkg: undefined,
+        config: undefined,
+        extraEnv: { IPC_SOCKET_CACHE_TTL_HOURS: "-5" },
+      })
       expect(reused.calls["npm/data-cap@0.4.0"]).toBe(1)
     })
 
     it("never caches a failure", () => {
       const auth = JSON.stringify({ ok: false, message: "Auth Error", cause: "no token" })
       const failing = { socket: { "npm/data-cap@0.4.0": auth }, npm: '"0.4.0"' }
-      expect(run(pkg, failing).out.ok).toBe(false)
-      expect(run(undefined, undefined).calls["npm/data-cap@0.4.0"]).toBe(2)
+      expect(run({ pkg, config: failing }).out.ok).toBe(false)
+      expect(run({ pkg: undefined, config: undefined }).calls["npm/data-cap@0.4.0"]).toBe(2)
     })
 
     it("is bypassed entirely when switched off", () => {
-      run(pkg, config, undefined, { IPC_SOCKET_CACHE: "off" })
-      const again = run(undefined, undefined, undefined, { IPC_SOCKET_CACHE: "off" })
+      run({ pkg, config, extraEnv: { IPC_SOCKET_CACHE: "off" } })
+      const again = run({
+        pkg: undefined,
+        config: undefined,
+        extraEnv: { IPC_SOCKET_CACHE: "off" },
+      })
       expect(again.calls["npm/data-cap@0.4.0"]).toBe(2)
       expect(again.out.data["cached"]).toBeUndefined()
     })
@@ -352,12 +383,12 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
     it("reuses the latest published version's score for an unpublished version", () => {
       const unpublished = { name: "data-cap", version: "9.9.9" }
       const fallback = {
-        socket: { "npm/data-cap@9.9.9": notFound, "npm/data-cap@0.4.0": fixture },
+        socket: { "npm/data-cap@9.9.9": NOT_FOUND, "npm/data-cap@0.4.0": FIXTURE },
         npm: '"0.4.0"',
         npmFor: { "data-cap@9.9.9": JSON.stringify({ error: { code: "E404" } }) },
       }
-      run(unpublished, fallback)
-      const again = run(undefined, undefined)
+      run({ pkg: unpublished, config: fallback })
+      const again = run({ pkg: undefined, config: undefined })
       expect(again.calls["npm/data-cap@9.9.9"]).toBe(1)
       expect(again.calls["npm/data-cap@0.4.0"]).toBe(1)
       expect(again.out.data).toMatchObject({
@@ -370,8 +401,12 @@ describe.skipIf(process.platform === "win32")("socket-package-score.mjs", () => 
     it("falls back to scanning when the cache directory cannot be written", () => {
       const blocker = path.join(cwd, "blocker")
       writeFileSync(blocker, "a file, not a directory")
-      const result = run(pkg, config, undefined, {
-        IPC_SOCKET_CACHE_DIR: path.join(blocker, "nested"),
+      const result = run({
+        pkg,
+        config,
+        extraEnv: {
+          IPC_SOCKET_CACHE_DIR: path.join(blocker, "nested"),
+        },
       })
       expect(result.out.ok).toBe(true)
       expect(result.out.data.alerts.length).toBeGreaterThan(0)

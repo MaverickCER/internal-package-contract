@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `EnvContract` check (see checks/env-contract.ts). Reads ci/env.schema.ts through
 // scripts/env/run.mjs and prints one JSON envelope: the state, how many contracts it documents, the
 // findings and the generated files that are stale. A schema that cannot be read is `{ ok: false, message }`,

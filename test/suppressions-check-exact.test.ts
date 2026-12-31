@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { packageRoot } from "../checks/shared.js"
-import { suppressions } from "../checks/suppressions.js"
+import { PACKAGE_ROOT } from "../checks/shared.js"
+import { createSuppressionsCheck } from "../checks/suppressions.js"
 import type { Suppression } from "../scripts/suppressions-scan.mjs"
 import {
   COMPLETE_V2,
@@ -27,7 +27,7 @@ const make = (over: Partial<Suppression> = {}): Suppression => ({
   closing: false,
   ...over,
 })
-const numbered = (n: number) =>
+const getNumbered = (n: number) =>
   make({
     id: `suppression:eslint:no-console:src/f${String(n).padStart(2, "0")}.ts:0123456789ab`,
     file: `src/f${String(n).padStart(2, "0")}.ts`,
@@ -61,31 +61,44 @@ const record = (s: Suppression, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 const run = (found: Suppression[], files = 12) =>
-  suppressions().policy(makeContext(makeJsonResult({ ok: true, files, suppressions: found })))
+  createSuppressionsCheck().policy(
+    makeContext(makeJsonResult({ ok: true, files, suppressions: found })),
+  )
 
-describe("suppressions()", () => {
+describe("createSuppressionsCheck()", () => {
   it("runs the scan script and reads its JSON", () => {
-    const check = suppressions()
-    expect(check.run).toEqual(["node", path.join(packageRoot, "scripts", "check-suppressions.mjs")])
+    const check = createSuppressionsCheck()
+    expect(check.run).toEqual([
+      "node",
+      path.join(PACKAGE_ROOT, "scripts", "check-suppressions.mjs"),
+    ])
     expect(check.output).toEqual({ format: "json" })
   })
 
   it("fails when the scan output is unusable, or the scan says it failed", async () => {
     expect(
-      await suppressions().policy(makeContext(makeJsonParseFailure("bad", { stdout: "x" }))),
+      await createSuppressionsCheck().policy(
+        makeContext(makeJsonParseFailure("bad", { stdout: "x" })),
+      ),
     ).toEqual({
       outcome: "fail",
-      rationale: "Suppressions: output could not be parsed as JSON.\nx",
+      rationale:
+        "Suppressions: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\nx",
     })
-    expect(await suppressions().policy(makeContext(makeResult({ status: "timed_out" })))).toEqual({
+    expect(
+      await createSuppressionsCheck().policy(makeContext(makeResult({ status: "timed_out" }))),
+    ).toEqual({
       outcome: "fail",
       rationale: "node did not run to completion (status: timed_out).",
     })
     expect(
-      await suppressions().policy(makeContext(makeJsonResult({ ok: false, error: "no tsc" }))),
+      await createSuppressionsCheck().policy(
+        makeContext(makeJsonResult({ ok: false, error: "no tsc" })),
+      ),
     ).toEqual({
       outcome: "fail",
-      rationale: "Suppressions: could not scan the repository: no tsc",
+      rationale:
+        "Suppressions: could not scan the repository: no tsc Fix that, then run the check again.",
     })
   })
 
@@ -94,7 +107,7 @@ describe("suppressions()", () => {
     const result = await run([])
     expect(result.outcome).toBe("fail")
     const lines = result.rationale.split("\n")
-    expect(lines[0]).toBe(`Suppressions: ${REGISTRY} failed to load:`)
+    expect(lines[0]).toBe(`Suppressions: ${REGISTRY} failed to load. Fix each error:`)
     expect(lines.length).toBeGreaterThan(1)
     for (const line of lines.slice(1)) expect(line.startsWith("- ")).toBe(true)
     expect(result.rationale).toContain("version must be the number 2")
@@ -156,18 +169,16 @@ describe("suppressions()", () => {
     expect(onlyStale.rationale).toContain("Suppressions: 1 problem(s).")
   })
 
-  it("lists at most twenty offenders, and says how many more", async () => {
-    const found = (count: number) => Array.from({ length: count }, (_, i) => numbered(i))
-    const exactly = await run(found(20))
-    expect(exactly.rationale.split("\n")).toHaveLength(21)
-    expect(exactly.rationale).not.toContain("more.")
-    const over = await run(found(21))
-    const lines = over.rationale.split("\n")
-    expect(lines).toHaveLength(22)
-    expect(lines.at(-1)).toBe("...and 1 more.")
-    expect(over.rationale).not.toContain("f20.ts")
-    expect(over.rationale).toContain("Suppressions: 21 problem(s).")
-    expect((await run(found(23))).rationale.split("\n").at(-1)).toBe("...and 3 more.")
+  it("lists every offender, however many there are", async () => {
+    const result = await run(Array.from({ length: 300 }, (_, i) => getNumbered(i)))
+    expect(result.rationale).toContain("Suppressions: 300 problem(s).")
+    expect(result.rationale.split("\n")).toHaveLength(301)
+    const unlisted = Array.from(
+      { length: 300 },
+      (_, i) => `- src/f${String(i).padStart(2, "0")}.ts:`,
+    ).filter((start) => !result.rationale.includes(start))
+    expect(unlisted, "each offender has its own line").toEqual([])
+    expect(result.rationale).not.toMatch(/\bmore\.$/mu)
   })
 
   it("passes, saying what it found, when every suppression gives its reason", async () => {
@@ -184,5 +195,82 @@ describe("suppressions()", () => {
       outcome: "pass",
       rationale: "Suppressions: 2 in 7 file(s) (eslint 1, stryker 1), every one gives its reason.",
     })
+  })
+})
+
+describe("createSuppressionsCheck() with records from before ids carried the full digest", () => {
+  const FULL = "0123456789ab" + "c".repeat(52)
+  const current = make({ id: `suppression:eslint:no-console:src/a.ts:${FULL}` })
+  const legacy = make({ id: "suppression:eslint:no-console:src/a.ts:0123456789ab" })
+
+  it("matches a 12-hex id that starts the full digest, and rewrites it to the full id (accept-and-rewrite)", async () => {
+    writeRegistry(
+      `${JSON.stringify({ exceptions: [record(legacy, { justification: "Kept as written." })] }, null, 2)}\n`,
+    )
+    const result = await run([current])
+    expect(result.outcome).toBe("pass")
+    expect(result.rationale).toContain(
+      `Rewrote 1 short record id(s) in ${REGISTRY} to their full ids; commit that file.`,
+    )
+    const written = JSON.parse(readFileSync(path.join(cwd, REGISTRY), "utf8")) as {
+      exceptions: Record<string, unknown>[]
+    }
+    expect(written.exceptions).toEqual([record(current, { justification: "Kept as written." })])
+    // Read again, the record matches by its full id, and nothing is rewritten.
+    const again = await run([current])
+    expect(again.outcome).toBe("pass")
+    expect(again.rationale).not.toContain("Rewrote")
+  })
+
+  it("says to commit the rewritten file on a run that fails for another reason", async () => {
+    writeRegistry(
+      `${JSON.stringify({ exceptions: [record(legacy, { justification: "Kept as written." })] }, null, 2)}\n`,
+    )
+    const result = await run([current, getNumbered(0)])
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale.split("\n").at(-1)).toBe(
+      `Rewrote 1 short record id(s) in ${REGISTRY} to their full ids; commit that file.`,
+    )
+  })
+
+  it("leaves every other record as it was when it rewrites one", async () => {
+    const other = getNumbered(0)
+    const kept = record(other, { justification: "Not renamed." })
+    writeRegistry(JSON.stringify({ exceptions: [kept, record(legacy)] }))
+    expect((await run([current, other])).outcome).toBe("pass")
+    const written = JSON.parse(readFileSync(path.join(cwd, REGISTRY), "utf8")) as {
+      exceptions: unknown[]
+    }
+    expect(written.exceptions).toEqual([kept, record(current)])
+  })
+
+  it("fails, with what to do, when it cannot rewrite the file", async () => {
+    writeRegistry(JSON.stringify({ exceptions: [record(legacy)] }))
+    // A folder where the scratch file goes makes the write fail on every system.
+    mkdirSync(path.join(cwd, `${REGISTRY}.${String(process.pid)}.tmp`))
+    const result = await run([current])
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toMatch(
+      /^Suppressions: could not rewrite 1 short record id\(s\) in \.repo-contract\/exceptions\/suppressions\.json to their full ids: EISDIR.*\. Check that the file is writable, then run the check again\.$/u,
+    )
+  })
+
+  it("does not match a 12-hex id that does not start the full digest", async () => {
+    const other = make({ id: "suppression:eslint:no-console:src/a.ts:ffffffffffff" })
+    writeRegistry(JSON.stringify({ exceptions: [record(other)] }))
+    const result = await run([current])
+    expect(result.outcome).toBe("fail")
+    expect(result.rationale).toContain(`(id ${current.id})`)
+    expect(result.rationale).toContain(`Stale record in ${REGISTRY}: ${JSON.stringify(other.id)}`)
+    expect(readFileSync(path.join(cwd, REGISTRY), "utf8")).toContain("ffffffffffff")
+  })
+
+  it("does not match a short id for another file, even with the same prefix", async () => {
+    const elsewhere = make({
+      id: "suppression:eslint:no-console:src/b.ts:0123456789ab",
+      file: "src/b.ts",
+    })
+    writeRegistry(JSON.stringify({ exceptions: [record(elsewhere)] }))
+    expect((await run([current])).outcome).toBe("fail")
   })
 })

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The recipe behind `internal-package-contract add export <name>`: everything a new subpath export
 // needs, worked out as data. Adding an entry point means keeping several files in step. They are
 // the module, the `exports` map, the tsup entry, the declaration-shim list, the TypeDoc configs,
@@ -8,6 +10,8 @@
 //
 // It never decides a version bump. The changeset it drafts leaves the bump as `unset`, and a person
 // must replace that value before the changeset can be applied.
+
+import { escapeRegExp } from "../escape-regexp.mjs"
 
 const NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const RESERVED = new Set(["package", "index"])
@@ -26,10 +30,10 @@ export function validateExportName(name) {
   return undefined
 }
 
-const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+const getIsRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
 
 /** Quotes a property key only when it needs it: a name made of letters and digits is a plain identifier. */
-const key = (name) => (name.includes("-") ? JSON.stringify(name) : name)
+const getKey = (name) => (name.includes("-") ? JSON.stringify(name) : name)
 
 /**
  * @param {string} inner - the text between a list's or object's brackets.
@@ -53,11 +57,13 @@ export function stripJsonComments(text) {
   )
 }
 
-function json(text, file, problems) {
+function getJson(text, file, problems) {
   try {
     return JSON.parse(stripJsonComments(text))
   } catch {
-    problems.push(`${file} is not valid JSON, so the new entry cannot be added to it.`)
+    problems.push(
+      `${file} is not valid JSON, so the new entry cannot be added to it. Fix its syntax, then run the command again.`,
+    )
     return undefined
   }
 }
@@ -66,12 +72,14 @@ const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`
 
 function addExportsEntry(manifest, name, problems) {
   const root = manifest.exports?.["."]
-  if (!isRecord(root)) {
-    problems.push('package.json has no object `exports["."]` to copy the entry shape from.')
+  if (!getIsRecord(root)) {
+    problems.push(
+      'package.json has no object `exports["."]` to copy the entry shape from. Add a root export, then run the command again.',
+    )
     return undefined
   }
   if (manifest.exports[`./${name}`] !== undefined) {
-    problems.push(`package.json already exports "./${name}".`)
+    problems.push(`package.json already exports "./${name}". Choose another name.`)
     return undefined
   }
   const entry = JSON.parse(JSON.stringify(root).replaceAll("/index.", `/${name}.`))
@@ -83,16 +91,25 @@ function addExportsEntry(manifest, name, problems) {
 }
 
 function addToList(text, file, listKey, value, problems) {
-  const config = json(text, file, problems)
+  const config = getJson(text, file, problems)
   if (config === undefined) return undefined
   // A configuration that extends another inherits its entry points, so there is nothing to add to it.
   if (config[listKey] === undefined && config.extends !== undefined) return text
   if (!Array.isArray(config[listKey])) {
-    problems.push(`${file} has no \`${listKey}\` list to add ${JSON.stringify(value)} to.`)
+    problems.push(
+      `${file} has no \`${listKey}\` list to add ${JSON.stringify(value)} to. Add the list, then run the command again.`,
+    )
     return undefined
   }
   // Inserted into the text rather than re-serialized, so every other line of the file stays as it was.
-  const list = new RegExp(`("${listKey}"\\s*:\\s*\\[)([^\\]]*)(\\])`).exec(text)
+  const list = new RegExp(`("${escapeRegExp(listKey)}"\\s*:\\s*\\[)([^\\]]*)(\\])`).exec(text)
+  // A comment between the key and its `[` parses as JSON but hides the list from this search.
+  if (list === null) {
+    problems.push(
+      `${file} has a \`${listKey}\` list this recipe cannot find in the text to add ${JSON.stringify(value)} to. Move any comment out from between "${listKey}": and its [, then run the recipe again.`,
+    )
+    return undefined
+  }
   return text.replace(list[0], `${list[1]}${append(list[2], JSON.stringify(value))}${list[3]}`)
 }
 
@@ -100,18 +117,20 @@ function addTsupEntry(text, name, problems) {
   const blocks = Array.from(text.matchAll(/entry:\s*\{/g))
   if (blocks.length > 1) {
     problems.push(
-      `tsup.config.ts has ${String(blocks.length)} \`entry\` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand.`,
+      `tsup.config.ts has ${String(blocks.length)} \`entry\` blocks (several builds), and which one gets the new entry is a decision, so wire it by hand. Add the entry to the right block yourself.`,
     )
     return undefined
   }
   const match = /entry:\s*\{([^}]*)\}/.exec(text)
   if (match === null) {
-    problems.push("tsup.config.ts has no `entry: { ... }` object to add the new entry to.")
+    problems.push(
+      "tsup.config.ts has no `entry: { ... }` object to add the new entry to. Add one, then run the command again.",
+    )
     return undefined
   }
   return text.replace(
     match[0],
-    `entry: { ${append(match[1], `${key(name)}: "src/${name}/index.ts"`)} }`,
+    `entry: { ${append(match[1], `${getKey(name)}: "src/${name}/index.ts"`)} }`,
   )
 }
 
@@ -119,7 +138,7 @@ function addShimEntry(text, name, problems) {
   const match = /const ENTRIES = \[([\s\S]*?)\]\n/.exec(text)
   if (match === null) {
     problems.push(
-      "scripts/emit-dts-shims.mjs has no `const ENTRIES = [ ... ]` list to add the new entry to.",
+      "scripts/emit-dts-shims.mjs has no `const ENTRIES = [ ... ]` list to add the new entry to. Add one, then run the command again.",
     )
     return undefined
   }
@@ -127,7 +146,7 @@ function addShimEntry(text, name, problems) {
   return text.replace(match[0], `const ENTRIES = [${append(match[1], item)}]\n`)
 }
 
-const moduleText = (pkg, name) => `/**
+const getModuleText = (pkg, name) => `/**
  * The \`${pkg}/${name}\` entry point.
  * @packageDocumentation
  */
@@ -152,7 +171,7 @@ describe("${pkg}/${name}", () => {
 })
 `
 
-const changesetText = (pkg, name) => `---
+const getChangesetText = (pkg, name) => `---
 "${pkg}": unset
 ---
 
@@ -172,15 +191,19 @@ Add the \`${pkg}/${name}\` entry point. Replace \`unset\` above with \`patch\`, 
  * @returns {string} the text with the new entry added, or the text unchanged when a problem was recorded.
  */
 function addSurfaceEntry(text, name, problems) {
-  const surface = json(text, "docs/surface.json", problems)
+  const surface = getJson(text, "docs/surface.json", problems)
   if (surface === undefined) return text
   const entries = surface.entries
   if (entries === null || typeof entries !== "object" || Array.isArray(entries)) {
-    problems.push('docs/surface.json has no "entries" object to add the new entry point to.')
+    problems.push(
+      'docs/surface.json has no "entries" object to add the new entry point to. Add an "entries" object, then run the command again.',
+    )
     return text
   }
   if (`./${name}` in entries) {
-    problems.push(`docs/surface.json already describes "./${name}".`)
+    problems.push(
+      `docs/surface.json already describes "./${name}". Remove that entry or choose another name.`,
+    )
     return text
   }
   entries[`./${name}`] = {
@@ -202,30 +225,34 @@ export function planAddExport({ name, files }) {
   const edit = (file, build) => {
     const text = files[file]
     if (text === undefined) {
-      problems.push(`${file} does not exist, and the new entry has to be added to it.`)
+      problems.push(
+        `${file} does not exist, and the new entry has to be added to it. Create the file, then run the command again.`,
+      )
       return
     }
     const next = build(text)
     // A file that needs no change is not rewritten; a refusal is recorded as a problem and voids the plan.
     if (next !== text) writes.push({ path: file, text: next, created: false })
   }
-  const optional = (file, build) => {
+  const getOptional = (file, build) => {
     if (files[file] !== undefined) edit(file, build)
   }
   const create = (file, text) => {
-    if (files[file] !== undefined) problems.push(`${file} already exists.`)
+    if (files[file] !== undefined)
+      problems.push(`${file} already exists. Choose another name or remove the file.`)
     else writes.push({ path: file, text, created: true })
   }
 
   const manifestText = files["package.json"]
   const manifest =
-    manifestText === undefined ? undefined : json(manifestText, "package.json", problems)
+    manifestText === undefined ? undefined : getJson(manifestText, "package.json", problems)
   if (manifest === undefined) {
-    if (manifestText === undefined) problems.push("package.json does not exist.")
+    if (manifestText === undefined)
+      problems.push("package.json does not exist. Run the command in a package's root.")
     return { writes: [], problems }
   }
   const pkg = manifest.name
-  if (typeof pkg !== "string") problems.push("package.json has no `name`.")
+  if (typeof pkg !== "string") problems.push("package.json has no `name`. Add one.")
 
   const updated = addExportsEntry(manifest, name, problems)
   // `updated` is undefined only when a problem was recorded above, and a problem voids the plan.
@@ -236,17 +263,17 @@ export function planAddExport({ name, files }) {
   edit("typedoc.json", (text) =>
     addToList(text, "typedoc.json", "entryPoints", `src/${name}/index.ts`, problems),
   )
-  optional("typedoc.markdown.json", (text) =>
+  getOptional("typedoc.markdown.json", (text) =>
     addToList(text, "typedoc.markdown.json", "entryPoints", `src/${name}/index.ts`, problems),
   )
   edit("knip.json", (text) =>
     addToList(text, "knip.json", "entry", `src/${name}/index.ts!`, problems),
   )
 
-  optional("docs/surface.json", (text) => addSurfaceEntry(text, name, problems))
+  getOptional("docs/surface.json", (text) => addSurfaceEntry(text, name, problems))
 
-  create(`src/${name}/index.ts`, moduleText(pkg, name))
+  create(`src/${name}/index.ts`, getModuleText(pkg, name))
   create(`test/${name}.test.ts`, testText(pkg, name))
-  create(`.changeset/add-${name}-export.md`, changesetText(pkg, name))
+  create(`.changeset/add-${name}-export.md`, getChangesetText(pkg, name))
   return problems.length > 0 ? { writes: [], problems } : { writes, problems }
 }

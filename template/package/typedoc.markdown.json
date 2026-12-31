@@ -1,5 +1,5 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "extends": ["./typedoc.json", "internal-package-contract/config/typedoc-markdown"],
+  "extends": ["./typedoc.json", "@maverickcer/internal-package-contract/config/typedoc-markdown"],
   "out": "docs/api-report"
 }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { MAX_PAGES, resolvePages } from "../scripts/accessibility-pages.mjs"
+import { PAGES_AT_ONCE, mapWithLimit, resolvePages } from "../scripts/accessibility-pages.mjs"
 
 let docs: string
 beforeEach(() => {
@@ -14,7 +14,7 @@ const write = (rel: string) => {
   mkdirSync(path.dirname(path.join(docs, rel)), { recursive: true })
   writeFileSync(path.join(docs, rel), "<!doctype html>")
 }
-const pages = async () =>
+const getPages = async () =>
   (await resolvePages(docs)).map((p) => path.relative(docs, p).split(path.sep).join("/"))
 
 describe("resolvePages() the site", () => {
@@ -31,7 +31,7 @@ describe("resolvePages() the site", () => {
       "index.html",
     ])
       write(rel)
-    expect(await pages()).toEqual([
+    expect(await getPages()).toEqual([
       "a/index.html",
       "b.html",
       "index.html",
@@ -44,7 +44,7 @@ describe("resolvePages() the site", () => {
     write("plain")
     mkdirSync(path.join(docs, "odd", "index.html"), { recursive: true })
     write("real/index.html")
-    expect(await pages()).toEqual(["odd/index.html", "real/index.html"])
+    expect(await getPages()).toEqual(["odd/index.html", "real/index.html"])
   })
 
   it("is empty for a folder that does not exist", async () => {
@@ -67,7 +67,7 @@ describe("resolvePages() the API reference", () => {
     write("api/overview.html")
     write("api/guides/index.html")
     write("api/guides/overview.html")
-    expect(await pages()).toEqual([
+    expect(await getPages()).toEqual([
       "api/index.html",
       "api/classes/Alpha.html",
       "api/enums/index.html",
@@ -81,7 +81,7 @@ describe("resolvePages() the API reference", () => {
   it("does not list a page under api twice", async () => {
     write("api/index.html")
     write("api/modules.html")
-    const found = await pages()
+    const found = await getPages()
     expect(found.filter((p) => p === "api/index.html")).toHaveLength(1)
     expect(found.filter((p) => p === "api/modules.html")).toHaveLength(1)
   })
@@ -89,30 +89,52 @@ describe("resolvePages() the API reference", () => {
   it("names the missing landing page exactly", async () => {
     write("api/classes/A.html")
     await expect(resolvePages(docs)).rejects.toThrow(
-      `docs/api/ exists but the expected landing page ${path.join(docs, "api", "index.html")} does not; check the API-doc generator's own output configuration.`,
+      `docs/api/ exists but the expected landing page ${path.join(docs, "api", "index.html")} does not; check the API-doc generator's own output configuration. Run the generator again and fix its output setting so it writes index.html.`,
     )
   })
 
   it("takes no API pages when there is no api folder, or it is a file", async () => {
     write("index.html")
-    expect(await pages()).toEqual(["index.html"])
+    expect(await getPages()).toEqual(["index.html"])
     write("api")
-    expect(await pages()).toEqual(["index.html"])
+    expect(await getPages()).toEqual(["index.html"])
   })
 })
 
-describe("resolvePages() the cap", () => {
-  it("keeps the first MAX_PAGES in name order", async () => {
-    expect(MAX_PAGES).toBe(40)
-    for (let i = 0; i < MAX_PAGES + 5; i++) write(`p${String(i).padStart(3, "0")}.html`)
-    const found = await pages()
-    expect(found).toHaveLength(40)
+describe("resolvePages() with many pages", () => {
+  it("lists every page in name order, leaving none out", async () => {
+    for (let i = 0; i < 120; i++) write(`p${String(i).padStart(3, "0")}.html`)
+    const found = await getPages()
+    expect(found).toHaveLength(120)
     expect(found[0]).toBe("p000.html")
-    expect(found[39]).toBe("p039.html")
+    expect(found[119]).toBe("p119.html")
+  })
+})
+
+describe("scanning pages a few at a time", () => {
+  it("runs at most PAGES_AT_ONCE scans together and keeps each result in its page's place", async () => {
+    let running = 0
+    let peak = 0
+    const items = Array.from({ length: 11 }, (_, i) => i)
+    const results = await mapWithLimit(items, PAGES_AT_ONCE, async (item) => {
+      running += 1
+      peak = Math.max(peak, running)
+      await new Promise((resolve) => setTimeout(resolve, (11 - item) % 3))
+      running -= 1
+      return item * 2
+    })
+    expect(results).toEqual(items.map((item) => item * 2))
+    expect(peak).toBe(PAGES_AT_ONCE)
+    expect(PAGES_AT_ONCE).toBe(4)
   })
 
-  it("keeps exactly the cap when there are exactly that many", async () => {
-    for (let i = 0; i < MAX_PAGES; i++) write(`p${String(i).padStart(3, "0")}.html`)
-    expect(await pages()).toHaveLength(MAX_PAGES)
+  it("returns nothing for no pages and stops on the first scan that throws", async () => {
+    expect(await mapWithLimit([], 4, async () => 1)).toEqual([])
+    await expect(
+      mapWithLimit([1, 2, 3], 2, async (item) => {
+        if (item === 2) throw new Error("scan failed")
+        return item
+      }),
+    ).rejects.toThrow("scan failed")
   })
 })

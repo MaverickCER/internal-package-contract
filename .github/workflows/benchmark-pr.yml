@@ -1,5 +1,5 @@
 # Reusable workflow: measure benchmarks, gate on same-run properties, then post or update a PR comment.
-# It serves every package that benchmarks itself with the shared kit (`internal-package-contract/benchmark`,
+# It serves every package that benchmarks itself with the shared kit (`@maverickcer/internal-package-contract/benchmark`,
 # run through `run-suite.mjs`). The caller lists its suites in `suites`, one `label|directory|history-file`
 # per line, so any number and naming of suites works.
 #
@@ -75,6 +75,10 @@ on:
         required: false
         type: string
         default: 24.x
+
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
 
 jobs:
   benchmark-pr:
@@ -169,7 +173,7 @@ jobs:
             [ -z "$label" ] && continue
             safe=$(printf '%s' "$dir" | tr '/' '_')
             if [ -f "/tmp/main-checkout/${dir}/suite.mjs" ]; then
-              node node_modules/internal-package-contract/scripts/benchmark/run-suite.mjs \
+              node node_modules/@maverickcer/internal-package-contract/scripts/benchmark/run-suite.mjs \
                 "/tmp/main-checkout/${dir}/suite.mjs" --only end-to-end --typical-only \
                 --out "/tmp/benchmark-main/${safe}"
             else
@@ -217,7 +221,7 @@ jobs:
             args+=(--example "${label} (\`${dir}\`)|/tmp/benchmark-previous/${safe}.json|${dir}/results.json|${history}|/tmp/benchmark-release/${safe}.json|/tmp/benchmark-main/${safe}/results.json")
           done <<< "$SUITES"
           status=0
-          node node_modules/internal-package-contract/scripts/benchmark/render-summary.mjs \
+          node node_modules/@maverickcer/internal-package-contract/scripts/benchmark/render-summary.mjs \
             --budgets "$BUDGETS_PATH" \
             --marker "$COMMENT_MARKER" \
             --exceptions .repo-contract/exceptions/benchmark-complexity.json \

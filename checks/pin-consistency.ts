@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `PinConsistency`: the three pins of this package in a consumer name one revision.
  *
@@ -20,9 +22,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-pin-consistency.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-pin-consistency.mjs")
 
 interface PinReport {
   readonly ok: boolean
@@ -31,9 +33,9 @@ interface PinReport {
 }
 
 /** @returns the `PinConsistency` check. */
-export function pinConsistency(): CheckDefinitionConfig {
+export function createPinConsistencyCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<PinReport>(

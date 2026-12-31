@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
+import { getEmptyHooksPath } from "./support.js"
 
 vi.mock("../scripts/api-contract/extractor-adapter.js", () => ({
   getApiExtractorVersion: () => "0.0.0",
@@ -16,17 +17,20 @@ vi.mock("../scripts/api-contract/extractor-adapter.js", () => ({
   }),
 }))
 
-const { main, runUpdateBaseline } = await import("../scripts/api-contract/update-baseline.js")
+const { runMain, runUpdateBaseline } = await import("../scripts/api-contract/update-baseline.js")
 
-const root = mkdtempSync(path.join(tmpdir(), "ipc-update-failure-"))
-execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root, stdio: "ignore" })
-writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "fx", version: "1.0.0" }))
-writeFileSync(path.join(root, "typedoc.json"), JSON.stringify({ entryPoints: ["src/index.ts"] }))
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+const ROOT = mkdtempSync(path.join(tmpdir(), "ipc-update-failure-"))
+execFileSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main"], {
+  cwd: ROOT,
+  stdio: "ignore",
+})
+writeFileSync(path.join(ROOT, "package.json"), JSON.stringify({ name: "fx", version: "1.0.0" }))
+writeFileSync(path.join(ROOT, "typedoc.json"), JSON.stringify({ entryPoints: ["src/index.ts"] }))
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
 
 describe("runUpdateBaseline() when API Extractor fails", () => {
   it("reports the target as failed, with the error count", async () => {
-    expect(await runUpdateBaseline(root)).toEqual([
+    expect(await runUpdateBaseline(ROOT)).toEqual([
       {
         target: "index",
         status: "failed",
@@ -38,7 +42,10 @@ describe("runUpdateBaseline() when API Extractor fails", () => {
   it("sends the failure to stderr and exits 1", async () => {
     const out: string[] = []
     const err: string[] = []
-    const code = await main(root, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) })
+    const code = await runMain(ROOT, {
+      writeStdout: (t) => out.push(t),
+      writeStderr: (t) => err.push(t),
+    })
     expect(code).toBe(1)
     expect(out).toEqual([])
     expect(err).toEqual([

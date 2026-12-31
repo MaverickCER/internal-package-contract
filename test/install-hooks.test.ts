@@ -1,22 +1,22 @@
 import { describe, expect, it } from "vitest"
-import { hooksPathFor, run } from "../scripts/install-hooks.mjs"
+import { getHooksPathFor, run } from "../scripts/install-hooks.mjs"
 
-describe("hooksPathFor", () => {
+describe("getHooksPathFor", () => {
   it("prefers the installed copy, relative to the repository", () => {
-    expect(hooksPathFor({ installed: true, packageHooks: "/abs/hooks" })).toBe(
-      "node_modules/internal-package-contract/hooks",
+    expect(getHooksPathFor({ installed: true, packageHooks: "/abs/hooks" })).toBe(
+      "node_modules/@maverickcer/internal-package-contract/hooks",
     )
   })
   it("keeps the path relative to the repository root when the package sits below it", () => {
     expect(
-      hooksPathFor({ installed: true, packageHooks: "/abs/hooks", prefix: "packages/app/" }),
-    ).toBe("packages/app/node_modules/internal-package-contract/hooks")
+      getHooksPathFor({ installed: true, packageHooks: "/abs/hooks", prefix: "packages/app/" }),
+    ).toBe("packages/app/node_modules/@maverickcer/internal-package-contract/hooks")
     expect(
-      hooksPathFor({ installed: false, packageHooks: "/abs/hooks", prefix: "packages/app/" }),
+      getHooksPathFor({ installed: false, packageHooks: "/abs/hooks", prefix: "packages/app/" }),
     ).toBe("/abs/hooks")
   })
   it("falls back to this package's own hooks directory when it is not installed under the repository", () => {
-    expect(hooksPathFor({ installed: false, packageHooks: "/abs/hooks" })).toBe("/abs/hooks")
+    expect(getHooksPathFor({ installed: false, packageHooks: "/abs/hooks" })).toBe("/abs/hooks")
   })
 })
 
@@ -37,10 +37,10 @@ describe("run", () => {
     const { calls, out, input } = make()
     expect(run(input)).toBe(0)
     expect(calls).toEqual([
-      ["config", "core.hooksPath", "node_modules/internal-package-contract/hooks"],
+      ["config", "core.hooksPath", "node_modules/@maverickcer/internal-package-contract/hooks"],
     ])
     expect(out.join("")).toBe(
-      "git core.hooksPath -> node_modules/internal-package-contract/hooks\n",
+      "git core.hooksPath -> node_modules/@maverickcer/internal-package-contract/hooks\n",
     )
   })
   it("does nothing, and still succeeds, outside a git repository so an install never fails on it", () => {

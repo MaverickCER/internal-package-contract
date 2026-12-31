@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { promptBlocksCheck } from "../checks/prompt-blocks.js"
-import { nextNumber, renderAdr, run, slugOf } from "../scripts/new/adr.mjs"
+import { createPromptBlocksCheck } from "../checks/prompt-blocks.js"
+import { getNextNumber, renderAdr, run, getSlugOf } from "../scripts/new/adr.mjs"
 import {
   ADR_DIRECTORIES,
-  adrDirectory,
+  getAdrDirectory,
   findPrompts,
   findSurfaceTodos,
   scanPackage,
@@ -23,10 +23,14 @@ const write = (rel: string, text: string): void => {
   mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
   writeFileSync(path.join(dir, rel), text)
 }
-const io = () => {
+const getIo = () => {
   const out: string[] = []
   const err: string[] = []
-  return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+  return {
+    out,
+    err,
+    io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+  }
 }
 
 describe("findPrompts", () => {
@@ -66,7 +70,7 @@ describe("findSurfaceTodos", () => {
   })
 })
 
-describe("adrDirectory / scanPackage", () => {
+describe("getAdrDirectory / scanPackage", () => {
   it("also reports a surface entry still waiting for its purpose", () => {
     write("README.md", "<!-- ipc:prompt: r -->\n")
     write("docs/surface.json", '{\n  "purpose": "TODO: p"\n}\n')
@@ -77,11 +81,11 @@ describe("adrDirectory / scanPackage", () => {
   })
   it("looks for the decision folder in a fixed order", () => {
     expect(ADR_DIRECTORIES).toEqual(["specs/decisions", "docs/decisions", "docs/adr"])
-    expect(adrDirectory(dir)).toBeUndefined()
+    expect(getAdrDirectory(dir)).toBeUndefined()
     mkdirSync(path.join(dir, "docs", "adr"), { recursive: true })
-    expect(adrDirectory(dir)).toBe("docs/adr")
+    expect(getAdrDirectory(dir)).toBe("docs/adr")
     mkdirSync(path.join(dir, "specs", "decisions"), { recursive: true })
-    expect(adrDirectory(dir)).toBe("specs/decisions")
+    expect(getAdrDirectory(dir)).toBe("specs/decisions")
   })
   it("reads the listed documents and the decision records, in order, and nothing else", () => {
     write("README.md", "<!-- ipc:prompt: r -->\n")
@@ -100,17 +104,17 @@ describe("adrDirectory / scanPackage", () => {
   })
 })
 
-describe("slugOf / nextNumber / renderAdr", () => {
+describe("getSlugOf / getNextNumber / renderAdr", () => {
   it("makes a file-name-safe slug", () => {
-    expect(slugOf("  Use --Foo & Bar! (v2)  ")).toBe("use-foo-bar-v2")
-    expect(slugOf("***")).toBe("")
-    expect(slugOf("-edge-")).toBe("edge")
-    expect(slugOf("a   b")).toBe("a-b")
+    expect(getSlugOf("  Use --Foo & Bar! (v2)  ")).toBe("use-foo-bar-v2")
+    expect(getSlugOf("***")).toBe("")
+    expect(getSlugOf("-edge-")).toBe("edge")
+    expect(getSlugOf("a   b")).toBe("a-b")
   })
   it("numbers the next record after the highest, ignoring files that are not records", () => {
-    expect(nextNumber([])).toBe(1)
-    expect(nextNumber(["x0009-a.md", "0009.md"])).toBe(1)
-    expect(nextNumber(["0001-a.md", "0009-b.md", "notes.md", "12-short.md"])).toBe(10)
+    expect(getNextNumber([])).toBe(1)
+    expect(getNextNumber(["x0009-a.md", "0009.md"])).toBe(1)
+    expect(getNextNumber(["0001-a.md", "0009-b.md", "notes.md", "12-short.md"])).toBe(10)
   })
   it("renders the sections every record has, each with its prompt", () => {
     const text = renderAdr(7, "Use a thing")
@@ -131,7 +135,7 @@ describe("slugOf / nextNumber / renderAdr", () => {
 describe("new adr", () => {
   it("writes the next record in the decision folder and says how to finish it", () => {
     write("specs/decisions/0003-old.md", "x")
-    const h = io()
+    const h = getIo()
     expect(run(["adr", "Use", "a", "thing"], dir, h.io)).toBe(0)
     expect(h.out.join("")).toBe(
       "[new] wrote specs/decisions/0004-use-a-thing.md. Answer the prompts in it; `PromptBlocks` fails a release until you do.\n",
@@ -142,7 +146,7 @@ describe("new adr", () => {
   })
   it("starts at 0001 in an empty decision folder", () => {
     mkdirSync(path.join(dir, "docs", "adr"), { recursive: true })
-    expect(run(["adr", "First"], dir, io().io)).toBe(0)
+    expect(run(["adr", "First"], dir, getIo().io)).toBe(0)
     expect(readdirSync(path.join(dir, "docs", "adr"))).toEqual(["0001-first.md"])
   })
   it("asks for a record type and a title, naming what is available", () => {
@@ -152,7 +156,7 @@ describe("new adr", () => {
       [["adr"], "a title is needed."],
       [["adr", "  "], "a title is needed."],
     ] as const) {
-      const h = io()
+      const h = getIo()
       expect(run([...argv], dir, h.io)).toBe(2)
       expect(h.err.join("")).toBe(
         `[new] ${message}\nUsage: internal-package-contract new adr "<title>"\n`,
@@ -161,14 +165,14 @@ describe("new adr", () => {
   })
   it("refuses a title with nothing to name a file after", () => {
     mkdirSync(path.join(dir, "specs", "decisions"), { recursive: true })
-    const h = io()
+    const h = getIo()
     expect(run(["adr", "***"], dir, h.io)).toBe(2)
     expect(h.err.join("")).toBe(
       '[new] the title has no letters or digits to name the file after.\nUsage: internal-package-contract new adr "<title>"\n',
     )
   })
   it("refuses a package with no decision folder", () => {
-    const h = io()
+    const h = getIo()
     expect(run(["adr", "x"], dir, h.io)).toBe(1)
     expect(h.err.join("")).toBe(
       "[new] this package has no decision folder (specs/decisions, docs/decisions or docs/adr). Create one first.\n",
@@ -176,11 +180,12 @@ describe("new adr", () => {
   })
 })
 
-describe("promptBlocksCheck (policy)", () => {
-  const judge = (value: unknown) => promptBlocksCheck().policy(makeContext(makeJsonResult(value)))
+describe("createPromptBlocksCheck (policy)", () => {
+  const judge = (value: unknown) =>
+    createPromptBlocksCheck().policy(makeContext(makeJsonResult(value)))
   const open = [{ file: "README.md", line: 3, text: "Say who it is for." }]
   it("runs the bundled script and asks for JSON", () => {
-    const check = promptBlocksCheck()
+    const check = createPromptBlocksCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-prompt-blocks\.mjs$/)
@@ -213,9 +218,11 @@ describe("promptBlocksCheck (policy)", () => {
     )
   })
   it("fails closed, naming the tool, on output that is not the envelope or a run that did not finish", async () => {
-    const bad = await promptBlocksCheck().policy(makeContext(makeResult({ stdout: "oops" })))
-    expect(bad.rationale).toBe("PromptBlocks: output could not be parsed as JSON.\noops")
-    const stopped = await promptBlocksCheck().policy(
+    const bad = await createPromptBlocksCheck().policy(makeContext(makeResult({ stdout: "oops" })))
+    expect(bad.rationale).toBe(
+      "PromptBlocks: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
+    const stopped = await createPromptBlocksCheck().policy(
       makeContext(makeResult({ status: "timed_out" })),
     )
     expect(stopped.rationale).toBe(
@@ -226,7 +233,7 @@ describe("promptBlocksCheck (policy)", () => {
 
 describe("check-prompt-blocks (script)", () => {
   const script = path.resolve(import.meta.dirname, "../scripts/check-prompt-blocks.mjs")
-  const envelope = (env: Record<string, string> = {}) =>
+  const getEnvelope = (env: Record<string, string> = {}) =>
     JSON.parse(
       spawnSync(process.execPath, [script], {
         cwd: dir,
@@ -235,11 +242,16 @@ describe("check-prompt-blocks (script)", () => {
       }).stdout,
     )
   it("reports clean, then open with the release flag only when IPC_RELEASE is 1", () => {
-    expect(envelope()).toEqual({ ok: true, state: "clean", release: false, open: [] })
+    expect(getEnvelope()).toEqual({ ok: true, state: "clean", release: false, open: [] })
     write("README.md", "<!-- ipc:prompt: q -->\n")
     const open = [{ file: "README.md", line: 1, text: "q" }]
-    expect(envelope()).toEqual({ ok: true, state: "open", release: false, open })
-    expect(envelope({ IPC_RELEASE: "1" })).toEqual({ ok: true, state: "open", release: true, open })
-    expect(envelope({ IPC_RELEASE: "true" }).release).toBe(false)
+    expect(getEnvelope()).toEqual({ ok: true, state: "open", release: false, open })
+    expect(getEnvelope({ IPC_RELEASE: "1" })).toEqual({
+      ok: true,
+      state: "open",
+      release: true,
+      open,
+    })
+    expect(getEnvelope({ IPC_RELEASE: "true" }).release).toBe(false)
   })
 })

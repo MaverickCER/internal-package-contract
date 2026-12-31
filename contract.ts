@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The organization's engineering standard for a *publishable package*, expressed
  * once as a repo-contract contract.
@@ -28,8 +30,8 @@
  * `ApiContract` lives here, not in repo-contract, because every repository in
  * this fleet releases with Changesets and so shares one "declared bump" rule;
  * repo-contract consumes it as a devDependency (see `checks/api-contract.ts`).
- * `accessibility` is generic too: every package's `docs/index.html` site gets
- * the same pa11y pass (`checks/accessibility.ts`), and `docsLinks` crawls the
+ * `ACCESSIBILITY_CHECK` is generic too: every package's `docs/index.html` site gets
+ * the same pa11y pass (`checks/accessibility.ts`), and `DOCS_LINKS_CHECK` crawls the
  * built HTML under `docs/` as well as the Markdown.
  *
  * Not cloned, because they encode repo-contract's own design rather than a
@@ -38,8 +40,12 @@
  */
 import crossSpawn, { sync as crossSpawnSync } from "cross-spawn"
 import { defineRepoContract } from "repo-contract"
-import { optionalChecks, withOptionalChecks } from "./checks/optional.js"
-import { standardChecks } from "./checks/standard.js"
+import { createOptionalChecks, addOptionalChecks } from "./checks/optional.js"
+import { createStandardChecks } from "./checks/standard.js"
+
+// The one read of the environment: this file is the config the bin runs, so it hands the same variables to
+// repo-contract and to the checks, which read none themselves.
+const ENV = process.env
 
 export default defineRepoContract({
   // repo-contract never spawns a process or reads process.env itself (v0.2.0+,
@@ -49,10 +55,11 @@ export default defineRepoContract({
   // check's full process tree get cleaned up there too. See repo-contract's
   // README "Supplying spawn/env" section.
   spawn: crossSpawn,
-  env: process.env,
+  env: ENV,
   killProcessTree: crossSpawnSync,
   // The optional checks a package turns on are only known at run time, so their ids cannot be typed here.
-  checks: withOptionalChecks(standardChecks(), optionalChecks(process.cwd())) as ReturnType<
-    typeof standardChecks
-  >,
+  checks: addOptionalChecks(
+    createStandardChecks(ENV),
+    createOptionalChecks(process.cwd(), ENV),
+  ) as ReturnType<typeof createStandardChecks>,
 })

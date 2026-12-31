@@ -127,7 +127,7 @@ describe("renderSummary", () => {
   })
 
   it("never reports a shift for the derived overhead group, however much its shape moved", async () => {
-    const tiers = (small: number, large: number) => ({
+    const getTiers = (small: number, large: number) => ({
       baseline: { status: "completed", inputs: { n: 10 }, durationMs: { medianMs: small } },
       stress: { status: "completed", inputs: { n: 100 }, durationMs: { medianMs: large } },
     })
@@ -135,8 +135,8 @@ describe("renderSummary", () => {
       "cur.json",
       makeResults({
         results: {
-          "end-to-end:overhead": { tiers: tiers(1, 100) },
-          "fn:parse": { tiers: tiers(1, 100) },
+          "end-to-end:overhead": { tiers: getTiers(1, 100) },
+          "fn:parse": { tiers: getTiers(1, 100) },
         },
       }),
     )
@@ -181,7 +181,7 @@ describe("renderSummary", () => {
 })
 
 describe("summarize() -- gates", () => {
-  const withAnalysis = (overheadPercent: number, complexity: object = {}) =>
+  const wrapWithAnalysis = (overheadPercent: number, complexity: object = {}) =>
     makeResults({
       metadata: {
         versions: { benchmarkSuiteVersion: 1 },
@@ -194,8 +194,8 @@ describe("summarize() -- gates", () => {
     })
 
   it("passes, and says so, when nothing differs and the overhead ratio holds", async () => {
-    const prev = write("prev.json", withAnalysis(100))
-    const cur = write("cur.json", withAnalysis(110))
+    const prev = write("prev.json", wrapWithAnalysis(100))
+    const cur = write("cur.json", wrapWithAnalysis(110))
     const { markdown, failures } = await summarize({
       marker: "<!-- m -->",
       examples: [`Runtime|${prev}|${cur}||`],
@@ -208,7 +208,7 @@ describe("summarize() -- gates", () => {
   it("fails a function whose measured class differs from the documented one", async () => {
     const cur = write(
       "cur.json",
-      withAnalysis(100, {
+      wrapWithAnalysis(100, {
         "fn:validator-includes": {
           agreement: "differs",
           expected: "linear",
@@ -232,9 +232,9 @@ describe("summarize() -- gates", () => {
   })
 
   it("fails normalized overhead growing past the allowance against the last release, even if the previous run is close", async () => {
-    const prev = write("prev.json", withAnalysis(150))
-    const release = write("release.json", withAnalysis(100))
-    const cur = write("cur.json", withAnalysis(170))
+    const prev = write("prev.json", wrapWithAnalysis(150))
+    const release = write("release.json", wrapWithAnalysis(100))
+    const cur = write("cur.json", wrapWithAnalysis(170))
     const { failures } = await summarize({
       marker: "<!-- m -->",
       examples: [`Runtime|${prev}|${cur}||${release}`],
@@ -244,8 +244,8 @@ describe("summarize() -- gates", () => {
   })
 
   it("lets a package turn a gate off or relax it through a GATES export", async () => {
-    const prev = write("prev.json", withAnalysis(100))
-    const cur = write("cur.json", withAnalysis(300))
+    const prev = write("prev.json", wrapWithAnalysis(100))
+    const cur = write("cur.json", wrapWithAnalysis(300))
     const budgetsPath = writeRaw(
       "budgets.mjs",
       "export const GATES = { normalizedOverheadMaxIncreasePercent: { millisecondScale: 500 } }",
@@ -260,10 +260,10 @@ describe("summarize() -- gates", () => {
 
   it("notes a different Node major between the runs", async () => {
     const prev = write("prev.json", {
-      ...withAnalysis(100),
+      ...wrapWithAnalysis(100),
       metadata: { versions: { benchmarkSuiteVersion: 1 }, environment: { nodeVersion: "v22.0.0" } },
     })
-    const cur = write("cur.json", withAnalysis(100))
+    const cur = write("cur.json", wrapWithAnalysis(100))
     const { markdown } = await summarize({
       marker: "<!-- m -->",
       examples: [`Runtime|${prev}|${cur}||`],

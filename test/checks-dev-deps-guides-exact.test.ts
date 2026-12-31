@@ -1,23 +1,28 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
-import { describe, expect, it } from "vitest"
-import { benchmarkGuides } from "../checks/benchmark-guides.js"
-import { devOnlyFindings, securityDevDeps } from "../checks/security-dev-deps.js"
-import { packageRoot } from "../checks/shared.js"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createBenchmarkGuidesCheck } from "../checks/benchmark-guides.js"
+import { listDevOnlyFindings, createSecurityDevDepsCheck } from "../checks/security-dev-deps.js"
+import { PACKAGE_ROOT } from "../checks/shared.js"
 import { makeContext, makeJsonParseFailure, makeJsonResult, makeResult } from "./support.js"
 
-describe("devOnlyFindings()", () => {
-  const vulns = (entries: Record<string, { severity?: unknown; range?: unknown }>) =>
-    ({ vulnerabilities: entries }) as never
+describe("listDevOnlyFindings()", () => {
+  // The audit report type the function takes, read from its signature so the fixture follows it.
+  type AuditReport = Parameters<typeof listDevOnlyFindings>[0]
+  const getVulns = (entries: NonNullable<AuditReport["vulnerabilities"]>): AuditReport => ({
+    vulnerabilities: entries,
+  })
 
   it("lists what is in the whole tree and not in the shipped one", () => {
     expect(
-      devOnlyFindings(
-        vulns({
+      listDevOnlyFindings(
+        getVulns({
           a: { severity: "high", range: "<1" },
           b: { severity: "low", range: "<2" },
           c: { severity: "critical", range: "*" },
         }),
-        vulns({ b: { severity: "low", range: "<2" } }),
+        getVulns({ b: { severity: "low", range: "<2" } }),
       ),
     ).toEqual([
       { name: "c", severity: "critical", range: "*" },
@@ -26,10 +31,10 @@ describe("devOnlyFindings()", () => {
   })
 
   it("orders by severity, most severe first, then by name", () => {
-    const names = (all: Record<string, { severity?: unknown }>) =>
-      devOnlyFindings(vulns(all), {}).map((f) => f.name)
+    const getNames = (all: NonNullable<AuditReport["vulnerabilities"]>) =>
+      listDevOnlyFindings(getVulns(all), {}).map((f) => f.name)
     expect(
-      names({
+      getNames({
         e: { severity: "info" },
         d: { severity: "low" },
         c: { severity: "moderate" },
@@ -38,13 +43,13 @@ describe("devOnlyFindings()", () => {
       }),
     ).toEqual(["a", "b", "c", "d", "e"])
     expect(
-      names({ z: { severity: "high" }, m: { severity: "high" }, a: { severity: "high" } }),
+      getNames({ z: { severity: "high" }, m: { severity: "high" }, a: { severity: "high" } }),
     ).toEqual(["a", "m", "z"])
     expect(
-      names({ a: { severity: "weird" }, z: { severity: "info" }, b: { severity: "low" } }),
+      getNames({ a: { severity: "weird" }, z: { severity: "info" }, b: { severity: "low" } }),
     ).toEqual(["b", "z", "a"])
     expect(
-      names({
+      getNames({
         a: { severity: "weird" },
         z: { severity: "critical" },
         y: { severity: "high" },
@@ -52,16 +57,17 @@ describe("devOnlyFindings()", () => {
       }),
     ).toEqual(["z", "y", "x", "a"])
     expect(
-      names({ b: { severity: "low" }, a: { severity: "low" }, c: { severity: "critical" } }),
+      getNames({ b: { severity: "low" }, a: { severity: "low" }, c: { severity: "critical" } }),
     ).toEqual(["c", "a", "b"])
   })
 
   it("puts an unknown or unrecognised severity after every known one, naming it unknown when it is not a string", () => {
-    const found = devOnlyFindings(
-      vulns({
+    const found = listDevOnlyFindings(
+      getVulns({
         n: { severity: "weird" },
         u: {},
         i: { severity: "info" },
+        // @ts-expect-error: npm audit's JSON can hold any value; a severity that is not a string is named unknown
         k: { severity: 5 },
         a: { severity: "critical" },
       }),
@@ -76,25 +82,38 @@ describe("devOnlyFindings()", () => {
       "unknown",
     ])
     expect(
-      devOnlyFindings(
-        vulns({ a: { severity: "high", range: 3 }, b: { severity: "high" } }),
+      listDevOnlyFindings(
+        // @ts-expect-error: npm audit's JSON can hold any value; a range that is not a string is read as missing
+        getVulns({ a: { severity: "high", range: 3 }, b: { severity: "high" } }),
         {},
       ).map((f) => f.range),
     ).toEqual(["unknown", "unknown"])
   })
 
   it("is empty when either report has nothing", () => {
-    expect(devOnlyFindings({}, {})).toEqual([])
-    expect(devOnlyFindings({}, vulns({ a: {} }))).toEqual([])
-    expect(devOnlyFindings(vulns({ a: { severity: "low", range: "x" } }), {})).toEqual([
+    expect(listDevOnlyFindings({}, {})).toEqual([])
+    expect(listDevOnlyFindings({}, getVulns({ a: {} }))).toEqual([])
+    expect(listDevOnlyFindings(getVulns({ a: { severity: "low", range: "x" } }), {})).toEqual([
       { name: "a", severity: "low", range: "x" },
     ])
   })
 })
 
-describe("securityDevDeps()", () => {
-  const policy = (result: ReturnType<typeof makeResult>) =>
-    securityDevDeps().policy(makeContext(result))
+describe("createSecurityDevDepsCheck()", () => {
+  // The policy keeps first-seen days in the working directory, so each test gets its own.
+  let cwd: string
+  beforeEach(() => {
+    cwd = mkdtempSync(path.join(tmpdir(), "ipc-dev-deps-exact-"))
+    vi.spyOn(process, "cwd").mockReturnValue(cwd)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    rmSync(cwd, { recursive: true, force: true })
+  })
+  const getPolicy = (result: ReturnType<typeof makeResult>) =>
+    createSecurityDevDepsCheck({ getNow: () => new Date("2027-01-10T00:00:00Z") }).policy(
+      makeContext(result),
+    )
   const report = (
     all: Record<string, { severity: string; range: string }>,
     production: Record<string, unknown> = {},
@@ -106,18 +125,18 @@ describe("securityDevDeps()", () => {
     })
 
   it("runs the audit script and reads its JSON", () => {
-    const check = securityDevDeps()
-    expect(check.run).toEqual(["node", path.join(packageRoot, "scripts", "audit-dev-deps.mjs")])
+    const check = createSecurityDevDepsCheck()
+    expect(check.run).toEqual(["node", path.join(PACKAGE_ROOT, "scripts", "audit-dev-deps.mjs")])
     expect(check.output).toEqual({ format: "json" })
   })
 
   it("fails when the audit did not run to completion", async () => {
-    expect(await policy(makeResult({ status: "timed_out" }))).toEqual({
+    expect(await getPolicy(makeResult({ status: "timed_out" }))).toEqual({
       outcome: "fail",
       rationale: "npm audit did not run to completion (status: timed_out).",
     })
     expect(
-      await policy(
+      await getPolicy(
         makeResult({ status: "spawn_error", spawnError: "gone", spawnErrorCode: "ENOENT" }),
       ),
     ).toEqual({
@@ -127,71 +146,72 @@ describe("securityDevDeps()", () => {
   })
 
   it("fails when its output is not the envelope, or says it failed", async () => {
-    expect(await policy(makeJsonParseFailure("bad", { stdout: "text" }))).toEqual({
+    expect(await getPolicy(makeJsonParseFailure("bad", { stdout: "text" }))).toEqual({
       outcome: "fail",
-      rationale: "Dev dependency audit: output could not be parsed as JSON.\ntext",
+      rationale:
+        "Dev dependency audit: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\ntext",
     })
-    expect(await policy(makeJsonResult({ ok: false, error: "registry down" }))).toEqual({
+    expect(await getPolicy(makeJsonResult({ ok: false, error: "registry down" }))).toEqual({
       outcome: "fail",
-      rationale: "Dev dependency audit: registry down",
+      rationale:
+        "Dev dependency audit: registry down Run `npm audit` by hand and fix what it prints.",
     })
   })
 
   it("passes when nothing is reachable only through development dependencies", async () => {
-    expect(await policy(report({ a: { severity: "high", range: "<1" } }, { a: {} }))).toEqual({
+    expect(await getPolicy(report({ a: { severity: "high", range: "<1" } }, { a: {} }))).toEqual({
       outcome: "pass",
       rationale:
         "Dev dependency audit: no advisory is reachable only through development dependencies.",
     })
-    expect(await policy(report({}))).toMatchObject({ outcome: "pass" })
+    expect(await getPolicy(report({}))).toMatchObject({ outcome: "pass" })
   })
 
-  it("warns, listing each advisory, when none is critical", async () => {
+  it("passes, listing each advisory with its due day, when none is critical or past its frame", async () => {
     expect(
-      await policy(
+      await getPolicy(
         report({ a: { severity: "high", range: "<1" }, b: { severity: "low", range: "<2" } }),
       ),
     ).toEqual({
-      outcome: "warn",
+      outcome: "pass",
       rationale: [
-        "Dev dependency audit: 2 advisory(ies) reachable only through development dependencies (none critical):",
-        "- a [high] <1",
-        "- b [low] <2",
+        "Dev dependency audit: 2 development-only advisory(ies), each inside its remediation time frame in SECURITY.md: .repo-contract/dev-advisories.json was updated; commit it, so the days hold in CI.",
+        "- a [high] (CWE-1395) <1: first seen 2027-01-10, due by 2027-01-24",
+        "- b [low] (CWE-1395) <2: first seen 2027-01-10, due by 2027-04-10",
       ].join("\n"),
     })
   })
 
-  it("lists at most fifteen, and says how many more", async () => {
-    const many = (count: number) =>
+  it("lists every advisory, however many there are", async () => {
+    const getMany = (count: number) =>
       Object.fromEntries(
         Array.from({ length: count }, (_, i) => [
           `p${String(i).padStart(2, "0")}`,
           { severity: "low", range: "*" },
         ]),
       )
-    const exactly = await policy(report(many(15)))
-    expect(exactly.rationale?.split("\n")).toHaveLength(16)
-    expect(exactly.rationale).not.toContain("more.")
-    const over = await policy(report(many(16)))
-    expect(over.rationale?.split("\n")).toHaveLength(17)
-    expect(over.rationale?.split("\n").at(-1)).toBe("...and 1 more.")
-    expect((await policy(report(many(20)))).rationale?.split("\n").at(-1)).toBe("...and 5 more.")
-    expect((await policy(report(many(20)))).rationale).not.toContain("p15")
+    const result = await getPolicy(report(getMany(90)))
+    expect(result.rationale?.split("\n")).toHaveLength(91)
+    const unlisted = Object.keys(getMany(90)).filter(
+      (name) => result.rationale?.includes(`- ${name} [low]`) !== true,
+    )
+    expect(unlisted, "each advisory has its own line").toEqual([])
+    expect(result.rationale).not.toContain("more.")
   })
 
   it("fails on a critical advisory, naming it and counting the lower ones", async () => {
-    const onlyCritical = await policy(
+    const onlyCritical = await getPolicy(
       report({ a: { severity: "critical", range: "*" }, b: { severity: "critical", range: "<3" } }),
     )
     expect(onlyCritical).toEqual({
       outcome: "fail",
       rationale: [
         "Dev dependency audit: 2 critical advisory(ies) in development tooling that runs in CI; update the dependency or pin a fixed version with an `overrides` entry:",
-        "- a [critical] *",
-        "- b [critical] <3",
+        "- a [critical] (CWE-1395) *",
+        "- b [critical] (CWE-1395) <3",
       ].join("\n"),
     })
-    const mixed = await policy(
+    const mixed = await getPolicy(
       report({
         a: { severity: "critical", range: "*" },
         b: { severity: "high", range: "<1" },
@@ -201,40 +221,41 @@ describe("securityDevDeps()", () => {
     expect(mixed.outcome).toBe("fail")
     expect(mixed.rationale?.split("\n")).toEqual([
       "Dev dependency audit: 1 critical advisory(ies) in development tooling that runs in CI; update the dependency or pin a fixed version with an `overrides` entry:",
-      "- a [critical] *",
+      "- a [critical] (CWE-1395) *",
       "Plus 2 lower-severity advisory(ies).",
     ])
   })
 })
 
-describe("benchmarkGuides()", () => {
-  const policy = (value: unknown) => benchmarkGuides().policy(makeContext(makeJsonResult(value)))
+describe("createBenchmarkGuidesCheck()", () => {
+  const getPolicy = (value: unknown) =>
+    createBenchmarkGuidesCheck().policy(makeContext(makeJsonResult(value)))
 
   it("runs the guides script in check mode and reads its JSON", () => {
-    const check = benchmarkGuides()
+    const check = createBenchmarkGuidesCheck()
     expect(check.run).toEqual([
       "node",
-      path.join(packageRoot, "scripts", "benchmark-guides.mjs"),
+      path.join(PACKAGE_ROOT, "scripts", "benchmark-guides.mjs"),
       "--check",
     ])
     expect(check.output).toEqual({ format: "json" })
   })
 
   it("passes when there is no benchmarks folder, or both copies match", async () => {
-    expect(await policy({ ok: true, applicable: false, missing: [], differing: [] })).toEqual({
+    expect(await getPolicy({ ok: true, applicable: false, missing: [], differing: [] })).toEqual({
       outcome: "pass",
       rationale: "Benchmark guides: no benchmarks/ directory.",
     })
-    expect(await policy({ ok: true, applicable: true, missing: [], differing: [] })).toEqual({
+    expect(await getPolicy({ ok: true, applicable: true, missing: [], differing: [] })).toEqual({
       outcome: "pass",
       rationale: "Benchmark guides: both copies are identical to the canonical ones.",
     })
   })
 
   it("fails naming each guide that is missing or differs, and how to fix it", async () => {
-    const lines = (missing: string[], differing: string[]) =>
-      policy({ ok: true, applicable: true, missing, differing })
-    expect(await lines(["A.md"], ["B.md"])).toEqual({
+    const getLines = (missing: string[], differing: string[]) =>
+      getPolicy({ ok: true, applicable: true, missing, differing })
+    expect(await getLines(["A.md"], ["B.md"])).toEqual({
       outcome: "fail",
       rationale: [
         "Benchmark guides: the copies in benchmarks/ differ from the canonical ones this package ships.",
@@ -243,19 +264,22 @@ describe("benchmarkGuides()", () => {
         "Run `npx internal-package-contract sync-benchmark-guides` and commit the result.",
       ].join("\n"),
     })
-    expect((await lines(["A.md"], [])).outcome).toBe("fail")
-    expect((await lines([], ["B.md"])).outcome).toBe("fail")
+    expect((await getLines(["A.md"], [])).outcome).toBe("fail")
+    expect((await getLines([], ["B.md"])).outcome).toBe("fail")
   })
 
   it("fails when the script's output is unusable", async () => {
     expect(
-      await benchmarkGuides().policy(makeContext(makeJsonParseFailure("bad", { stdout: "x" }))),
+      await createBenchmarkGuidesCheck().policy(
+        makeContext(makeJsonParseFailure("bad", { stdout: "x" })),
+      ),
     ).toEqual({
       outcome: "fail",
-      rationale: "Benchmark guides: output could not be parsed as JSON.\nx",
+      rationale:
+        "Benchmark guides: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\nx",
     })
     expect(
-      await benchmarkGuides().policy(makeContext(makeResult({ status: "timed_out" }))),
+      await createBenchmarkGuidesCheck().policy(makeContext(makeResult({ status: "timed_out" }))),
     ).toEqual({
       outcome: "fail",
       rationale: "node did not run to completion (status: timed_out).",

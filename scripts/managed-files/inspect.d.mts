@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const COPIES: readonly {
   name: string
   from: string
@@ -5,16 +7,19 @@ export const COPIES: readonly {
   kind?: "copy" | "doc" | "file"
   requires?: readonly string[]
 }[]
-export function withRequired(
+export function wrapWithRequired(
   name: string,
   copies?: readonly { name: string; requires?: readonly string[] }[],
 ): string[]
 export function copyHeader(from: string): string
-export function enrolledCopies(cwd: string): string[]
+export function getEnrolledCopies(cwd: string): string[]
 export const MANAGED: readonly { from: string; to: string; kind: "workflow" | "json" }[]
-export function meaning(kind: "workflow" | "json" | "copy" | "doc" | "file", text: string): string
-export function docHeader(from: string): string
-export function docVars(cwd: string): {
+export function getMeaning(
+  kind: "workflow" | "json" | "copy" | "doc" | "file",
+  text: string,
+): string
+export function getDocHeader(from: string): string
+export function getDocVars(cwd: string): {
   name: string
   repo: string
   owner: string

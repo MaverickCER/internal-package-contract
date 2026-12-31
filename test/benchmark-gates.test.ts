@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
   DEFAULT_GATES,
-  complexityFindings,
-  environmentNotes,
+  getComplexityFindings,
+  getEnvironmentNotes,
   evaluateGates,
-  overheadFindings,
+  getOverheadFindings,
   resolveGates,
 } from "../scripts/benchmark/gates.mjs"
 
@@ -42,12 +42,12 @@ describe("resolveGates()", () => {
   })
 })
 
-describe("complexityFindings()", () => {
-  const withComplexity = (complexity: object) => ({ analysis: { complexity } })
+describe("getComplexityFindings()", () => {
+  const wrapWithComplexity = (complexity: object) => ({ analysis: { complexity } })
 
   it("fails a function whose measured class differs from the documented one, and only that", () => {
-    const findings = complexityFindings(
-      withComplexity({
+    const findings = getComplexityFindings(
+      wrapWithComplexity({
         "fn:a": {
           agreement: "differs",
           expectedNotation: "O(n)",
@@ -69,8 +69,10 @@ describe("complexityFindings()", () => {
   })
 
   it("copes with a differing entry that has no notation, exponent or fit", () => {
-    const [finding] = complexityFindings(
-      withComplexity({ "fn:a": { agreement: "differs", expected: "linear", class: "constant" } }),
+    const [finding] = getComplexityFindings(
+      wrapWithComplexity({
+        "fn:a": { agreement: "differs", expected: "linear", class: "constant" },
+      }),
     )
     expect(finding?.message).toContain(
       "documented linear, measured constant (exponent n/a, R² n/a)",
@@ -78,40 +80,44 @@ describe("complexityFindings()", () => {
   })
 
   it("has nothing to say about a run with no analysis", () => {
-    expect(complexityFindings(undefined)).toEqual([])
-    expect(complexityFindings({})).toEqual([])
+    expect(getComplexityFindings(undefined)).toEqual([])
+    expect(getComplexityFindings({})).toEqual([])
   })
 })
 
-describe("overheadFindings()", () => {
+describe("getOverheadFindings()", () => {
   const gates = resolveGates(undefined)
-  const against = (results: object | null, name = "last run on main") => [{ name, results }]
+  const getAgainst = (results: object | null, name = "last run on main") => [{ name, results }]
 
   it("passes when the same-run ratio is unchanged or improved, however much slower the machine is", () => {
     // a machine twice as slow moves baseline and overhead together: the ratio holds
     expect(
-      overheadFindings(
+      getOverheadFindings(
         run({ baselineMs: 4, overheadPercent: 100 }),
-        against(run({ baselineMs: 2, overheadPercent: 100 })),
+        getAgainst(run({ baselineMs: 2, overheadPercent: 100 })),
         gates,
       ),
     ).toEqual([])
     expect(
-      overheadFindings(run({ overheadPercent: 60 }), against(run({ overheadPercent: 100 })), gates),
+      getOverheadFindings(
+        run({ overheadPercent: 60 }),
+        getAgainst(run({ overheadPercent: 100 })),
+        gates,
+      ),
     ).toEqual([])
   })
 
   it("fails a millisecond-scale regression over 50%, and not one under it", () => {
     expect(
-      overheadFindings(
+      getOverheadFindings(
         run({ overheadPercent: 140 }),
-        against(run({ overheadPercent: 100 })),
+        getAgainst(run({ overheadPercent: 100 })),
         gates,
       ),
     ).toEqual([])
-    const [finding] = overheadFindings(
+    const [finding] = getOverheadFindings(
       run({ overheadPercent: 160 }),
-      against(run({ overheadPercent: 100 })),
+      getAgainst(run({ overheadPercent: 100 })),
       gates,
     )
     expect(finding).toMatchObject({ level: "fail", kind: "normalized-overhead" })
@@ -122,13 +128,13 @@ describe("overheadFindings()", () => {
   })
 
   it("allows microsecond-scale work 70%, because it swings 30-40% with no change at all", () => {
-    const micro = (percent: number) => run({ baselineMs: 0.05, overheadPercent: percent })
-    expect(overheadFindings(micro(165), against(micro(100)), gates)).toEqual([])
-    expect(overheadFindings(micro(175), against(micro(100)), gates)).toHaveLength(1)
+    const getMicro = (percent: number) => run({ baselineMs: 0.05, overheadPercent: percent })
+    expect(getOverheadFindings(getMicro(165), getAgainst(getMicro(100)), gates)).toEqual([])
+    expect(getOverheadFindings(getMicro(175), getAgainst(getMicro(100)), gates)).toHaveLength(1)
   })
 
   it("compares with every reference, so a creep past the last release is caught even when the last run is close", () => {
-    const findings = overheadFindings(
+    const findings = getOverheadFindings(
       run({ overheadPercent: 160 }),
       [
         { name: "last run on main", results: run({ overheadPercent: 150 }) },
@@ -141,32 +147,46 @@ describe("overheadFindings()", () => {
   })
 
   it("is silent without a usable reference, or when either side is within timer noise or has no ratio", () => {
-    expect(overheadFindings(run({ overheadPercent: 999 }), against(null), gates)).toEqual([])
-    expect(overheadFindings(run({ overheadPercent: 999 }), against({}), gates)).toEqual([])
+    expect(getOverheadFindings(run({ overheadPercent: 999 }), getAgainst(null), gates)).toEqual([])
+    expect(getOverheadFindings(run({ overheadPercent: 999 }), getAgainst({}), gates)).toEqual([])
     expect(
-      overheadFindings(run({ overheadPercent: 999 }), against(run({ overheadPercent: 0 })), gates),
-    ).toEqual([])
-    expect(
-      overheadFindings(
+      getOverheadFindings(
         run({ overheadPercent: 999 }),
-        against(run({ overheadPercent: null })),
+        getAgainst(run({ overheadPercent: 0 })),
         gates,
       ),
     ).toEqual([])
     expect(
-      overheadFindings(run({ baselineMs: 0.001, overheadPercent: 999 }), against(run()), gates),
+      getOverheadFindings(
+        run({ overheadPercent: 999 }),
+        getAgainst(run({ overheadPercent: null })),
+        gates,
+      ),
     ).toEqual([])
     expect(
-      overheadFindings(run({ overheadPercent: 999 }), against(run({ baselineMs: 0.001 })), gates),
+      getOverheadFindings(
+        run({ baselineMs: 0.001, overheadPercent: 999 }),
+        getAgainst(run()),
+        gates,
+      ),
     ).toEqual([])
-    expect(overheadFindings(run({ overheadPercent: null }), against(run()), gates)).toEqual([])
-    expect(overheadFindings(undefined, against(run()), gates)).toEqual([])
+    expect(
+      getOverheadFindings(
+        run({ overheadPercent: 999 }),
+        getAgainst(run({ baselineMs: 0.001 })),
+        gates,
+      ),
+    ).toEqual([])
+    expect(getOverheadFindings(run({ overheadPercent: null }), getAgainst(run()), gates)).toEqual(
+      [],
+    )
+    expect(getOverheadFindings(undefined, getAgainst(run()), gates)).toEqual([])
   })
 })
 
-describe("environmentNotes()", () => {
+describe("getEnvironmentNotes()", () => {
   it("notes a different Node major and a different CPU, as information", () => {
-    const notes = environmentNotes(
+    const notes = getEnvironmentNotes(
       run({ node: "v22.5.0", cpu: "EPYC 9V45" }),
       run({ node: "v24.1.0", cpu: "EPYC 7763" }),
     )
@@ -176,10 +196,10 @@ describe("environmentNotes()", () => {
   })
 
   it("says nothing for the same environment, the same major, or a run with no recorded environment", () => {
-    expect(environmentNotes(run(), run())).toEqual([])
-    expect(environmentNotes(run({ node: "v24.1.0" }), run({ node: "24.9.9" }))).toEqual([])
-    expect(environmentNotes(null, run())).toEqual([])
-    expect(environmentNotes({ metadata: { environment: {} } }, run())).toEqual([])
+    expect(getEnvironmentNotes(run(), run())).toEqual([])
+    expect(getEnvironmentNotes(run({ node: "v24.1.0" }), run({ node: "24.9.9" }))).toEqual([])
+    expect(getEnvironmentNotes(null, run())).toEqual([])
+    expect(getEnvironmentNotes({ metadata: { environment: {} } }, run())).toEqual([])
   })
 })
 

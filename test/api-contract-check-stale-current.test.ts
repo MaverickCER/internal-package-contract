@@ -14,19 +14,19 @@ vi.mock("../scripts/api-contract/extractor-adapter.js", async (importOriginal) =
 
 const { runApiContractCheck } = await import("../scripts/api-contract/check.js")
 
-const root = mkdtempSync(path.join(tmpdir(), "ipc-check-stale-current-"))
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+const ROOT = mkdtempSync(path.join(tmpdir(), "ipc-check-stale-current-"))
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
 
 describe("runApiContractCheck() when an earlier target's extraction throws", () => {
   it("has already removed every target's current.* first, so a later target is read from its baseline", async () => {
-    writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "fx", version: "1.0.0" }))
+    writeFileSync(path.join(ROOT, "package.json"), JSON.stringify({ name: "fx", version: "1.0.0" }))
     writeFileSync(
-      path.join(root, "typedoc.json"),
+      path.join(ROOT, "typedoc.json"),
       JSON.stringify({ entryPoints: ["src/index.ts", "src/adapters/express/index.ts"] }),
     )
     const baseline = { kind: "Package", members: [{ kind: "EntryPoint", members: [] }] }
     const folders = ["index", "adapters/express"].map((name) =>
-      path.join(root, ".repo-contract", "api-contract", name),
+      path.join(ROOT, ".repo-contract", "api-contract", name),
     )
     for (const folder of folders) {
       mkdirSync(folder, { recursive: true })
@@ -34,10 +34,10 @@ describe("runApiContractCheck() when an earlier target's extraction throws", () 
       for (const file of ["current.api.json", "current.d.ts"])
         writeFileSync(path.join(folder, file), "stale")
     }
-    await expect(runApiContractCheck(root, "public")).rejects.toThrow("extraction failed")
+    await expect(runApiContractCheck(ROOT, "public")).rejects.toThrow("extraction failed")
     for (const folder of folders)
       for (const file of ["current.api.json", "current.d.ts"])
         expect(existsSync(path.join(folder, file)), `${folder}/${file}`).toBe(false)
-    expect(readApi(root).targets).toEqual([{ model: baseline }, { model: baseline }])
+    expect(readApi(ROOT).targets).toEqual([{ model: baseline }, { model: baseline }])
   })
 })

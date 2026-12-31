@@ -11,12 +11,13 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { MEMO_DIRECTORY, inputsHash, recall, remember } from "../scripts/mutation/memo.mjs"
+import { MEMO_DIRECTORY, getInputsHash, recall, remember } from "../scripts/mutation/memo.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-mutation-memo-"))
-  spawnSync("git", ["init", "-q"], { cwd: dir })
+  spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], { cwd: dir })
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -25,9 +26,9 @@ const put = (file: string, text: string): void => {
   writeFileSync(path.join(dir, file), text)
 }
 const read = (file: string): string => readFileSync(path.join(dir, file)).toString()
-const evidence = `${MEMO_DIRECTORY}/mutation.json`
+const EVIDENCE = `${MEMO_DIRECTORY}/mutation.json`
 
-describe("inputsHash", () => {
+describe("getInputsHash", () => {
   it("is the same for the same files, and a different checkout of them", () => {
     put("src/a.ts", "a")
     put("package.json", "{}")
@@ -36,9 +37,11 @@ describe("inputsHash", () => {
       mkdirSync(path.join(other, "src"))
       writeFileSync(path.join(other, "src/a.ts"), "a")
       writeFileSync(path.join(other, "package.json"), "{}")
-      spawnSync("git", ["init", "-q"], { cwd: other })
-      expect(inputsHash(dir)).toBe(inputsHash(dir))
-      expect(inputsHash(other)).toBe(inputsHash(dir))
+      spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], {
+        cwd: other,
+      })
+      expect(getInputsHash(dir)).toBe(getInputsHash(dir))
+      expect(getInputsHash(other)).toBe(getInputsHash(dir))
     } finally {
       rmSync(other, { recursive: true, force: true })
     }
@@ -46,49 +49,50 @@ describe("inputsHash", () => {
 
   it("changes when a file's content, a file's name, a new file or the Node version does", () => {
     put("src/a.ts", "a")
-    const base = inputsHash(dir)
+    const base = getInputsHash(dir)
     put("src/a.ts", "b")
-    const edited = inputsHash(dir)
+    const edited = getInputsHash(dir)
     expect(edited).not.toBe(base)
     rmSync(path.join(dir, "src/a.ts"))
     put("src/renamed.ts", "b")
-    const renamed = inputsHash(dir)
+    const renamed = getInputsHash(dir)
     expect(renamed).not.toBe(edited)
     put("src/extra.ts", "c")
-    const added = inputsHash(dir)
+    const added = getInputsHash(dir)
     expect(added).not.toBe(renamed)
-    expect(inputsHash(dir, "v1.0.0")).not.toBe(inputsHash(dir, "v2.0.0"))
-    expect(inputsHash(dir, "v1.0.0")).toBe(inputsHash(dir, "v1.0.0"))
+    expect(getInputsHash(dir, "v1.0.0")).not.toBe(getInputsHash(dir, "v2.0.0"))
+    expect(getInputsHash(dir, "v1.0.0")).toBe(getInputsHash(dir, "v1.0.0"))
   })
 
   it("cannot be fooled by moving text between a file's name and its content", () => {
     put("ab", "c")
-    const first = inputsHash(dir)
+    const first = getInputsHash(dir)
     rmSync(path.join(dir, "ab"))
     put("a", "bc")
-    expect(inputsHash(dir)).not.toBe(first)
+    expect(getInputsHash(dir)).not.toBe(first)
   })
 
   it("does not see what the tools themselves write", () => {
     put("src/a.ts", "a")
-    const base = inputsHash(dir)
+    const base = getInputsHash(dir)
     put("reports/mutation/mutation.json", "{}")
     put("coverage/x.json", "{}")
     put(".stryker-tmp/sandbox/x.ts", "x")
+    put(".stryker-tmp-shard1/sandbox/x.ts", "x")
     put("node_modules/p/index.js", "x")
-    expect(inputsHash(dir)).toBe(base)
+    expect(getInputsHash(dir)).toBe(base)
     put("reportsnot/x.ts", "this one is an input")
-    expect(inputsHash(dir)).not.toBe(base)
+    expect(getInputsHash(dir)).not.toBe(base)
   })
 
   it("leaves out a file that git still lists but that has been deleted", () => {
     put("src/a.ts", "a")
     put("src/gone.ts", "g")
     spawnSync("git", ["add", "-A"], { cwd: dir })
-    const withIt = inputsHash(dir)
+    const withIt = getInputsHash(dir)
     rmSync(path.join(dir, "src/gone.ts"))
-    expect(() => inputsHash(dir)).not.toThrow()
-    expect(inputsHash(dir)).not.toBe(withIt)
+    expect(() => getInputsHash(dir)).not.toThrow()
+    expect(getInputsHash(dir)).not.toBe(withIt)
   })
 })
 
@@ -99,30 +103,30 @@ describe("remember and recall", () => {
       label,
       files: { "a.ts": { mutants: [{ status: "Killed" }, { status: "Ignored" }] } },
     })
-  const ran = (label = "the run"): void => put(evidence, clean(label))
+  const getRan = (label = "the run"): void => put(EVIDENCE, clean(label))
 
   it("hands back, unchanged, the evidence of a run for exactly the same inputs", () => {
-    ran("first")
+    getRan("first")
     remember(dir, "h1", 0)
-    ran("overwritten by something else")
+    getRan("overwritten by something else")
     expect(recall(dir, "h1", {})).toBe(true)
-    expect(read(evidence)).toBe(clean("first"))
+    expect(read(EVIDENCE)).toBe(clean("first"))
   })
 
   it("hands back nothing for other inputs, and nothing when nothing was kept", () => {
     expect(recall(dir, "h1", {})).toBe(false)
-    ran()
+    getRan()
     remember(dir, "h1", 0)
     expect(recall(dir, "h2", {})).toBe(false)
     expect(recall(dir, "h1", {})).toBe(true)
   })
 
   it("keeps only what a run that finished cleanly produced", () => {
-    ran()
+    getRan()
     remember(dir, "h1", 1)
     remember(dir, "h1", null)
     expect(existsSync(path.join(dir, MEMO_DIRECTORY, "memo.json"))).toBe(false)
-    rmSync(path.join(dir, evidence))
+    rmSync(path.join(dir, EVIDENCE))
     remember(dir, "h1", 0)
     expect(existsSync(path.join(dir, MEMO_DIRECTORY, "memo.json"))).toBe(false)
     expect(recall(dir, "h1", {})).toBe(false)
@@ -131,7 +135,7 @@ describe("remember and recall", () => {
   it("keeps nothing from a run in which any mutant survived, had no test, timed out or is unknown", () => {
     const report = (...statuses: string[]) =>
       put(
-        evidence,
+        EVIDENCE,
         JSON.stringify({ files: { "a.ts": { mutants: statuses.map((status) => ({ status })) } } }),
       )
     for (const bad of ["Survived", "NoCoverage", "Timeout", "Pending", "Strange"]) {
@@ -153,27 +157,27 @@ describe("remember and recall", () => {
       '{"files":{"a.ts":{"mutants":[]}}}',
       "null",
     ]) {
-      put(evidence, text)
+      put(EVIDENCE, text)
       remember(dir, "h1", 0)
       expect(existsSync(path.join(dir, MEMO_DIRECTORY, "memo.json"))).toBe(false)
     }
   })
 
   it("forgets the evidence for older inputs when it keeps newer", () => {
-    ran("one")
+    getRan("one")
     remember(dir, "h1", 0)
-    ran("two")
+    getRan("two")
     remember(dir, "h2", 0)
     expect(
       readdirSync(path.join(dir, MEMO_DIRECTORY)).filter((name) => name.startsWith("memo-")),
     ).toEqual(["memo-h2.json"])
     expect(recall(dir, "h1", {})).toBe(false)
     expect(recall(dir, "h2", {})).toBe(true)
-    expect(read(evidence)).toBe(clean("two"))
+    expect(read(EVIDENCE)).toBe(clean("two"))
   })
 
   it("never reuses a run under CI, whatever it recorded, and can be switched off", () => {
-    ran()
+    getRan()
     remember(dir, "h1", 0)
     expect(recall(dir, "h1", { CI: "true" })).toBe(false)
     expect(recall(dir, "h1", { CI: "1" })).toBe(false)
@@ -184,35 +188,35 @@ describe("remember and recall", () => {
   })
 
   it("does not trust evidence that merely sits there for other inputs than the record names", () => {
-    ran("for h1")
+    getRan("for h1")
     remember(dir, "h1", 0)
     writeFileSync(path.join(dir, MEMO_DIRECTORY, "memo-h2.json"), "left behind")
     expect(recall(dir, "h2", {})).toBe(false)
-    expect(read(evidence)).toBe(clean("for h1"))
+    expect(read(EVIDENCE)).toBe(clean("for h1"))
   })
 
   it("treats a record it cannot read, or whose evidence is gone, as nothing kept", () => {
-    ran()
+    getRan()
     remember(dir, "h1", 0)
     rmSync(path.join(dir, MEMO_DIRECTORY, "memo-h1.json"))
     expect(recall(dir, "h1", {})).toBe(false)
-    ran()
+    getRan()
     remember(dir, "h1", 0)
     writeFileSync(path.join(dir, MEMO_DIRECTORY, "memo.json"), "not json")
     expect(recall(dir, "h1", {})).toBe(false)
   })
 })
 
-describe("inputsHash: a restricted run is not the whole run", () => {
+describe("getInputsHash: a restricted run is not the whole run", () => {
   it("differs when the run was restricted, and between restrictions, and is stable for the same one", () => {
-    const whole = inputsHash(dir)
-    expect(inputsHash(dir, process.version, "src/a.ts")).not.toBe(whole)
-    expect(inputsHash(dir, process.version, "src/a.ts")).not.toBe(
-      inputsHash(dir, process.version, "src/b.ts"),
+    const whole = getInputsHash(dir)
+    expect(getInputsHash(dir, process.version, "src/a.ts")).not.toBe(whole)
+    expect(getInputsHash(dir, process.version, "src/a.ts")).not.toBe(
+      getInputsHash(dir, process.version, "src/b.ts"),
     )
-    expect(inputsHash(dir, process.version, "src/a.ts")).toBe(
-      inputsHash(dir, process.version, "src/a.ts"),
+    expect(getInputsHash(dir, process.version, "src/a.ts")).toBe(
+      getInputsHash(dir, process.version, "src/a.ts"),
     )
-    expect(inputsHash(dir, process.version, "")).toBe(whole)
+    expect(getInputsHash(dir, process.version, "")).toBe(whole)
   })
 })

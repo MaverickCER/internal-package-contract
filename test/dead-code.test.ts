@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { deadCode } from "../checks/dead-code.js"
+import { createDeadCodeCheck } from "../checks/dead-code.js"
 import { makeContext, makeJsonResult } from "./support.js"
 
 let cwd: string
@@ -17,9 +17,9 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true })
 })
 
-describe("deadCode", () => {
+describe("createDeadCodeCheck", () => {
   it("appends --config pointing at the bundled knip.json when the consumer has none", () => {
-    const check = deadCode()
+    const check = createDeadCodeCheck()
     const run = check.run as string[]
     expect(run[0]).toBe("knip")
     expect(run.slice(-2)[0]).toBe("--config")
@@ -28,13 +28,13 @@ describe("deadCode", () => {
 
   it("does not append --config when the consumer has its own knip.json", () => {
     writeFileSync(path.join(cwd, "knip.json"), "{}")
-    const check = deadCode()
+    const check = createDeadCodeCheck()
     const run = check.run as string[]
     expect(run).not.toContain("--config")
   })
 
   it("passes exemptUnusedDevDependencies through to the underlying knip preset's --reporter-options", () => {
-    const check = deadCode({ exemptUnusedDevDependencies: ["tsx"] })
+    const check = createDeadCodeCheck({ exemptUnusedDevDependencies: ["tsx"] })
     const run = check.run as string[]
     const optionsIndex = run.indexOf("--reporter-options")
     expect(JSON.parse(run[optionsIndex + 1] ?? "{}")).toEqual({
@@ -43,7 +43,7 @@ describe("deadCode", () => {
   })
 
   it("delegates policy evaluation to the underlying knip preset", async () => {
-    const check = deadCode()
+    const check = createDeadCodeCheck()
     const result = await check.policy(makeContext(makeJsonResult({ issues: [] })))
     expect(result.outcome).toBe("pass")
   })

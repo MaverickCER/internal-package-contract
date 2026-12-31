@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // `internal-package-contract env`: documents the environment variables and secrets a package depends on, from
 // `ci/env.schema.ts`, with env-cap (which this package carries, so the package installs nothing extra).
 //
@@ -10,17 +12,13 @@
 // Prettier settings. The machine's paths and the per-run stamp are left out, so two machines
 // produce the same text. No evidence or manifest is written, so nothing ships in a package.
 
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs"
+import { PACKAGE_NAME } from "../package-name.mjs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { format, resolveConfig } from "prettier"
+import { escapeRegExp } from "../escape-regexp.mjs"
 import { captureCommand } from "../init/existing.mjs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 /** Where a package keeps the description of what it needs from its environment. */
 export const SCHEMA_PATH = "ci/env.schema.ts"
@@ -48,14 +46,14 @@ export async function loadEnvCap() {
  * @param {string} cwd - the package root.
  * @returns {string[]} one pattern per top-level entry other than `ci`.
  */
-export function outsideContract(cwd) {
+export function getOutsideContract(cwd) {
   return readdirSync(cwd, { withFileTypes: true })
     .filter((entry) => entry.name !== "ci")
     .map((entry) => (entry.isDirectory() ? `${entry.name}/**` : entry.name))
 }
 
 /** The package that ships the contract for what the standard itself reads from the environment. */
-export const STANDARD_PACKAGE = "internal-package-contract"
+export const STANDARD_PACKAGE = PACKAGE_NAME
 
 /**
  * What the standard reads from the environment (the tokens its checks use, its tool settings) is documented once, by
@@ -64,7 +62,7 @@ export const STANDARD_PACKAGE = "internal-package-contract"
  * @param {string} cwd - the package root.
  * @returns {string[]} the packages whose contracts are part of this package's.
  */
-function shippedContracts(cwd) {
+function getShippedContracts(cwd) {
   const manifest = path.join(cwd, "package.json")
   const name = existsSync(manifest) ? JSON.parse(readFileSync(manifest).toString()).name : undefined
   // Stryker disable next-line ArrayDeclaration: equivalent -- a package that is not installed contributes no contract, so a placeholder name changes nothing.
@@ -72,13 +70,13 @@ function shippedContracts(cwd) {
 }
 
 /** @param {string} cwd @param {{ fs: object }} envCap @returns {object} the options every env-cap call shares. */
-function shared(cwd, envCap) {
+function getShared(cwd, envCap) {
   return {
     fs: envCap.fs,
     root: cwd,
     include: [SCHEMA_PATH],
-    exclude: outsideContract(cwd),
-    packages: shippedContracts(cwd),
+    exclude: getOutsideContract(cwd),
+    packages: getShippedContracts(cwd),
     tsconfig: false,
     docs: { location: DOCS_PATH },
     // The evidence model is not persisted: it embeds the days a credential has left, so it would be stale every day.
@@ -97,7 +95,7 @@ const CHANGES = /^## Changes since last report\n[\s\S]*?(?=^## )/m
 
 /** @param {string} text - a generated document. @returns {string} it without what differs between two runs over the same contract. */
 // Stryker disable next-line StringLiteral: equivalent -- both documents are settled the same way, so any one replacement text leaves them equal exactly when they were.
-const settled = (text) => text.replace(STAMP, "").replace(CHANGES, "")
+const getSettled = (text) => text.replace(STAMP, "").replace(CHANGES, "")
 
 /**
  * env-cap's document as it is breaks two of the rules the standard's own Markdown check applies (a blank line between
@@ -106,7 +104,7 @@ const settled = (text) => text.replace(STAMP, "").replace(CHANGES, "")
  * @param {string} text - the document env-cap rendered.
  * @returns {string} the document, as it should be written.
  */
-export function lintFriendly(text) {
+export function getLintFriendly(text) {
   return text
     .replace(/^(>.*)\n\n(?=>)/gm, "$1\n>\n")
     .split(/(`[^`\n]*`)/)
@@ -120,7 +118,7 @@ export function lintFriendly(text) {
  * @param {string} platform - `process.platform`.
  * @returns {boolean} whether a path may be written in either case on it: on Windows it may.
  */
-export function isCaseless(platform) {
+export function getIsCaseless(platform) {
   return platform === "win32"
 }
 
@@ -133,15 +131,11 @@ export function isCaseless(platform) {
  * @param {boolean} caseless - whether a path may be written in either case, as on Windows.
  * @returns {string} the document without the machine in it.
  */
-export function withoutMachine(text, roots, separator, caseless) {
+export function getWithoutMachine(text, roots, separator, caseless) {
   const stripped = roots
     .map((root) => `${root}${separator}`)
     .reduce(
-      (rest, root) =>
-        rest.replace(
-          new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseless ? "gi" : "g"),
-          "",
-        ),
+      (rest, root) => rest.replace(new RegExp(escapeRegExp(root), caseless ? "gi" : "g"), ""),
       text,
     )
   return stripped.replace(
@@ -170,19 +164,19 @@ async function renderDocs(cwd, envCap) {
       return Promise.resolve()
     },
   }
-  const { evidence } = await envCap.generateEnvArtifacts({ ...shared(cwd, envCap), fs })
+  const { evidence } = await envCap.generateEnvArtifacts({ ...getShared(cwd, envCap), fs })
   const raw = written.get(path.resolve(cwd, DOCS_PATH))
   const file = path.join(cwd, DOCS_PATH)
   // A contract a package ships is read from where it is installed. The env-cap library writes that
   // place as an absolute path (the real one, not the one it was given), which differs on every
   // machine. Said from the package root, it is the same everywhere.
-  const slashed = withoutMachine(
+  const slashed = getWithoutMachine(
     raw,
     [realpathSync(cwd), realpathSync.native(cwd), path.resolve(cwd)],
     path.sep,
-    isCaseless(process.platform),
+    getIsCaseless(process.platform),
   )
-  const expected = await format(lintFriendly(slashed), {
+  const expected = await format(getLintFriendly(slashed), {
     ...(await resolveConfig(file)),
     parser: "markdown",
   })
@@ -207,12 +201,14 @@ export async function inspectEnv({ cwd, load = loadEnvCap }) {
     .map(({ severity, code, message }) => ({ severity, code, message }))
   const file = path.join(cwd, DOCS_PATH)
   const actual = existsSync(file) ? readFileSync(file).toString() : undefined
-  const stale = actual !== undefined && settled(actual) === settled(expected) ? [] : [DOCS_PATH]
+  const stale =
+    actual !== undefined && getSettled(actual) === getSettled(expected) ? [] : [DOCS_PATH]
   return { state: "present", contracts, findings, stale, expected }
 }
 
 /** @param {{ code: string }} finding @returns {boolean} whether a credential is due for rotation, or past it. */
-const dueForRotation = (finding) => finding.code === "EXPIRING_SOON" || finding.code === "EXPIRED"
+const getDueForRotation = (finding) =>
+  finding.code === "EXPIRING_SOON" || finding.code === "EXPIRED"
 
 /**
  * Opens, updates or closes the one issue that says which credentials are due for rotation.
@@ -221,7 +217,7 @@ const dueForRotation = (finding) => finding.code === "EXPIRING_SOON" || finding.
  * @returns {string} what was done, in a sentence.
  */
 export function syncRotationIssue(report, gh) {
-  const due = report.findings.filter(dueForRotation)
+  const due = report.findings.filter(getDueForRotation)
   const listed = gh([
     "issue",
     "list",
@@ -277,51 +273,53 @@ export function syncRotationIssue(report, gh) {
 }
 
 /**
- * @param {readonly string[]} argv
- * @param {string} cwd - the package root.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
- * @param {{ load?: () => Promise<any>, gh?: (args: string[]) => { status: number, stdout: string } }} [hooks] - test seams.
+ * @param {object} options
+ * @param {readonly string[]} options.argv
+ * @param {string} options.cwd - the package root.
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} options.io
+ * @param {{ load?: () => Promise<any>, gh?: (args: string[]) => { status: number, stdout: string } }} [options.hooks] - test seams.
  * @returns {Promise<number>} 0, or 1 when `--check` finds a generated file out of date; 2 for a bad argument.
  */
-export async function run(argv, cwd, io, hooks = {}) {
+export async function run({ argv, cwd, io, hooks = {} }) {
   const [mode, ...extra] = argv
   if (
     extra.length > 0 ||
     (mode !== undefined && mode !== "--check" && mode !== "--rotation-issue")
   ) {
-    io.err(`[env] unknown argument: ${extra[0] ?? mode}\n${USAGE}`)
+    io.writeError(`[env] unknown argument: ${extra[0] ?? mode}\n${USAGE}`)
     return 2
   }
   const report = await inspectEnv({ cwd, load: hooks.load })
   if (report.state === "absent") {
-    io.out(
+    io.writeOut(
       `[env] there is no ${SCHEMA_PATH}, so there is nothing to document (none is required).\n`,
     )
     return 0
   }
-  for (const finding of report.findings) io.out(`[env] ${finding.severity}: ${finding.message}\n`)
+  for (const finding of report.findings)
+    io.writeOut(`[env] ${finding.severity}: ${finding.message}\n`)
   if (mode === "--rotation-issue") {
-    io.out(
+    io.writeOut(
       `[env] ${syncRotationIssue(report, hooks.gh ?? ((args) => captureCommand("gh", args, cwd)))}\n`,
     )
     return 0
   }
   if (mode === "--check") {
     if (report.stale.length > 0) {
-      io.err(
+      io.writeError(
         `[env] stale: ${report.stale.toString()}. Run \`npx internal-package-contract env\` and commit the result.\n`,
       )
       return 1
     }
-    io.out("[env] the generated files are current.\n")
+    io.writeOut("[env] the generated files are current.\n")
     return 0
   }
   if (report.stale.length === 0) {
-    io.out(`[env] ${DOCS_PATH} is already current.\n`)
+    io.writeOut(`[env] ${DOCS_PATH} is already current.\n`)
     return 0
   }
   mkdirSync(path.dirname(path.join(cwd, DOCS_PATH)), { recursive: true })
-  writeFileSync(path.join(cwd, DOCS_PATH), report.expected)
-  io.out(`[env] wrote ${DOCS_PATH}\n`)
+  writeFileAtomic(path.join(cwd, DOCS_PATH), report.expected)
+  io.writeOut(`[env] wrote ${DOCS_PATH}\n`)
   return 0
 }

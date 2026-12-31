@@ -53,6 +53,10 @@ on:
           cannot change `.github/workflows/*` or start CI.
         required: false
 
+# Read-only by default; each job below declares what it writes.
+permissions:
+  contents: read
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -80,9 +84,8 @@ jobs:
           export CURRENT
           OLD=$(node -p "((require('./package-lock.json').packages||{})['node_modules/' + process.env.DEP]||{}).version||''")
           case "$CURRENT" in
-            # A git dependency: internal-package-contract is consumed as `github:owner/repo#<tag>` and
-            # is not on npm, so `name@version` cannot resolve. Move it to the newest release TAG
-            # (`vX.Y.Z`), never to a branch head; an unreleased commit is not a version.
+            # A git dependency (`github:owner/repo#<tag>`): move it to the newest release TAG (`vX.Y.Z`),
+            # never to a branch head; an unreleased commit is not a version.
             github:*)
               REPO_SLUG="${CURRENT#github:}"
               REPO_SLUG="${REPO_SLUG%%#*}"
@@ -108,13 +111,21 @@ jobs:
               ;;
             *)
               LATEST="${NEW_VERSION:-$(npm view "$DEP" version)}"
-              PREFIX=$(node -p "(process.env.CURRENT.match(/^[\^~]/) || [''])[0]" )
-              # `npm install dep@x.y.z` saves `^x.y.z` by default, which would silently turn an exact
-              # pin into a range: keep exactly the operator the pin already had.
-              if [ -z "$PREFIX" ]; then
-                npm install --ignore-scripts --save-exact "${DEP}@${LATEST}"
+              npm ci --ignore-scripts
+              if [ -f "node_modules/${DEP}/scripts/upgrade/run.mjs" ]; then
+                # A dependency that ships `upgrade` (internal-package-contract) moves its pin, the workflows
+                # that call it (pinned to the commit of the release's tag), the managed files and the
+                # generated documents together.
+                node "node_modules/${DEP}/bin/contract.mjs" upgrade "v${LATEST}"
               else
-                npm install --ignore-scripts --save-prefix="${PREFIX}" "${DEP}@${LATEST}"
+                PREFIX=$(node -p "(process.env.CURRENT.match(/^[\^~]/) || [''])[0]" )
+                # `npm install dep@x.y.z` saves `^x.y.z` by default, which would silently turn an exact
+                # pin into a range: keep exactly the operator the pin already had.
+                if [ -z "$PREFIX" ]; then
+                  npm install --ignore-scripts --save-exact "${DEP}@${LATEST}"
+                else
+                  npm install --ignore-scripts --save-prefix="${PREFIX}" "${DEP}@${LATEST}"
+                fi
               fi
               TARGET="$LATEST"
               ;;
@@ -124,7 +135,7 @@ jobs:
           # so the workflow code never drifts from the installed version.
           NEW_SHA=$(node -p "(((require('./package-lock.json').packages||{})['node_modules/' + process.env.DEP]||{}).resolved||'').split('#')[1]||''")
           if [ -n "$NEW_SHA" ] && [ -d .github/workflows ]; then
-            node node_modules/internal-package-contract/scripts/repin-workflows.mjs "$DEP" "$NEW_SHA" "$TARGET"
+            node node_modules/@maverickcer/internal-package-contract/scripts/repin-workflows.mjs "$DEP" "$NEW_SHA" "$TARGET"
           fi
           if [ -z "$(git status --porcelain)" ]; then
             echo "${DEP} is already current (${TARGET}); nothing to do."
@@ -152,7 +163,8 @@ jobs:
           fi
           PKG=$(node -p "require('./package.json').name")
           mkdir -p .changeset
-          cat > ".changeset/sync-${DEP}-${TARGET}.md" <<EOF
+          # A scoped name holds a slash, which would name a folder that does not exist.
+          cat > ".changeset/sync-${DEP//\//-}-${TARGET}.md" <<EOF
           ---
           "$PKG": $BUMP
           ---

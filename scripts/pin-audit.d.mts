@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export type GhReply = { ok: boolean; status: number; json?: unknown }
 export type Gh = (apiPath: string) => Promise<GhReply>
 type Files = { lockfile: string | undefined; workflows: readonly { file: string; text: string }[] }
@@ -7,5 +9,8 @@ export function auditPins(input: {
   gh: Gh
 }): Promise<{ problems: string[]; blocked: string[] }>
 export function run(
-  input: Files & { gh: Gh; io: { out: (text: string) => void; err: (text: string) => void } },
+  input: Files & {
+    gh: Gh
+    io: { writeOut: (text: string) => void; writeError: (text: string) => void }
+  },
 ): Promise<number>

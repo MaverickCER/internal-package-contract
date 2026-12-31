@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `Architecture`: the module dependency graph obeys dependency-cruiser's rules.
  *
@@ -7,7 +9,7 @@
  * run.
  *
  * Fails on any violation whose rule severity is `error`. Fails when dependency-cruiser printed no
- * JSON; an absent `src/` looks like this. Warns on `warn` and `info` violations when there is no
+ * JSON; an absent `src/` looks like this. Fails when it read 0 modules. Warns on `warn` and `info` violations when there is no
  * error.
  *
  * Exceptions: none in a registry. A rule is relaxed in the package's own dependency-cruiser config.
@@ -15,7 +17,7 @@
  * Runs in the consumer `contract` job, in both git hooks, and in IPC's own self-contract.
  */
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { abnormalTermination, combinedOutput, resolveConfig } from "./shared.js"
+import { describeAbnormalTermination, combineOutput, resolveConfig } from "./shared.js"
 
 interface DepcruiseViolation {
   readonly from: string
@@ -45,21 +47,21 @@ function render(v: DepcruiseViolation): string {
 /**
  * @returns the `Architecture` check, wired to the consumer's dependency-cruiser config or the bundled default.
  */
-export function architecture(): CheckDefinitionConfig {
+export function createArchitectureCheck(): CheckDefinitionConfig {
   const config = resolveConfig(ARCHITECTURE_CONFIG_CANDIDATES, "dependency-cruiser.cjs")
 
   return {
     run: ["depcruise", "src", "--config", config.path, "--output-type", "json", "--no-progress"],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
-      const terminated = abnormalTermination(result, "dependency-cruiser")
+      const terminated = describeAbnormalTermination(result, "dependency-cruiser")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       if (!result.output?.success) {
-        const printed = combinedOutput(result)
+        const printed = combineOutput(result)
         return {
           outcome: "fail",
-          rationale: `Architecture: dependency-cruiser output could not be parsed as JSON (does \`src/\` exist?).${printed ? `\n${printed}` : ""}`,
+          rationale: `Architecture: dependency-cruiser output could not be parsed as JSON (does \`src/\` exist?). Create \`src/\` if it is missing, then run the check again.${printed ? `\n${printed}` : ""}`,
         }
       }
 
@@ -74,33 +76,37 @@ export function architecture(): CheckDefinitionConfig {
       if (typeof value !== "object" || value === null) {
         return {
           outcome: "fail",
-          rationale: "Architecture: dependency-cruiser produced invalid JSON.",
+          rationale:
+            "Architecture: dependency-cruiser produced invalid JSON. Run `npx depcruise src` by hand and fix what it prints.",
         }
       }
 
-      const violations = (value as DepcruiseReport).summary?.violations
+      const { violations, totalCruised } = (value as DepcruiseReport).summary ?? {}
       if (!Array.isArray(violations)) {
         return {
           outcome: "fail",
-          rationale: "Architecture: dependency-cruiser produced invalid JSON.",
+          rationale:
+            "Architecture: dependency-cruiser produced invalid JSON. Run `npx depcruise src` by hand and fix what it prints.",
         }
       }
 
       const errors = violations.filter((v) => v.rule?.severity === "error")
       const nonErrors = violations.filter((v) => v.rule?.severity !== "error")
-      // Stryker disable next-line OptionalChaining: unreachable, not just unobservable -- reaching
-      // this line already required `(value as DepcruiseReport).summary?.violations` (above) to be
-      // a real array, which is only possible when `summary` itself is a defined object (optional
-      // chaining returns `undefined`, never an array, through a nullish `summary`). So `summary`
-      // can never be nullish here.
-      const cruised = (value as DepcruiseReport).summary?.totalCruised ?? 0
+      const cruised = totalCruised ?? 0
       const via = config.isBundled ? " (bundled baseline config)" : ""
+      if (totalCruised === 0) {
+        return {
+          outcome: "fail",
+          rationale:
+            "Architecture: dependency-cruiser read 0 modules, so no dependency rule was checked. Put the package's code under the path this check reads (src/ by default), then run the check again.",
+        }
+      }
 
       if (errors.length > 0) {
         return {
           outcome: "fail",
           rationale: [
-            `Architecture: ${String(errors.length)} error-severity violation(s) across ${String(cruised)} module(s)${via}:`,
+            `Architecture: ${String(errors.length)} error-severity violation(s) across ${String(cruised)} module(s)${via}. Fix each one:`,
             ...errors.map((v) => `- ${render(v)}`),
             ...(nonErrors.length > 0
               ? [`Plus ${String(nonErrors.length)} warn/info finding(s).`]
@@ -113,7 +119,7 @@ export function architecture(): CheckDefinitionConfig {
         return {
           outcome: "warn",
           rationale: [
-            `Architecture: ${String(nonErrors.length)} warn/info finding(s), 0 blocking, across ${String(cruised)} module(s)${via}:`,
+            `Architecture: ${String(nonErrors.length)} warn/info finding(s), 0 blocking, across ${String(cruised)} module(s)${via}. Fix each one you can:`,
             ...nonErrors.map((v) => `- ${render(v)}`),
           ].join("\n"),
         }

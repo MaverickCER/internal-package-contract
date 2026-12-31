@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Which pages the `Accessibility` check scans.
 //
 // Scanning only the landing pages said nothing about the pages most likely to fail. Those are the generated
@@ -9,17 +11,38 @@
 //   - One representative page from each subdirectory of `docs/api/`. TypeDoc renders every symbol of a kind
 //     with the same template, so one page of each kind covers the template without scanning them all.
 //
-// A `docs/api/` with no `index.html` is a broken generator run. It throws, which fails the check. The list is
-// capped at `MAX_PAGES`, so a pathological tree cannot make the check run for an hour.
+// A `docs/api/` with no `index.html` is a broken generator run. It throws, which fails the check. Every page on the
+// list is scanned, however many there are; check-accessibility.mjs runs `PAGES_AT_ONCE` of them together.
 
 import { readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 
-/** The most pages ever scanned in one run. */
-export const MAX_PAGES = 40
+/** The most pages scanned at the same time. pa11y starts a Chrome for each scan, so this caps the Chromes too. */
+export const PAGES_AT_ONCE = 4
+
+/**
+ * Maps every item with at most `limit` calls of `fn` running at once, each result in its item's place. The first call
+ * that throws rejects the whole map; calls already started run to their end.
+ * @template T, R
+ * @param {readonly T[]} items
+ * @param {number} limit - how many calls may run together, 1 or more.
+ * @param {(item: T) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+export async function mapWithLimit(items, limit, fn) {
+  /** @type {R[]} */
+  const results = []
+  // One iterator that every worker takes its next item from, so each item is taken once and every worker ends.
+  const waiting = items.entries()
+  const getWorker = async () => {
+    for (const [index, item] of waiting) results[index] = await fn(item)
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, getWorker))
+  return results
+}
 
 /** @param {string} path @returns {Promise<boolean>} */
-async function isDirectory(path) {
+async function getIsDirectory(path) {
   const stats = await stat(path).catch(() => undefined)
   return stats?.isDirectory() === true
 }
@@ -50,10 +73,10 @@ export async function resolvePages(docsDir) {
   }
 
   const apiDir = join(docsDir, "api")
-  if (await isDirectory(apiDir)) {
+  if (await getIsDirectory(apiDir)) {
     if (!pages.includes(join(apiDir, "index.html"))) {
       throw new Error(
-        `docs/api/ exists but the expected landing page ${join(apiDir, "index.html")} does not; check the API-doc generator's own output configuration.`,
+        `docs/api/ exists but the expected landing page ${join(apiDir, "index.html")} does not; check the API-doc generator's own output configuration. Run the generator again and fix its output setting so it writes index.html.`,
       )
     }
     for (const kind of await list(apiDir)) {
@@ -65,5 +88,5 @@ export async function resolvePages(docsDir) {
       if (first !== undefined) pages.push(join(kindDir, first))
     }
   }
-  return [...new Set(pages)].slice(0, MAX_PAGES)
+  return [...new Set(pages)]
 }

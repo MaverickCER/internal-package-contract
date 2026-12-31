@@ -6,13 +6,13 @@ import type { ExceptionRecordCore } from "repo-contract/helpers"
 import {
   EXCEPTION_TYPES,
   LEGACY_FIELD_VALUE,
-  emptyV2Fields,
+  createEmptyV2Fields,
   evaluateFindingVerdict,
-  isExpired,
-  isLegacyRecord,
-  isValidNonEmptyStringField,
+  getIsExpired,
+  getIsLegacyRecord,
+  getIsValidNonEmptyStringField,
   reconcileAndPersistExceptionRegistry,
-  recordFieldValue,
+  getRecordFieldValue,
   validateExceptionRegistry,
   validateSecurityExceptionFields,
 } from "../checks/exception-record.js"
@@ -64,17 +64,26 @@ describe("validateExceptionRegistry", () => {
 
   it("rejects a non-object entry", () => {
     const result = validateExceptionRegistry(["not an object"], SCHEMA)
-    expect(result).toEqual({ ok: false, errors: ["exceptions[0] must be an object."] })
+    expect(result).toEqual({
+      ok: false,
+      errors: ["exceptions[0] must be an object. Replace it with an object."],
+    })
   })
 
   it("rejects an array entry (typeof array is 'object', but it is not a plain object)", () => {
     const result = validateExceptionRegistry([["not", "an", "object"]], SCHEMA)
-    expect(result).toEqual({ ok: false, errors: ["exceptions[0] must be an object."] })
+    expect(result).toEqual({
+      ok: false,
+      errors: ["exceptions[0] must be an object. Replace it with an object."],
+    })
   })
 
   it("rejects null (typeof null is also 'object', but it is not a plain object either)", () => {
     const result = validateExceptionRegistry([null], SCHEMA)
-    expect(result).toEqual({ ok: false, errors: ["exceptions[0] must be an object."] })
+    expect(result).toEqual({
+      ok: false,
+      errors: ["exceptions[0] must be an object. Replace it with an object."],
+    })
   })
 
   it("rejects an unrecognized field, naming both it and the allowed set, exactly", () => {
@@ -85,7 +94,7 @@ describe("validateExceptionRegistry", () => {
     expect(result).toEqual({
       ok: false,
       errors: [
-        'exceptions[0] has unrecognized field(s) "extra"; only "id", "version", "justification", "name" are permitted.',
+        'exceptions[0] has unrecognized field(s) "extra"; only "id", "version", "justification", "name" are permitted. Remove the other fields.',
       ],
     })
   })
@@ -118,7 +127,7 @@ describe("validateExceptionRegistry", () => {
     expect(result).toEqual({
       ok: false,
       errors: [
-        'exceptions[0].id must be a non-empty string beginning with "test:" (got "wrong:a").',
+        'exceptions[0].id must be a non-empty string beginning with "test:" (got "wrong:a"). Set it to one that does.',
       ],
     })
   })
@@ -146,7 +155,9 @@ describe("validateExceptionRegistry", () => {
     )
     expect(result).toEqual({
       ok: false,
-      errors: ["exceptions[0].version must be the number 2 (or the legacy 1) (got 3)."],
+      errors: [
+        "exceptions[0].version must be the number 2 (or the legacy 1) (got 3). Set it to 2.",
+      ],
     })
   })
 
@@ -157,7 +168,7 @@ describe("validateExceptionRegistry", () => {
     )
     expect(result).toEqual({
       ok: false,
-      errors: ["exceptions[0].justification must be a string."],
+      errors: ["exceptions[0].justification must be a string. Write one."],
     })
   })
 
@@ -193,7 +204,9 @@ describe("validateExceptionRegistry", () => {
     )
     expect(result).toEqual({
       ok: false,
-      errors: ['exceptions[1] reuses the id "test:a" already held by exceptions[0].'],
+      errors: [
+        'exceptions[1] reuses the id "test:a" already held by exceptions[0]. Give it its own id.',
+      ],
     })
   })
 
@@ -220,7 +233,7 @@ describe("validateExceptionRegistry", () => {
     expect(result).toEqual({
       ok: false,
       errors: [
-        'exceptions[0].version must be the number 2 (or the legacy 1) (got "not-a-number").',
+        'exceptions[0].version must be the number 2 (or the legacy 1) (got "not-a-number"). Set it to 2.',
         "exceptions[1].name must be a non-empty string.",
       ],
     })
@@ -234,7 +247,7 @@ describe("validateExceptionRegistry", () => {
     expect(result).toEqual({
       ok: false,
       errors: [
-        'exceptions[0].id must be a non-empty string beginning with "test:" (got "wrong:a").',
+        'exceptions[0].id must be a non-empty string beginning with "test:" (got "wrong:a"). Set it to one that does.',
       ],
     })
   })
@@ -246,7 +259,9 @@ describe("validateExceptionRegistry", () => {
     )
     expect(result).toEqual({
       ok: false,
-      errors: ["exceptions[0].version must be the number 2 (or the legacy 1) (got 3)."],
+      errors: [
+        "exceptions[0].version must be the number 2 (or the legacy 1) (got 3). Set it to 2.",
+      ],
     })
   })
 
@@ -257,7 +272,7 @@ describe("validateExceptionRegistry", () => {
     )
     expect(result).toEqual({
       ok: false,
-      errors: ["exceptions[0].justification must be a string."],
+      errors: ["exceptions[0].justification must be a string. Write one."],
     })
   })
 
@@ -269,20 +284,20 @@ describe("validateExceptionRegistry", () => {
     expect(result).toEqual({
       ok: false,
       errors: [
-        'exceptions[0] has unrecognized field(s) "extra"; only "id", "version", "justification", "name" are permitted.',
+        'exceptions[0] has unrecognized field(s) "extra"; only "id", "version", "justification", "name" are permitted. Remove the other fields.',
       ],
     })
   })
 })
 
 describe("validateSecurityExceptionFields", () => {
-  function blank(overrides: Record<string, unknown> = {}) {
+  function getBlank(overrides: Record<string, unknown> = {}) {
     return { alternatives: "", remediation: "", method: "", exceptionType: "", ...overrides }
   }
 
   it("accepts an all-blank stub (completeness is the policy's concern, not the validator's)", () => {
     const errors: string[] = []
-    const result = validateSecurityExceptionFields(blank(), 0, EXCEPTION_TYPES, errors)
+    const result = validateSecurityExceptionFields(getBlank(), 0, EXCEPTION_TYPES, errors)
     expect(result).toEqual({ alternatives: "", remediation: "", method: "", exceptionType: "" })
     expect(errors).toEqual([])
   })
@@ -290,7 +305,7 @@ describe("validateSecurityExceptionFields", () => {
   it("accepts a fully-filled, well-formed record", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({
+      getBlank({
         alternatives: "None available.",
         remediation: "Tracked in issue #1.",
         method: "independent-human-review",
@@ -312,59 +327,59 @@ describe("validateSecurityExceptionFields", () => {
   it("rejects a non-string alternatives", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ alternatives: 1 }),
+      getBlank({ alternatives: 1 }),
       0,
       EXCEPTION_TYPES,
       errors,
     )
     expect(result).toBeUndefined()
-    expect(errors).toContain("exceptions[0].alternatives must be a string.")
+    expect(errors).toContain("exceptions[0].alternatives must be a string. Write one.")
   })
 
   it("rejects a non-string remediation", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ remediation: 1 }),
+      getBlank({ remediation: 1 }),
       0,
       EXCEPTION_TYPES,
       errors,
     )
     expect(result).toBeUndefined()
-    expect(errors).toContain("exceptions[0].remediation must be a string.")
+    expect(errors).toContain("exceptions[0].remediation must be a string. Write one.")
   })
 
   it("rejects an unrecognized method, naming every recognized method and the offending value, exactly", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ method: "guessing" }),
+      getBlank({ method: "guessing" }),
       0,
       EXCEPTION_TYPES,
       errors,
     )
     expect(result).toBeUndefined()
     expect(errors).toEqual([
-      'exceptions[0].method must be "" or one of "mechanical-reverification", "independent-human-review", "policy-rule" (got "guessing").',
+      'exceptions[0].method must be "" or one of "mechanical-reverification", "independent-human-review", "policy-rule" (got "guessing"). Set it to one of those.',
     ])
   })
 
   it("rejects an exceptionType outside the caller's own allowed subset, naming that subset (comma-separated) and the offending value, exactly", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ exceptionType: "compensating-control" }),
+      getBlank({ exceptionType: "compensating-control" }),
       0,
       ["tooling-limitation", "scheduled-remediation"],
       errors,
     )
     expect(result).toBeUndefined()
     expect(errors).toEqual([
-      'exceptions[0].exceptionType must be "" or one of "tooling-limitation", "scheduled-remediation" (got "compensating-control").',
+      'exceptions[0].exceptionType must be "" or one of "tooling-limitation", "scheduled-remediation" (got "compensating-control"). Set it to one of those.',
     ])
   })
 
   it("rejects validated-false-positive paired with any method other than mechanical-reverification", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ exceptionType: "validated-false-positive", method: "independent-human-review" }),
+      getBlank({ exceptionType: "validated-false-positive", method: "independent-human-review" }),
       0,
       EXCEPTION_TYPES,
       errors,
@@ -376,7 +391,7 @@ describe("validateSecurityExceptionFields", () => {
   it("accepts validated-false-positive paired with mechanical-reverification", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ exceptionType: "validated-false-positive", method: "mechanical-reverification" }),
+      getBlank({ exceptionType: "validated-false-positive", method: "mechanical-reverification" }),
       0,
       EXCEPTION_TYPES,
       errors,
@@ -388,7 +403,7 @@ describe("validateSecurityExceptionFields", () => {
   it("accepts validated-false-positive with method still blank (not yet filled in)", () => {
     const errors: string[] = []
     const result = validateSecurityExceptionFields(
-      blank({ exceptionType: "validated-false-positive" }),
+      getBlank({ exceptionType: "validated-false-positive" }),
       0,
       EXCEPTION_TYPES,
       errors,
@@ -398,29 +413,29 @@ describe("validateSecurityExceptionFields", () => {
   })
 })
 
-describe("isValidNonEmptyStringField", () => {
+describe("getIsValidNonEmptyStringField", () => {
   it("accepts a non-empty string, pushing no error", () => {
     const errors: string[] = []
-    expect(isValidNonEmptyStringField("a", "field", errors)).toBe(true)
+    expect(getIsValidNonEmptyStringField("a", "field", errors)).toBe(true)
     expect(errors).toEqual([])
   })
 
   it("rejects an empty string, pushing the exact message", () => {
     const errors: string[] = []
-    expect(isValidNonEmptyStringField("", "field", errors)).toBe(false)
-    expect(errors).toEqual(["field must be a non-empty string."])
+    expect(getIsValidNonEmptyStringField("", "field", errors)).toBe(false)
+    expect(errors).toEqual(["field must be a non-empty string. Write one."])
   })
 
   it("rejects a non-string value, pushing the exact message", () => {
     const errors: string[] = []
-    expect(isValidNonEmptyStringField(42, "field", errors)).toBe(false)
-    expect(errors).toEqual(["field must be a non-empty string."])
+    expect(getIsValidNonEmptyStringField(42, "field", errors)).toBe(false)
+    expect(errors).toEqual(["field must be a non-empty string. Write one."])
   })
 
   it("rejects undefined", () => {
     const errors: string[] = []
-    expect(isValidNonEmptyStringField(undefined, "field", errors)).toBe(false)
-    expect(errors).toEqual(["field must be a non-empty string."])
+    expect(getIsValidNonEmptyStringField(undefined, "field", errors)).toBe(false)
+    expect(errors).toEqual(["field must be a non-empty string. Write one."])
   })
 })
 
@@ -650,7 +665,9 @@ describe("version 2 exception records", () => {
     )
     expect(missing).toEqual({
       ok: false,
-      errors: ["exceptions[0].constraint must be a string (a version 2 record carries it)."],
+      errors: [
+        "exceptions[0].constraint must be a string (a version 2 record carries it). Set it to a string.",
+      ],
     })
     const badDate = validateExceptionRegistry(
       [{ id: "test:a", version: 2, justification: "x", name: "a", ...V2, expires: "soon" }],
@@ -658,7 +675,9 @@ describe("version 2 exception records", () => {
     )
     expect(badDate).toEqual({
       ok: false,
-      errors: ['exceptions[0].expires must be "" or a YYYY-MM-DD date (got "soon").'],
+      errors: [
+        'exceptions[0].expires must be "" or a YYYY-MM-DD date (got "soon"). Set it to one of those.',
+      ],
     })
   })
 
@@ -671,15 +690,15 @@ describe("version 2 exception records", () => {
   })
 
   it("answers a legacy sentinel for a structured field a version 1 record never had, and the real value otherwise", () => {
-    expect(recordFieldValue({ version: 1 }, "ruleBroken")).toBe(LEGACY_FIELD_VALUE)
-    expect(recordFieldValue({ version: 1 }, "somethingElse")).toBe("")
-    expect(recordFieldValue({ version: 2, ruleBroken: "" }, "ruleBroken")).toBe("")
-    expect(recordFieldValue({ version: 2, ruleBroken: "r" }, "ruleBroken")).toBe("r")
-    expect(recordFieldValue({ version: 2 }, "ruleBroken")).toBe("")
+    expect(getRecordFieldValue({ version: 1 }, "ruleBroken")).toBe(LEGACY_FIELD_VALUE)
+    expect(getRecordFieldValue({ version: 1 }, "somethingElse")).toBe("")
+    expect(getRecordFieldValue({ version: 2, ruleBroken: "" }, "ruleBroken")).toBe("")
+    expect(getRecordFieldValue({ version: 2, ruleBroken: "r" }, "ruleBroken")).toBe("r")
+    expect(getRecordFieldValue({ version: 2 }, "ruleBroken")).toBe("")
   })
 
   it("scaffolds blank v2 fields and flags legacy records", () => {
-    expect(emptyV2Fields()).toEqual({
+    expect(createEmptyV2Fields()).toEqual({
       ruleBroken: "",
       attempted: "",
       constraint: "",
@@ -688,16 +707,16 @@ describe("version 2 exception records", () => {
       revisitWhen: "",
       expires: "",
     })
-    expect(isLegacyRecord({ version: 1 })).toBe(true)
-    expect(isLegacyRecord({ version: 2 })).toBe(false)
+    expect(getIsLegacyRecord({ version: 1 })).toBe(true)
+    expect(getIsLegacyRecord({ version: 2 })).toBe(false)
   })
 
   it("expires only on a valid date strictly before today", () => {
     const now = new Date("2026-10-02T12:00:00Z")
-    expect(isExpired("", now)).toBe(false)
-    expect(isExpired("not-a-date", now)).toBe(false)
-    expect(isExpired("2026-10-02", now)).toBe(false)
-    expect(isExpired("2026-10-01", now)).toBe(true)
-    expect(isExpired("2027-01-01", now)).toBe(false)
+    expect(getIsExpired("", now)).toBe(false)
+    expect(getIsExpired("not-a-date", now)).toBe(false)
+    expect(getIsExpired("2026-10-02", now)).toBe(false)
+    expect(getIsExpired("2026-10-01", now)).toBe(true)
+    expect(getIsExpired("2027-01-01", now)).toBe(false)
   })
 })

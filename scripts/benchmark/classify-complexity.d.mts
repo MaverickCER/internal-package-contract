@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Hand-authored type declarations for classify-complexity.mjs. The `Typecheck` check
 // (`tsc --noEmit -p tsconfig.self.json`, see repo-contract.config.ts) needs a declaration for every
 // import in the `.ts` files it checks. test/**/*.test.ts imports this module directly. Without
@@ -48,11 +50,13 @@ export const COMPLEXITY_CLASSES: readonly string[]
 export const FIT_WINDOW: number
 export const MIN_R_SQUARED: number
 
-export function inputTotal(
+export function getInputTotal(
   inputs: Readonly<Record<string, unknown>> | undefined | null,
 ): number | undefined
 
-export function discardedTiers(tiers: TierMeasurements | undefined): { tier: string; why: string }[]
+export function getDiscardedTiers(
+  tiers: TierMeasurements | undefined,
+): { tier: string; why: string }[]
 
 export function buildSizeSeries(tiers: TierMeasurements | undefined): SizeSeriesPoint[]
 
@@ -60,11 +64,11 @@ export function estimateGrowthExponent(
   series: readonly Pick<SizeSeriesPoint, "size" | "medianMs">[] | undefined,
 ): number | null
 
-export function fitGrowth(
+export function getFitGrowth(
   series: readonly Pick<SizeSeriesPoint, "size" | "medianMs">[],
 ): GrowthFit | null
 
-export function snapExponentToClass(exponent: number): string
+export function getSnapExponentToClass(exponent: number): string
 
 export function classifyGroup(tiers: TierMeasurements): ClassificationResult
 
@@ -73,4 +77,4 @@ export function detectComplexityShift(
   currentTiers: TierMeasurements | undefined,
 ): ComplexityShiftResult
 export const SHIFT_MARGIN: number
-export function movedByMargin(previousExponent: number, currentExponent: number): boolean
+export function getMovedByMargin(previousExponent: number, currentExponent: number): boolean

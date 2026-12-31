@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Whether a package's agent skill is right, for `skill --check` and the `AgentSkill` check.
 //
 // Reads docs/skill.json and the package facts (facts.mjs), renders what the files should be, and compares
@@ -21,8 +23,8 @@ import {
   MAXIMUM_BUDGET,
   renderApi,
   renderSkill,
-  skillFolder,
-  wordsOf,
+  getSkillFolder,
+  getWordsOf,
 } from "./render.mjs"
 
 /** The longest example, in lines, that is worth loading in every manual. */
@@ -33,50 +35,62 @@ const LONGEST_CELL = 200
 const LONGEST_WHEN = 300
 
 /** @param {unknown} value @returns {boolean} whether it is a list of strings. */
-const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string")
+const getStrings = (value) =>
+  Array.isArray(value) && value.every((item) => typeof item === "string")
 
 /** @param {unknown} value @returns {boolean} whether it is an object whose named fields are all strings. */
-const rowOf = (value, /** @type {string[]} */ ...names) =>
+const getRowOf = (value, /** @type {string[]} */ ...names) =>
   typeof value === "object" &&
   value !== null &&
   names.every((name) => typeof (/** @type {Record<string, unknown>} */ (value)[name]) === "string")
+
+/** The most skills a skill points to as the next one to load. */
+const LONGEST_NEXT = 5
+
+/** A skill's name, as its `skills/<name>/` folder spells it. */
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/u
 
 /**
  * @param {any} skill - what `docs/skill.json` says.
  * @param {(file: string) => boolean} exists - whether a file is in the package.
  * @returns {string[]} what is wrong with it.
  */
-export function problemsOf(skill, exists) {
+export function getProblemsOf(skill, exists) {
   /** @type {string[]} */
   const problems = []
-  const wrong = (/** @type {string} */ field, /** @type {string} */ why) =>
-    problems.push(`docs/skill.json: "${field}" ${why}.`)
+  const getWrong = (/** @type {string} */ field, /** @type {string} */ why) =>
+    problems.push(`docs/skill.json: "${field}" ${why}. Fix it in docs/skill.json.`)
   for (const field of ["when", "purpose", "notFor"]) {
-    if (skill[field] !== undefined && typeof skill[field] !== "string") wrong(field, "must be text")
+    if (skill[field] !== undefined && typeof skill[field] !== "string")
+      getWrong(field, "must be text")
   }
   if (typeof skill.when === "string" && skill.when.length > LONGEST_WHEN) {
-    wrong(
+    getWrong(
       "when",
       `is ${String(skill.when.length)} characters; it is read to decide whether to load the skill, so keep it under ${String(LONGEST_WHEN)}`,
     )
   }
   for (const field of ["rules", "behavior", "verify"]) {
-    if (skill[field] !== undefined && !strings(skill[field])) wrong(field, "must be a list of text")
+    if (skill[field] !== undefined && !getStrings(skill[field]))
+      getWrong(field, "must be a list of text")
   }
   if (
     skill.mistakes !== undefined &&
-    !(Array.isArray(skill.mistakes) && skill.mistakes.every((row) => rowOf(row, "wrong", "right")))
+    !(
+      Array.isArray(skill.mistakes) &&
+      skill.mistakes.every((row) => getRowOf(row, "wrong", "right"))
+    )
   ) {
-    wrong("mistakes", 'must be a list of { "wrong", "right" }')
+    getWrong("mistakes", 'must be a list of { "wrong", "right" }')
   }
   if (
     Array.isArray(skill.mistakes) &&
-    skill.mistakes.every((row) => rowOf(row, "wrong", "right"))
+    skill.mistakes.every((row) => getRowOf(row, "wrong", "right"))
   ) {
     for (const { wrong: before, right: after } of skill.mistakes) {
       for (const text of [before, after]) {
         if (text.length > LONGEST_CELL) {
-          wrong(
+          getWrong(
             "mistakes",
             `has a cell of ${String(text.length)} characters, over ${String(LONGEST_CELL)}: it would be cut mid-sentence, so shorten it`,
           )
@@ -95,7 +109,7 @@ export function problemsOf(skill, exists) {
       )
     )
   ) {
-    wrong(
+    getWrong(
       "imports",
       `must map an import to its words, each at most ${String(LONGEST_CELL)} characters`,
     )
@@ -103,21 +117,40 @@ export function problemsOf(skill, exists) {
   if (
     skill.references !== undefined &&
     !(
-      Array.isArray(skill.references) && skill.references.every((row) => rowOf(row, "when", "path"))
+      Array.isArray(skill.references) &&
+      skill.references.every((row) => getRowOf(row, "when", "path"))
     )
   ) {
-    wrong("references", 'must be a list of { "when", "path" }')
+    getWrong("references", 'must be a list of { "when", "path" }')
   } else {
     for (const { path: target } of skill.references ?? []) {
       if (!exists(String(target).replace(/[#?].*/, "")))
-        wrong("references", `names \`${String(target)}\`, which is not in the package`)
+        getWrong("references", `names \`${String(target)}\`, which is not in the package`)
     }
+  }
+  if (
+    skill.next !== undefined &&
+    !(
+      Array.isArray(skill.next) &&
+      skill.next.length <= LONGEST_NEXT &&
+      skill.next.every(
+        (row) =>
+          getRowOf(row, "skill", "when") &&
+          SKILL_NAME.test(row.skill) &&
+          row.when.length <= LONGEST_CELL,
+      )
+    )
+  ) {
+    getWrong(
+      "next",
+      `must be a list of at most ${String(LONGEST_NEXT)} { "skill", "when" }: a skill's folder name (lower case, digits and hyphens) and when to load it next, in at most ${String(LONGEST_CELL)} characters`,
+    )
   }
   if (
     skill.budget !== undefined &&
     !(Number.isInteger(skill.budget) && skill.budget >= 100 && skill.budget <= MAXIMUM_BUDGET)
   ) {
-    wrong("budget", `must be a whole number of words from 100 to ${String(MAXIMUM_BUDGET)}`)
+    getWrong("budget", `must be a whole number of words from 100 to ${String(MAXIMUM_BUDGET)}`)
   }
   return problems
 }
@@ -145,8 +178,8 @@ export function inspectSkill(cwd) {
       problems: ["there is no docs/skill.json, so there is nothing to write the skill from"],
     }
   }
-  const exists = (/** @type {string} */ file) => existsSync(path.join(cwd, file))
-  const problems = problemsOf(facts.skill, exists)
+  const getExists = (/** @type {string} */ file) => existsSync(path.join(cwd, file))
+  const problems = [...facts.problems, ...getProblemsOf(facts.skill, getExists)]
   const notes = [
     ...(facts.skill.example === undefined
       ? ["there is no example, which is the part an agent copies from"]
@@ -159,9 +192,9 @@ export function inspectSkill(cwd) {
   let example
   if (facts.skill.example !== undefined) {
     const { file, lines } = facts.skill.example
-    if (typeof file !== "string" || !exists(file)) {
+    if (typeof file !== "string" || !getExists(file)) {
       problems.push(
-        `docs/skill.json: "example" names \`${String(file)}\`, which is not in the package.`,
+        `docs/skill.json: "example" names \`${String(file)}\`, which is not in the package. Name a file that is.`,
       )
     } else {
       const all = readFileSync(path.join(cwd, file)).toString().replace(/\n$/, "").split("\n")
@@ -175,7 +208,7 @@ export function inspectSkill(cwd) {
         from > to
       ) {
         problems.push(
-          `docs/skill.json: "example" lines ${String(from)} to ${String(to)} are not in \`${file}\` (${String(all.length)} lines): give them as [from, to].`,
+          `docs/skill.json: "example" lines ${String(from)} to ${String(to)} are not in \`${file}\` (${String(all.length)} lines). Give them as [from, to].`,
         )
       } else if (to - from + 1 > LONGEST_EXAMPLE) {
         problems.push(
@@ -191,7 +224,7 @@ export function inspectSkill(cwd) {
     }
   }
   if (problems.length > 0) return { ...empty, state: "invalid", problems, notes }
-  const folder = skillFolder(facts.name)
+  const folder = getSkillFolder(facts.name)
   const manual = renderSkill(facts, example)
   const files = {
     [`${folder}/SKILL.md`]: manual,
@@ -199,16 +232,16 @@ export function inspectSkill(cwd) {
       ? { [`${folder}/references/api.md`]: renderApi(facts) }
       : {}),
   }
-  const words = wordsOf(manual.slice(manual.indexOf("\n---\n", 4) + 5))
+  const words = getWordsOf(manual.slice(manual.indexOf("\n---\n", 4) + 5))
   const budget = facts.skill.budget ?? DEFAULT_BUDGET
   if (words > budget) {
     problems.push(
-      `the manual is ${String(words)} words, over its budget of ${String(budget)}: move detail into a reference and link it, or cut it.`,
+      `the manual is ${String(words)} words, over its budget of ${String(budget)}. Move detail into a reference and link it, or cut it.`,
     )
   }
   const stale = Object.entries(files)
     .filter(
-      ([file, text]) => !exists(file) || readFileSync(path.join(cwd, file)).toString() !== text,
+      ([file, text]) => !getExists(file) || readFileSync(path.join(cwd, file)).toString() !== text,
     )
     .map(([file]) => file)
   return { state: "checked", problems, notes, stale, words, budget, files }

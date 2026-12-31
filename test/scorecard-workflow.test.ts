@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { scorecardWorkflowCheck } from "../checks/scorecard-workflow.js"
+import { createScorecardWorkflowCheck } from "../checks/scorecard-workflow.js"
 import {
   validateScorecardWorkflow,
   validateScorecardWorkflows,
@@ -36,7 +36,7 @@ describe("validateScorecardWorkflow", () => {
     expect(validateScorecardWorkflow(GOOD)).toEqual([])
   })
   it("requires the action pinned to a full commit SHA", () => {
-    const message = "the scorecard action must be pinned to a full commit SHA."
+    const message = "the scorecard action must be pinned to a full commit SHA. Pin it."
     expect(validateScorecardWorkflow(GOOD.replace(SHA, "v2.4.4"))).toEqual([message])
     expect(validateScorecardWorkflow(GOOD.replace(SHA, SHA.slice(1)))).toEqual([message])
     expect(validateScorecardWorkflow(GOOD.replace(SHA, `${SHA}0`))).toEqual([message])
@@ -44,7 +44,8 @@ describe("validateScorecardWorkflow", () => {
     expect(validateScorecardWorkflow(GOOD.replace(`@${SHA} # v2.4.4`, ""))).toEqual([message])
   })
   it("requires published results", () => {
-    const message = "the scorecard action must set `publish_results: true` so the result is public."
+    const message =
+      "the scorecard action must set `publish_results: true` so the result is public. Set it."
     expect(
       validateScorecardWorkflow(GOOD.replace("publish_results: true", "publish_results: false")),
     ).toEqual([message])
@@ -54,10 +55,10 @@ describe("validateScorecardWorkflow", () => {
   })
   it("requires the OIDC permission and a schedule", () => {
     expect(validateScorecardWorkflow(GOOD.replace("id-token: write", "id-token: read"))).toEqual([
-      "the scorecard job needs the `id-token: write` permission to sign its result.",
+      "the scorecard job needs the `id-token: write` permission to sign its result. Add the permission.",
     ])
     expect(validateScorecardWorkflow(GOOD.replace("schedule:", "pull_request:"))).toEqual([
-      "the workflow needs a `schedule:` trigger so the score does not go stale.",
+      "the workflow needs a `schedule:` trigger so the score does not go stale. Add the trigger.",
     ])
   })
 })
@@ -66,7 +67,7 @@ describe("validateScorecardWorkflow -- no use of the action", () => {
   it("reports the pin problem once rather than failing, when no line uses the action", () => {
     expect(
       validateScorecardWorkflow(GOOD.replace("- uses: ossf/scorecard-action", "- run: echo")),
-    ).toEqual(["the scorecard action must be pinned to a full commit SHA."])
+    ).toEqual(["the scorecard action must be pinned to a full commit SHA. Pin it."])
   })
 })
 
@@ -83,7 +84,7 @@ describe("validateScorecardWorkflows", () => {
       { name: "scorecard.yml", text: GOOD.replace("publish_results: true", "") },
     ]
     expect(validateScorecardWorkflows(workflows)).toEqual([
-      "scorecard.yml: the scorecard action must set `publish_results: true` so the result is public.",
+      "scorecard.yml: the scorecard action must set `publish_results: true` so the result is public. Set it.",
     ])
     expect(validateScorecardWorkflows([{ name: "scorecard.yml", text: GOOD }])).toEqual([])
   })
@@ -98,7 +99,8 @@ describe("validateScorecardWorkflow -- line handling", () => {
     expect(validateScorecardWorkflow(text.replace("-   uses:", "- uses:"))).toEqual([])
   })
   it("does not accept a setting that is commented out or only a suffix or prefix of the real one", () => {
-    const publish = "the scorecard action must set `publish_results: true` so the result is public."
+    const publish =
+      "the scorecard action must set `publish_results: true` so the result is public. Set it."
     expect(
       validateScorecardWorkflow(GOOD.replace("publish_results: true", "# publish_results: true")),
     ).toEqual([publish])
@@ -109,13 +111,15 @@ describe("validateScorecardWorkflow -- line handling", () => {
       validateScorecardWorkflow(GOOD.replace("publish_results: true", "publish_results: truer")),
     ).toEqual([publish])
     expect(validateScorecardWorkflow(GOOD.replace("id-token: write", "# id-token: write"))).toEqual(
-      ["the scorecard job needs the `id-token: write` permission to sign its result."],
+      [
+        "the scorecard job needs the `id-token: write` permission to sign its result. Add the permission.",
+      ],
     )
     expect(
       validateScorecardWorkflow(GOOD.replace("id-token: write", "my-id-token: write")),
     ).toHaveLength(1)
     expect(validateScorecardWorkflow(GOOD.replace("schedule:", "# schedule:"))).toEqual([
-      "the workflow needs a `schedule:` trigger so the score does not go stale.",
+      "the workflow needs a `schedule:` trigger so the score does not go stale. Add the trigger.",
     ])
     expect(validateScorecardWorkflow(GOOD.replace("schedule:", "unschedule:"))).toHaveLength(1)
   })
@@ -134,11 +138,11 @@ describe("validateScorecardWorkflow -- line handling", () => {
 })
 
 const judge = (value: unknown) =>
-  scorecardWorkflowCheck().policy(makeContext(makeJsonResult(value)))
+  createScorecardWorkflowCheck().policy(makeContext(makeJsonResult(value)))
 
-describe("scorecardWorkflowCheck (policy)", () => {
+describe("createScorecardWorkflowCheck (policy)", () => {
   it("runs the bundled script and asks for JSON", () => {
-    const check = scorecardWorkflowCheck()
+    const check = createScorecardWorkflowCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-scorecard-workflow\.mjs$/)
@@ -160,11 +164,13 @@ describe("scorecardWorkflowCheck (policy)", () => {
     })
   })
   it("fails closed on output that is not the envelope", async () => {
-    const result = await scorecardWorkflowCheck().policy(
+    const result = await createScorecardWorkflowCheck().policy(
       makeContext(makeResult({ stdout: "oops" })),
     )
     expect(result.outcome).toBe("fail")
-    expect(result.rationale).toBe("ScorecardWorkflow: output could not be parsed as JSON.\noops")
+    expect(result.rationale).toBe(
+      "ScorecardWorkflow: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
   })
 })
 
@@ -175,11 +181,11 @@ describe("check-scorecard-workflow (script)", () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   const script = path.resolve(import.meta.dirname, "../scripts/check-scorecard-workflow.mjs")
-  const envelope = () =>
+  const getEnvelope = () =>
     JSON.parse(spawnSync(process.execPath, [script], { cwd: dir, encoding: "utf8" }).stdout)
-  const manifest = (value: unknown) =>
+  const getManifest = (value: unknown) =>
     writeFileSync(path.join(dir, "package.json"), JSON.stringify(value))
-  const workflow = (name: string, text: string) => {
+  const getWorkflow = (name: string, text: string) => {
     mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true })
     writeFileSync(path.join(dir, ".github", "workflows", name), text)
   }
@@ -187,39 +193,39 @@ describe("check-scorecard-workflow (script)", () => {
     "no workflow in .github/workflows runs `ossf/scorecard-action`, so the package publishes no Scorecard result."
 
   it("exempts a private package", () => {
-    manifest({ private: true })
-    expect(envelope()).toEqual({ ok: true, state: "exempt" })
+    getManifest({ private: true })
+    expect(getEnvelope()).toEqual({ ok: true, state: "exempt" })
   })
   it("fails a public package with no workflows directory", () => {
-    manifest({ name: "x" })
-    expect(envelope()).toEqual({ ok: true, state: "problem", message: missing })
+    getManifest({ name: "x" })
+    expect(getEnvelope()).toEqual({ ok: true, state: "problem", message: missing })
   })
   it("treats a missing package.json as public", () => {
-    expect(envelope()).toEqual({ ok: true, state: "problem", message: missing })
+    expect(getEnvelope()).toEqual({ ok: true, state: "problem", message: missing })
   })
   it("reads yml and yaml files and skips other files", () => {
-    manifest({ name: "x" })
-    workflow("notes.txt", GOOD)
-    expect(envelope().state).toBe("problem")
-    workflow("score.yaml", GOOD)
-    expect(envelope()).toEqual({ ok: true, state: "current" })
+    getManifest({ name: "x" })
+    getWorkflow("notes.txt", GOOD)
+    expect(getEnvelope().state).toBe("problem")
+    getWorkflow("score.yaml", GOOD)
+    expect(getEnvelope()).toEqual({ ok: true, state: "current" })
   })
   it("reports what is wrong with a workflow that cannot publish", () => {
-    manifest({ name: "x" })
-    workflow("scorecard.yml", GOOD.replace("publish_results: true", ""))
-    expect(envelope()).toEqual({
+    getManifest({ name: "x" })
+    getWorkflow("scorecard.yml", GOOD.replace("publish_results: true", ""))
+    expect(getEnvelope()).toEqual({
       ok: true,
       state: "problem",
       message:
-        "scorecard.yml: the scorecard action must set `publish_results: true` so the result is public.",
+        "scorecard.yml: the scorecard action must set `publish_results: true` so the result is public. Set it.",
     })
   })
 })
 
-describe("scorecardWorkflowCheck (policy) -- edges", () => {
+describe("createScorecardWorkflowCheck (policy) -- edges", () => {
   it("names the tool when it did not run to completion", async () => {
     expect(
-      await scorecardWorkflowCheck().policy(makeContext(makeResult({ status: "timed_out" }))),
+      await createScorecardWorkflowCheck().policy(makeContext(makeResult({ status: "timed_out" }))),
     ).toEqual({
       outcome: "fail",
       rationale: "check-scorecard-workflow did not run to completion (status: timed_out).",
@@ -227,12 +233,13 @@ describe("scorecardWorkflowCheck (policy) -- edges", () => {
   })
   it("falls back to a generic message when a problem carries none", async () => {
     expect(
-      await scorecardWorkflowCheck().policy(
+      await createScorecardWorkflowCheck().policy(
         makeContext(makeJsonResult({ ok: true, state: "problem" })),
       ),
     ).toEqual({
       outcome: "fail",
-      rationale: "ScorecardWorkflow: the Scorecard workflow could not be checked.",
+      rationale:
+        "ScorecardWorkflow: the Scorecard workflow could not be checked. Run `internal-package-contract sync` to see whether the workflow is missing.",
     })
   })
 })

@@ -2,7 +2,7 @@
 export type Loose = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any -- fixtures are deliberately loose
 
 /** A complete, valid site content object for tests; clone before changing. */
-export function validSite() {
+export function getValidSite() {
   return {
     siteUrl: "https://example.github.io/demo-pkg/",
     repoUrl: "https://github.com/example/demo-pkg",

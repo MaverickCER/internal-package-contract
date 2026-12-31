@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `CodeRabbit`: an AI review of the change. Its findings are advice, and its non-execution is
  * recorded.
@@ -59,9 +61,14 @@ import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import type { ExceptionClassification } from "repo-contract/helpers"
 import { validateExceptionPolicyConfig } from "repo-contract/helpers"
-import { degraded } from "./environment-exceptions.js"
+import { judgeDegradation } from "./environment-exceptions.js"
 import { evaluateFindingVerdict, validateExceptionRegistry } from "./exception-record.js"
-import { abnormalTermination, combinedOutput, packageRoot } from "./shared.js"
+import {
+  describeAbnormalTermination,
+  combineOutput,
+  PACKAGE_ROOT,
+  formatUnparseableJson,
+} from "./shared.js"
 import type {
   CoderabbitEvidence,
   CoderabbitExceptionRecord,
@@ -74,7 +81,7 @@ import {
 } from "../scripts/coderabbitai/policy-config.js"
 import { CODERABBIT_EXCEPTION_SCHEMA } from "../scripts/coderabbitai/registry.js"
 
-const reviewScript = path.join(packageRoot, "scripts", "coderabbitai", "review.ts")
+const REVIEW_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "coderabbitai", "review.ts")
 
 /**
  * Evaluates one finding against `CODERABBIT_POLICY`, classified purely on its `severity`. The
@@ -132,7 +139,7 @@ export function evaluateCoderabbitPolicy(input: {
     return {
       outcome: "fail",
       rationale: [
-        `${evidence.registryPath} failed to load or reconcile and was left unchanged:`,
+        `${evidence.registryPath} failed to load or reconcile and was left unchanged. Fix each error:`,
         ...evidence.registryError.map((e) => `- ${e}`),
       ].join("\n"),
     }
@@ -150,9 +157,10 @@ export function evaluateCoderabbitPolicy(input: {
   if (configErrors.length > 0) {
     return {
       outcome: "fail",
-      rationale: ["CODERABBIT_POLICY is misconfigured:", ...configErrors.map((e) => `- ${e}`)].join(
-        "\n",
-      ),
+      rationale: [
+        "CODERABBIT_POLICY is misconfigured. Fix each entry:",
+        ...configErrors.map((e) => `- ${e}`),
+      ].join("\n"),
     }
   }
   // Stryker restore all
@@ -160,7 +168,7 @@ export function evaluateCoderabbitPolicy(input: {
   if (evidence.status === "not-applicable") {
     return {
       outcome: "warn",
-      rationale: `CodeRabbit did not run (${evidence.reason}), so findings were not evaluated. Expected in CI, where review is delegated to the ${evidence.expectedProvider}.${unreconciledNote(evidence.existingRecordCount, evidence.registryPath)}`,
+      rationale: `CodeRabbit did not run (${evidence.reason}), so findings were not evaluated. Expected in CI, where review is delegated to the ${evidence.expectedProvider}. Run the CodeRabbit CLI locally to see findings.${getUnreconciledNote(evidence.existingRecordCount, evidence.registryPath)}`,
     }
   }
 
@@ -174,14 +182,17 @@ export function evaluateCoderabbitPolicy(input: {
     }[evidence.reason]
     return {
       outcome: "warn",
-      rationale: `CodeRabbit did not run (${evidence.reason}), so findings were not evaluated. ${hint} to enable real enforcement.${unreconciledNote(evidence.existingRecordCount, evidence.registryPath)}`,
+      rationale: `CodeRabbit did not run (${evidence.reason}), so findings were not evaluated. ${hint} to enable real enforcement. Run the check again afterwards.${getUnreconciledNote(evidence.existingRecordCount, evidence.registryPath)}`,
     }
   }
 
   // CodeRabbit is advisory: a review that cannot be read leaves the run without suggestions, which is
   // visible, not a failure of the change under review.
   if (evidence.status === "error") {
-    return { outcome: "warn", rationale: `CodeRabbit review failed: ${evidence.message}` }
+    return {
+      outcome: "warn",
+      rationale: `CodeRabbit review failed: ${evidence.message} Run the CodeRabbit CLI by hand to see the same error.`,
+    }
   }
 
   // Re-validate what the wrapper script wrote. The policy re-checks its subprocess's reconciled
@@ -195,7 +206,7 @@ export function evaluateCoderabbitPolicy(input: {
     return {
       outcome: "fail",
       rationale: [
-        "CodeRabbit evidence failed independent registry validation:",
+        "CodeRabbit evidence failed independent registry validation. Fix each record:",
         ...revalidated.errors.map((e) => `- ${e}`),
       ].join("\n"),
     }
@@ -206,7 +217,7 @@ export function evaluateCoderabbitPolicy(input: {
     return {
       outcome: "fail",
       rationale: [
-        "CodeRabbit evidence broke the findings <-> activeExceptions bijection:",
+        "CodeRabbit evidence broke the findings <-> activeExceptions bijection. Fix each line:",
         ...bijectionErrors.map((e) => `- ${e}`),
       ].join("\n"),
     }
@@ -262,7 +273,7 @@ export function evaluateCoderabbitPolicy(input: {
   return {
     outcome: "warn",
     rationale: [
-      `${String(offenders.length + evidence.staleExceptions.length)} CodeRabbit suggestion(s) to consider (advisory: adopt one where it improves the code; a record only documents why one was not taken):`,
+      `${String(offenders.length + evidence.staleExceptions.length)} CodeRabbit suggestion(s) to consider (advisory. Fix one where it improves the code; a record only documents why one was not taken):`,
       ...offenderLines,
       ...staleLines,
     ].join("\n"),
@@ -270,7 +281,7 @@ export function evaluateCoderabbitPolicy(input: {
 }
 
 /** The " N exception record(s) ... were validated but not reconciled" suffix both no-review warn states share: empty when the registry holds nothing. */
-function unreconciledNote(existingRecordCount: number, registryPath: string): string {
+function getUnreconciledNote(existingRecordCount: number, registryPath: string): string {
   return existingRecordCount > 0
     ? ` ${String(existingRecordCount)} exception record(s) in ${registryPath} were validated but not reconciled (no review ran).`
     : ""
@@ -292,39 +303,44 @@ export function findBijectionErrors(
   const activeIds = new Set(Object.keys(activeExceptions))
   const errors: string[] = []
   if (new Set(findingIds).size !== findingIds.length) {
-    errors.push("evidence.findings contains duplicate ids.")
+    errors.push("evidence.findings contains duplicate ids. Remove the duplicates.")
   }
   for (const id of new Set(findingIds)) {
     if (!activeIds.has(id)) {
-      errors.push(`finding ${JSON.stringify(id)} has no active exception record.`)
+      errors.push(`finding ${JSON.stringify(id)} has no active exception record. Add one.`)
     }
   }
   for (const id of activeIds) {
     if (!findingIds.includes(id)) {
-      errors.push(`active exception ${JSON.stringify(id)} matches no finding.`)
+      errors.push(`active exception ${JSON.stringify(id)} matches no finding. Remove it.`)
     }
   }
   return errors
 }
 
 /** @returns the `CodeRabbit` check. */
-export function coderabbitai(): CheckDefinitionConfig {
+export function createCodeRabbitCheck(): CheckDefinitionConfig {
   return {
-    run: ["tsx", reviewScript],
+    run: ["tsx", REVIEW_SCRIPT],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       // The wrapper script always exits 0 having printed *some* well-formed evidence. So a
       // non-`completed` status or unparseable stdout means the script itself never ran (no `tsx` on
       // PATH) or crashed. That is a real breakage of this package's own tooling, not a CodeRabbit state.
-      const terminated = abnormalTermination(result, "tsx")
+      const terminated = describeAbnormalTermination(result, "tsx")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       if (!result.output?.success) {
-        const printed = combinedOutput(result)
+        const printed = combineOutput(result)
         const detail = result.output?.error ? ` ${result.output.error}` : ""
         return {
           outcome: "fail",
-          rationale: `CodeRabbit: scripts/coderabbitai/review.ts output could not be parsed as JSON.${detail}${printed ? `\n${printed}` : ""}`,
+          rationale: formatUnparseableJson(
+            "CodeRabbit: scripts/coderabbitai/review.ts",
+            printed,
+            detail,
+            " Run `npx tsx scripts/coderabbitai/review.ts` by hand to see its output.",
+          ),
         }
       }
 
@@ -333,7 +349,7 @@ export function coderabbitai(): CheckDefinitionConfig {
       // "Did not run" is a degradation, not a verdict: it is recorded, and accepted only by a record
       // in `.repo-contract/exceptions/environment.json` (`environment:CodeRabbit:<status>`).
       if (evidence.status === "not-applicable" || evidence.status === "unavailable") {
-        return degraded({
+        return judgeDegradation({
           check: "CodeRabbit",
           code: evidence.status,
           rationale: verdict.rationale,

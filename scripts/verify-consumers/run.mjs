@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // `internal-package-contract verify-consumers <path>...`: does this change to the standard still work for the
 // packages that depend on it?
 //
@@ -28,10 +30,11 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { filesOf } from "../checkout-files.mjs"
+import { getFilesOf } from "../checkout-files.mjs"
+import { LEGACY_PACKAGE_NAME, PACKAGE_NAME } from "../package-name.mjs"
 
 /** The package whose installed copy is swapped. */
-export const STANDARD = "internal-package-contract"
+export const STANDARD = PACKAGE_NAME
 
 /**
  * The checks left out. Some need the network or a service: they say the same thing whatever the
@@ -60,7 +63,7 @@ const rank = (outcome) => RANK[/** @type {keyof typeof RANK} */ (outcome)] ?? 2
  * @param {string} file - a contract's `reports/contract/report.json`.
  * @returns {Map<string, { outcome: string, rationale: string }>} every check in it, by id.
  */
-export function outcomesOf(file) {
+export function getOutcomesOf(file) {
   const { checks } = JSON.parse(readFileSync(file).toString())
   return new Map(
     checks.map((/** @type {{ id: string, outcome: string, rationale?: string }} */ check) => [
@@ -94,7 +97,7 @@ export function compare(before, after) {
  * @returns {boolean} whether the version satisfies it. A pre-release never does, and a range of another kind is
  *   treated as not satisfied, so it errs toward giving the standard its own copy.
  */
-export function satisfies(version, range) {
+export function getSatisfies(version, range) {
   const wanted = /^([\^~]?)(\d+)\.(\d+)\.(\d+)$/.exec(range)
   const have = /^(\d+)\.(\d+)\.(\d+)$/.exec(version)
   if (wanted === null || have === null) return false
@@ -120,7 +123,7 @@ export function satisfies(version, range) {
  * @param {string} consumer - the consumer's checkout.
  * @returns {{ name: string, wanted: string, installed: string | undefined }[]}
  */
-export function nestedDependencies(standard, consumer) {
+export function getNestedDependencies(standard, consumer) {
   const { dependencies } = JSON.parse(readFileSync(path.join(standard, "package.json")).toString())
   return Object.entries(/** @type {Record<string, string>} */ (dependencies ?? {})).flatMap(
     ([name, wanted]) => {
@@ -129,7 +132,7 @@ export function nestedDependencies(standard, consumer) {
         ? JSON.parse(readFileSync(manifest).toString()).version
         : undefined
       // Stryker disable next-line ConditionalExpression: equivalent -- a package that is not installed satisfies nothing, so testing for it first is only a shortcut.
-      return installed !== undefined && satisfies(installed, wanted)
+      return installed !== undefined && getSatisfies(installed, wanted)
         ? []
         : [{ name, wanted, installed }]
     },
@@ -143,9 +146,9 @@ export function nestedDependencies(standard, consumer) {
  * @param {string | undefined} input.standard - the standard to install in the copy; the consumer's own when undefined.
  * @returns {string} the copy's directory.
  */
-export function workspaceOf({ consumer, standard }) {
+export function getWorkspaceOf({ consumer, standard }) {
   const work = mkdtempSync(path.join(tmpdir(), "ipc-verify-consumers-"))
-  for (const file of filesOf(consumer)) {
+  for (const file of getFilesOf(consumer)) {
     // Installed packages are shared, not copied, even in a checkout that forgot to ignore them. A file git lists
     // may also have been deleted from the working tree and not yet committed.
     if (file.split(/[\\/]/)[0] === "node_modules" || !existsSync(path.join(consumer, file)))
@@ -155,12 +158,29 @@ export function workspaceOf({ consumer, standard }) {
   }
   const modules = path.join(work, "node_modules")
   mkdirSync(modules)
+  const [scope, unscoped] = STANDARD.split("/")
   for (const entry of readdirSync(path.join(consumer, "node_modules"))) {
-    if (entry === STANDARD && standard !== undefined) continue
-    symlinkSync(realpathSync(path.join(consumer, "node_modules", entry)), path.join(modules, entry))
+    const from = path.join(consumer, "node_modules", entry)
+    if (standard !== undefined && entry === LEGACY_PACKAGE_NAME) continue
+    if (standard !== undefined && entry === scope) {
+      // The scope folder holds the standard and its sibling packages: link each sibling, so the
+      // standard's own place is free for the copy installed below.
+      mkdirSync(path.join(modules, scope))
+      for (const member of readdirSync(from)) {
+        if (member === unscoped) continue
+        symlinkSync(realpathSync(path.join(from, member)), path.join(modules, scope, member))
+      }
+      continue
+    }
+    symlinkSync(realpathSync(from), path.join(modules, entry))
   }
   if (standard !== undefined) {
-    installStandard(standard, path.join(modules, STANDARD), nestedDependencies(standard, consumer))
+    mkdirSync(path.join(modules, scope), { recursive: true })
+    installStandard(
+      standard,
+      path.join(modules, STANDARD),
+      getNestedDependencies(standard, consumer),
+    )
   }
   return work
 }
@@ -174,8 +194,18 @@ export function workspaceOf({ consumer, standard }) {
  */
 function installStandard(root, into, nested) {
   const manifest = JSON.parse(readFileSync(path.join(root, "package.json")).toString())
-  for (const entry of ["package.json", ...manifest.files]) {
-    cpSync(path.join(root, entry), path.join(into, entry), { recursive: true })
+  // A `files` entry that starts with `!` excludes what npm would otherwise pack (TODO.md, BACKLOG.md), so it is no
+  // path to copy: the copy leaves out every file it matches, as the published tarball does.
+  const excluded = manifest.files
+    .filter((entry) => entry.startsWith("!"))
+    .map((entry) => entry.slice(1))
+  const filter = (source) =>
+    !excluded.some((glob) => path.matchesGlob(path.relative(root, source), glob))
+  for (const entry of [
+    "package.json",
+    ...manifest.files.filter((entry) => !entry.startsWith("!")),
+  ]) {
+    cpSync(path.join(root, entry), path.join(into, entry), { recursive: true, filter })
   }
   for (const { name } of nested) {
     mkdirSync(path.dirname(path.join(into, "node_modules", name)), { recursive: true })
@@ -187,7 +217,7 @@ function installStandard(root, into, nested) {
 }
 
 /**
- * @param {string} work - a copy made by {@link workspaceOf}.
+ * @param {string} work - a copy made by {@link getWorkspaceOf}.
  * @param {string[]} skip - the checks to leave out.
  * @returns {{ report: string | undefined, status: number | null }} where it wrote its report (if it got that far),
  *   and how it exited.
@@ -196,7 +226,7 @@ export function runContract(work, skip) {
   const bin = path.join(work, "node_modules", STANDARD, "bin", "contract.mjs")
   const run = spawnSync(process.execPath, [bin, "--skip", skip.join(",")], {
     cwd: work,
-    maxBuffer: 1 << 28,
+    maxBuffer: Infinity,
     timeout: 20 * 60 * 1000,
   })
   const report = path.join(work, "reports", "contract", "report.json")
@@ -209,26 +239,26 @@ export function runContract(work, skip) {
  * @param {string} input.standard - this standard's checkout.
  * @param {string[]} input.skip - the checks to leave out.
  * @param {boolean} input.keep - leave the copies in place, to look at.
- * @param {{ out: (text: string) => void }} input.io
+ * @param {{ writeOut: (text: string) => void }} input.io
  * @returns {{ regressions: { id: string, from: string, to: string, rationale: string }[], problem?: string }}
  */
 export function verifyConsumer({ consumer, standard, skip, keep, io }) {
   if (!existsSync(path.join(consumer, "node_modules"))) {
     return { regressions: [], problem: "it has no node_modules; run `npm install` there first" }
   }
-  for (const { name, wanted, installed } of nestedDependencies(standard, consumer)) {
-    io.out(
+  for (const { name, wanted, installed } of getNestedDependencies(standard, consumer)) {
+    io.writeOut(
       `  note: this standard wants ${name} ${wanted}; the checkout has ${installed ?? "no copy"}, so an install would add its own.\n`,
     )
   }
   const copies = [
-    workspaceOf({ consumer, standard: undefined }),
-    workspaceOf({ consumer, standard }),
+    getWorkspaceOf({ consumer, standard: undefined }),
+    getWorkspaceOf({ consumer, standard }),
   ]
   try {
-    io.out(`  running its contract with the installed standard...\n`)
+    io.writeOut(`  running its contract with the installed standard...\n`)
     const before = runContract(copies[0], skip)
-    io.out(`  running its contract with this one...\n`)
+    io.writeOut(`  running its contract with this one...\n`)
     const after = runContract(copies[1], skip)
     if (before.report === undefined || after.report === undefined) {
       return {
@@ -236,9 +266,9 @@ export function verifyConsumer({ consumer, standard, skip, keep, io }) {
         problem: `the contract did not write a report (${before.report === undefined ? "installed" : "this"} standard)`,
       }
     }
-    return compare(outcomesOf(before.report), outcomesOf(after.report))
+    return compare(getOutcomesOf(before.report), getOutcomesOf(after.report))
   } finally {
-    if (keep) io.out(`  copies kept: ${copies.join(", ")}\n`)
+    if (keep) io.writeOut(`  copies kept: ${copies.join(", ")}\n`)
     else for (const copy of copies) rmSync(copy, { recursive: true })
   }
 }
@@ -249,7 +279,7 @@ const USAGE =
 /**
  * @param {string[]} argv - the arguments after the command: checkouts of the packages that depend on this standard.
  * @param {string} cwd - the standard's own checkout.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @returns {number} the exit code: 1 when any consumer got worse, or could not be checked.
  */
 export function run(argv, cwd, io) {
@@ -267,33 +297,35 @@ export function run(argv, cwd, io) {
       extra = (argv[index + 1] ?? "").split(",").filter(Boolean)
       skipping = true
     } else if (arg.startsWith("--")) {
-      io.err(`verify-consumers: unknown option ${arg}.\n${USAGE}`)
+      io.writeError(`verify-consumers: unknown option ${arg}.\n${USAGE}`)
       return 1
     } else {
       consumers.push(path.resolve(cwd, arg))
     }
   }
   if (consumers.length === 0) {
-    io.err(USAGE)
+    io.writeError(USAGE)
     return 1
   }
   const skip = [...new Set([...NOT_RUN, ...extra])]
   let failed = false
   for (const consumer of consumers) {
-    io.out(`${path.basename(consumer)}\n`)
+    io.writeOut(`${path.basename(consumer)}\n`)
     const result = verifyConsumer({ consumer, standard: cwd, skip, keep, io })
     if (result.problem !== undefined) {
-      io.err(`  could not be checked: ${result.problem}.\n`)
+      io.writeError(`  could not be checked: ${result.problem}.\n`)
       failed = true
     } else if (result.regressions.length === 0) {
-      io.out(`  no check got worse.\n`)
+      io.writeOut(`  no check got worse.\n`)
     } else {
       failed = true
       for (const { id, from, to, rationale } of result.regressions) {
-        io.err(`  ${id}: ${from} -> ${to}. ${rationale.replace(/\n[\s\S]*/, "")}\n`)
+        io.writeError(`  ${id}: ${from} -> ${to}. ${rationale.replace(/\n[\s\S]*/, "")}\n`)
       }
     }
   }
-  io.out(failed ? "A consumer got worse or could not be checked.\n" : "No consumer got worse.\n")
+  io.writeOut(
+    failed ? "A consumer got worse or could not be checked.\n" : "No consumer got worse.\n",
+  )
   return failed ? 1 : 0
 }

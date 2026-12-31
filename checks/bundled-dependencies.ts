@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `BundledDependencies`: every package that package.json bundles is also declared in `dependencies`.
  *
@@ -28,7 +30,7 @@ import { bundledDependencies } from "repo-contract/presets"
  *   the preset reports why it could not read it. JSON `null` throws on the property read and lands
  *   in the same branch.
  */
-export function isPrivate(cwd: string): boolean {
+export function getIsPrivate(cwd: string): boolean {
   try {
     const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json")).toString()) as {
       readonly private?: unknown
@@ -44,13 +46,13 @@ export function isPrivate(cwd: string): boolean {
  * @param input.cwd - The package's root; defaults to the working directory.
  * @returns the `BundledDependencies` check.
  */
-export function bundledDependenciesCheck(
+export function createBundledDependenciesCheck(
   input: { readonly cwd?: string } = {},
 ): CheckDefinitionConfig {
   return {
     ...bundledDependencies,
     policy: async (context): Promise<PolicyResult> => {
-      if (isPrivate(input.cwd ?? process.cwd())) {
+      if (getIsPrivate(input.cwd ?? process.cwd())) {
         return {
           outcome: "pass",
           rationale:

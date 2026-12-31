@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // A mutant that timed out is not always a mutant that loops. A machine can swap, or pause the
 // process. The one test run going during that stall then takes minutes. Stryker reports that mutant
 // as a timeout, which fails the `Mutation` check. It is a different mutant in every run, and none
@@ -9,7 +11,8 @@
 // are re-run. More than that is not a stall but a broken run, and it is left as it is.
 
 import { spawnSync } from "node:child_process"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 /** The most timeouts that are re-run. More than this is a broken run, and it is left as it is. */
 export const MAXIMUM_CONFIRMED = 5
@@ -21,7 +24,7 @@ export const MAXIMUM_CONFIRMED = 5
  * @param {Report} report - the evidence of a run.
  * @returns {{ file: string, mutant: Mutant }[]} every mutant that timed out.
  */
-export function timedOut(report) {
+export function getTimedOut(report) {
   return Object.entries(report.files).flatMap(([file, entry]) =>
     entry.mutants
       .filter((mutant) => mutant.status === "Timeout")
@@ -34,7 +37,7 @@ export function timedOut(report) {
  * @param {Mutant} other
  * @returns {boolean} whether they are the same mutation of the same code.
  */
-export function same(mutant, other) {
+export function getSame(mutant, other) {
   return (
     mutant.mutatorName === other.mutatorName &&
     mutant.replacement === other.replacement &&
@@ -52,12 +55,12 @@ export const REASON = "timed out in the full run and was caught when run alone"
  * @returns {{ confirmed: number, caught: number }} how many timeouts were re-run, and how many of them were caught.
  */
 export function confirmTimeouts(report, rerun) {
-  const timeouts = timedOut(report)
+  const timeouts = getTimedOut(report)
   if (timeouts.length > MAXIMUM_CONFIRMED) return { confirmed: 0, caught: 0 }
   let caught = 0
   for (const { file, mutant } of timeouts) {
     const again = rerun(file, mutant.location.start.line, mutant.location.end.line)
-    const now = again?.files[file]?.mutants.find((candidate) => same(candidate, mutant))
+    const now = again?.files[file]?.mutants.find((candidate) => getSame(candidate, mutant))
     if (now !== undefined && now.status !== "Timeout" && now.status !== undefined) {
       mutant.status = now.status
       mutant.statusReason = REASON
@@ -77,7 +80,7 @@ export function confirmTimeouts(report, rerun) {
  * @returns {(file: string, from: number, to: number) => Report | undefined} the re-run.
  */
 // Stryker disable BlockStatement: equivalent -- an empty handler returns undefined, which is how a re-run with no report is reported.
-export function strykerRerun(cwd, common, evidence, spawn = spawnSync) {
+export function getStrykerRerun(cwd, common, evidence, spawn = spawnSync) {
   return (file, from, to) => {
     try {
       rmSync(evidence, { force: true })
@@ -121,6 +124,6 @@ export function confirmEvidence(evidence, rerun) {
   }
   const result = confirmTimeouts(report, rerun)
   // The re-runs wrote their own reports where the full run's was: put the full run's back, with what they found.
-  if (result.confirmed > 0) writeFileSync(evidence, JSON.stringify(report))
+  if (result.confirmed > 0) writeFileAtomic(evidence, JSON.stringify(report))
   return result
 }

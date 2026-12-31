@@ -6,14 +6,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   bumpFor,
   generateChangesets,
-  isPreOne,
+  getIsPreOne,
 } from "../scripts/generate-changeset-from-commits.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
-describe("isPreOne()", () => {
+describe("getIsPreOne()", () => {
   it("is true only below 1.0.0", () => {
-    expect(isPreOne("0.8.8")).toBe(true)
-    expect(isPreOne("1.0.0")).toBe(false)
-    expect(isPreOne("12.2.0")).toBe(false)
+    expect(getIsPreOne("0.8.8")).toBe(true)
+    expect(getIsPreOne("1.0.0")).toBe(false)
+    expect(getIsPreOne("12.2.0")).toBe(false)
   })
 })
 
@@ -66,7 +67,7 @@ describe("bumpFor()", () => {
 describe("generateChangesets() on a real repository", () => {
   let repo: string
   const lines: string[] = []
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" })
+  const getGit = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" })
   const commit = (
     message: string,
     files: Record<string, string>,
@@ -76,23 +77,24 @@ describe("generateChangesets() on a real repository", () => {
       mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
       writeFileSync(path.join(repo, rel), text)
     }
-    git("add", "-A")
-    git("commit", "-q", "--author", author, "-m", message)
+    getGit("add", "-A")
+    getGit("commit", "-q", "--author", author, "-m", message)
   }
   const run = () => {
     lines.length = 0
     return generateChangesets(repo, (line) => lines.push(line))
   }
-  const changesets = () =>
+  const getChangesets = () =>
     readdirSync(path.join(repo, ".changeset"))
       .filter((f) => f.startsWith("auto-"))
       .sort()
 
   beforeEach(() => {
     repo = mkdtempSync(path.join(tmpdir(), "ipc-gen-changeset-"))
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
+    getGit("-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main")
+    getGit("config", "core.hooksPath", getEmptyHooksPath())
+    getGit("config", "user.email", "t@example.com")
+    getGit("config", "user.name", "t")
     commit("chore: scaffold", {
       "package.json": JSON.stringify({ name: "pkg", version: "0.4.0" }),
       ".changeset/config.json": "{}",
@@ -108,11 +110,11 @@ describe("generateChangesets() on a real repository", () => {
     commit("docs: explain", { "README.md": "x" })
     const result = run()
     expect(result.generated).toBe(3)
-    const bumps = changesets().map(
+    const bumps = getChangesets().map(
       (f) =>
         /: (patch|minor|major)/.exec(readFileSync(path.join(repo, ".changeset", f), "utf8"))?.[1],
     )
-    expect(bumps.sort()).toEqual(["minor", "patch", "patch"])
+    expect(bumps.map(String).sort()).toEqual(["minor", "patch", "patch"])
     expect(lines.join("\n")).toContain("Skipped")
     expect(lines.join("\n")).toContain("Below 1.0.0")
     expect(
@@ -161,7 +163,12 @@ describe("generateChangesets() on a real repository", () => {
     expect(run().generated).toBe(1)
     const bare = mkdtempSync(path.join(tmpdir(), "ipc-gen-bare-"))
     try {
-      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: bare })
+      execFileSync(
+        "git",
+        ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q", "-b", "main"],
+        { cwd: bare },
+      )
+      execFileSync("git", ["config", "core.hooksPath", getEmptyHooksPath()], { cwd: bare })
       execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: bare })
       execFileSync("git", ["config", "user.name", "t"], { cwd: bare })
       writeFileSync(

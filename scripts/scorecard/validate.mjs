@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // A public package publishes its OpenSSF Scorecard result so anyone can see it live (the README badge reads
 // it); `ScorecardWorkflow` enforces that. Publishing has requirements of its own, each a failure when absent:
 //
@@ -22,7 +24,7 @@ function clean(line) {
  * @param {string} workflow - the text of a workflow file.
  * @returns {string[]} its meaningful lines, cleaned.
  */
-function meaningful(workflow) {
+function getMeaningful(workflow) {
   return workflow.split("\n").map(clean)
 }
 
@@ -30,8 +32,8 @@ function meaningful(workflow) {
  * @param {string} workflow - the text of a workflow file.
  * @returns {boolean} whether it runs the scorecard action.
  */
-function runsScorecard(workflow) {
-  return meaningful(workflow).some((line) => line.startsWith(`uses: ${ACTION}`))
+function getRunsScorecard(workflow) {
+  return getMeaningful(workflow).some((line) => line.startsWith(`uses: ${ACTION}`))
 }
 
 /**
@@ -39,20 +41,26 @@ function runsScorecard(workflow) {
  * @returns {string[]} one sentence per problem; empty when the workflow publishes correctly.
  */
 export function validateScorecardWorkflow(workflow) {
-  const lines = meaningful(workflow)
+  const lines = getMeaningful(workflow)
   const problems = []
   const use = lines.find((line) => line.startsWith(`uses: ${ACTION}`))
   if (!/^[0-9a-f]{40}$/.test(use?.slice(`uses: ${ACTION}`.length))) {
-    problems.push("the scorecard action must be pinned to a full commit SHA.")
+    problems.push("the scorecard action must be pinned to a full commit SHA. Pin it.")
   }
   if (!lines.includes("publish_results: true")) {
-    problems.push("the scorecard action must set `publish_results: true` so the result is public.")
+    problems.push(
+      "the scorecard action must set `publish_results: true` so the result is public. Set it.",
+    )
   }
   if (!lines.includes("id-token: write")) {
-    problems.push("the scorecard job needs the `id-token: write` permission to sign its result.")
+    problems.push(
+      "the scorecard job needs the `id-token: write` permission to sign its result. Add the permission.",
+    )
   }
   if (!lines.includes("schedule:")) {
-    problems.push("the workflow needs a `schedule:` trigger so the score does not go stale.")
+    problems.push(
+      "the workflow needs a `schedule:` trigger so the score does not go stale. Add the trigger.",
+    )
   }
   return problems
 }
@@ -62,7 +70,7 @@ export function validateScorecardWorkflow(workflow) {
  * @returns {string[]} problems prefixed with the file they are in; one problem when no workflow runs the action.
  */
 export function validateScorecardWorkflows(workflows) {
-  const scorecard = workflows.filter(({ text }) => runsScorecard(text))
+  const scorecard = workflows.filter(({ text }) => getRunsScorecard(text))
   if (scorecard.length === 0) {
     return [
       "no workflow in .github/workflows runs `ossf/scorecard-action`, so the package publishes no Scorecard result.",

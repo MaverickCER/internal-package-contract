@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `BenchmarkComplexity`: no benchmark group grew to a worse growth class than it had at the last
  * release without a person accepting it.
@@ -47,18 +49,18 @@ import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import {
-  classRank,
+  getClassRank,
   describeGain,
   gainExceptionId,
   judgeGains,
   REGISTRY_RELATIVE_PATH,
 } from "../scripts/benchmark/complexity-gain.mjs"
 import type { Gain } from "../scripts/benchmark/complexity-gain.mjs"
-import { isValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
+import { getIsValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-benchmark-complexity.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-benchmark-complexity.mjs")
 
 /** One `.repo-contract/exceptions/benchmark-complexity.json` record. */
 export interface BenchmarkComplexityRecord extends Partial<ExceptionV2Fields> {
@@ -77,18 +79,20 @@ export const BENCHMARK_COMPLEXITY_SCHEMA: ExceptionRegistrySchema<BenchmarkCompl
   validateRecord(core: ExceptionRecordCore, raw, index, errors) {
     const at = `exceptions[${String(index)}]`
     const { suite, group, to } = raw
-    const suiteValid = isValidNonEmptyStringField(suite, `${at}.suite`, errors)
-    const groupValid = isValidNonEmptyStringField(group, `${at}.group`, errors)
-    const toValid = isValidNonEmptyStringField(to, `${at}.to`, errors)
+    const suiteValid = getIsValidNonEmptyStringField(suite, `${at}.suite`, errors)
+    const groupValid = getIsValidNonEmptyStringField(group, `${at}.group`, errors)
+    const toValid = getIsValidNonEmptyStringField(to, `${at}.to`, errors)
     if (!suiteValid || !groupValid || !toValid) return undefined
-    if (classRank(to) < 0) {
-      errors.push(`${at}.to ${JSON.stringify(to)} is not a complexity class.`)
+    if (getClassRank(to) < 0) {
+      errors.push(
+        `${at}.to ${JSON.stringify(to)} is not a complexity class. Set it to one of the classes the suite declares.`,
+      )
       return undefined
     }
     const derived = gainExceptionId(suite, group, to)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own suite, group and class (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own suite, group and class (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -96,7 +100,7 @@ export const BENCHMARK_COMPLEXITY_SCHEMA: ExceptionRegistrySchema<BenchmarkCompl
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly BenchmarkComplexityRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly BenchmarkComplexityRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -129,11 +133,11 @@ interface ScanReport {
  * @param input.now - The clock `expires` is compared against; defaults to now.
  * @returns the `BenchmarkComplexity` check.
  */
-export function benchmarkComplexityCheck(
+export function createBenchmarkComplexityCheck(
   input: { readonly cwd?: string; readonly now?: Date } = {},
 ): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<ScanReport>(
@@ -158,7 +162,14 @@ export function benchmarkComplexityCheck(
       const warnIfUnknown = (rationale: string): PolicyResult =>
         unknown.length === 0
           ? { outcome: "pass", rationale }
-          : { outcome: "warn", rationale: [rationale, ...unknown].join("\n") }
+          : {
+              outcome: "warn",
+              rationale: [
+                rationale,
+                "Fix the groups listed below so their big-O can be determined.",
+                ...unknown,
+              ].join("\n"),
+            }
       if (state === "none") {
         return {
           outcome: "pass",
@@ -178,13 +189,13 @@ export function benchmarkComplexityCheck(
       }
       const loaded = await loadExceptionRegistry({
         path: path.join(input.cwd ?? process.cwd(), REGISTRY_RELATIVE_PATH),
-        schema: registrySchema,
+        schema: REGISTRY_SCHEMA,
       })
       if (!loaded.ok) {
         return {
           outcome: "fail",
           rationale: [
-            `BenchmarkComplexity: ${REGISTRY_RELATIVE_PATH} failed to load, so a complexity increase cannot be judged:`,
+            `BenchmarkComplexity: ${REGISTRY_RELATIVE_PATH} failed to load, so a complexity increase cannot be judged. Fix each error:`,
             ...loaded.errors.map((error) => `- ${error}`),
           ].join("\n"),
         }

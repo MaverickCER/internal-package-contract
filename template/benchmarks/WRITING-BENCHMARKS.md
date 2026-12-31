@@ -106,7 +106,7 @@ commit what it produces.
 that validation without measuring anything, so it can run in CI on every change. Every function needs the
 following, written for a reader who does not know the code.
 
-### `why`: why we benchmark it
+### why: why we benchmark it
 
 The reason this function earns a benchmark: where it runs, how often, and who feels it. Not what it
 does, but why its cost matters.
@@ -116,18 +116,18 @@ does, but why its cost matters.
 >
 > **Bad:** "Tests the commit function."
 
-### `poorPerformanceMeans`: what slow would mean
+### poorPerformanceMeans: what slow would mean
 
 Translate slowness into consequences for the people running the system: latency users notice, server
 capacity, cloud spend, cold-start time, memory pressure.
 
 > **Good:** "A slowdown adds directly to every response time and to compute cost per request. At
-> 10,000 items a quadratic regression would turn a 50 ms commit into several seconds and exhaust
+> 10,000 items, a quadratic regression would turn a 50 ms commit into several seconds. That exhausts
 > request timeouts."
 >
 > **Bad:** "Performance would be worse."
 
-### `expectedComplexity` and `complexityReason`: the big-O and why
+### expectedComplexity and complexityReason: the big-O and why
 
 Pick the class you **expect from reading the code** before you run anything:
 
@@ -147,7 +147,7 @@ After the run, the report compares the measured class with this one. **Agreement
 classes (constant/logarithmic, linear/linearithmic) are reported as "close" because a bounded ladder
 cannot reliably separate them.
 
-### `variables`: everything that could change the cost
+### variables: everything that could change the cost
 
 One row per variable from the checklist above, each marked:
 
@@ -156,7 +156,7 @@ One row per variable from the checklist above, each marked:
 - `fixed`: held constant on purpose; give the `value`, so a reader knows what was and was not
   covered.
 
-### `covers` and `notBenchmarked`: every input of every public function
+### covers and notBenchmarked: every input of every public function
 
 A public function with more than one input (several parameters, or an object with several keys) has
 several things that can change its cost. The `BenchmarkCoverage` check fails until each one is accounted
@@ -185,7 +185,7 @@ Each is one of:
 A function that has no benchmark at all is listed in the suite's `notBenchmarked` with the reason. One
 such reason: a benchmarked function that calls it already accounts for its cost.
 
-### `sweeps`: a second variable that scales
+### sweeps: a second variable that scales
 
 Some functions grow with more than one input: the number of records _and_ how many fields each record
 has. One big-O for both would be wrong, because the two do not have to grow at the same rate. List each
@@ -204,7 +204,7 @@ sweeps: [
 ],
 ```
 
-The variable must also be listed under `variables` as `swept`. `setup` (or `input`) receives a third
+The variable must also be listed under `variables` as `swept`. `setup` (or `createInput`) receives a third
 argument, `{ variable, values }`. It holds the variable being swept and the value of every variable at
 this measurement, so one function builds its input for any of them. In a sweep of another variable, `n` is
 that variable's value, not the size of the unit. Always read every variable from `context.values`, which
@@ -212,18 +212,18 @@ is right for the primary sweep too. Each sweep is its own group (`fn:<id>#<varia
 growth class and its own documented big-O. It also has its own row in the report, the history and the
 pull-request summary.
 
-### `variants`: measured alternatives
+### variants: measured alternatives
 
 Some variables change the algorithm: cache hit vs miss, flat vs nested, success vs error. Measure each
 alternative as a named variant across the whole ladder. Each variant is its own row in the report and its
 own chart in history, so a regression in one path cannot hide behind another.
 
-### `notCovered`: the honest gaps
+### notCovered: the honest gaps
 
 Name what you chose not to measure and why ("concurrent callers: the function is synchronous and
 keeps no shared state"). A reader should never wonder whether something was forgotten.
 
-### `inEndToEnd`: where it fits in the whole
+### inEndToEnd: where it fits in the whole
 
 State how often one end-to-end operation calls this function (`callsPerOperation`, a number or a
 function of `n`) and describe the call. This is what lets section 3 of the report attribute the
@@ -249,13 +249,13 @@ Before you open a pull request:
       mechanism, and a variables table.
 - [ ] Every variable on the checklist is `swept`, a `variant`, `fixed` with a value, or in
       `notCovered` with a reason.
-- [ ] The end-to-end baseline still uses empty or minimal functions.
+- [ ] The end-to-end baseline uses empty or minimal functions.
 - [ ] You did not commit a `--quick` result.
 
 ## Commands
 
 ```sh
-npm run benchmark          # full ladder -> results.json and BENCHMARKS.md in each benchmarks/performance-*/ folder
+npm run benchmark          # full ladder -> results.json and BENCHMARKS.md beside each suite.mjs (CI), .benchmark-local/ (elsewhere)
 npm run benchmark -- --quick        # smoke test; never commit its output
 npm run benchmark -- --only package-name,end-to-end   # run a subset while developing
 npm run benchmark:check    # validate documentation and shape; measures nothing

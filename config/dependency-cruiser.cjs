@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * Baseline dependency-cruiser rules for a publishable TypeScript package: the
  * default the `Architecture` check uses when a consumer has no
@@ -5,7 +7,7 @@
  *
  * A consumer that wants to add package-specific boundary rules extends this:
  *
- *   const baseline = require("internal-package-contract/config/dependency-cruiser")
+ *   const baseline = require("@maverickcer/internal-package-contract/config/dependency-cruiser")
  *   module.exports = {
  *     ...baseline,
  *     forbidden: [...baseline.forbidden, { name: "...", ... }],
@@ -15,6 +17,33 @@
  * error-severity findings); everything else is `warn`: surfaced, not blocking,
  * until a consumer promotes it.
  *
+ * @remarks
+ * Rules and severities, as written below:
+ *
+ * - error: `no-circular` (runtime cycles only; `import type` edges are ignored), `no-non-package-json`,
+ *   `not-to-unresolvable`, `not-to-test`, `not-to-dev-dep` (files under `src/` that are not tests or `.d`
+ *   files).
+ * - warn: `no-orphans`, `no-deprecated-core`, `not-to-deprecated`, `no-duplicate-dep-types`.
+ *
+ * `options` do not follow `node_modules`, exclude `node_modules`, `dist`, `coverage`, `reports`,
+ * `examples`, `benchmark`, `benchmarks` and `.stryker-tmp`, read `tsconfig.json`, and resolve through the
+ * `exports` field with the `import`, `require`, `node`, `default` and `types` conditions. A consumer that
+ * extends the file copies the `forbidden` list into a new array before adding to it. Loading the file only
+ * builds an object.
+ * @example
+ * ```js
+ * // .dependency-cruiser.cjs
+ * const baseline = require("@maverickcer/internal-package-contract/config/dependency-cruiser")
+ *
+ * module.exports = {
+ *   ...baseline,
+ *   forbidden: [
+ *     ...baseline.forbidden,
+ *     { name: "no-cli-from-lib", severity: "error", from: { path: "^src/lib/" }, to: { path: "^src/cli/" } },
+ *   ],
+ * }
+ * ```
+ * @see `checks/architecture.ts`, the `Architecture` check that uses this file as its fallback.
  * @type {import('dependency-cruiser').IConfiguration}
  */
 module.exports = {
@@ -78,7 +107,9 @@ module.exports = {
       severity: "error",
       comment: "Imports a module that cannot be resolved. Fix the path or install the dependency.",
       from: {},
-      to: { couldNotResolve: true },
+      // A specifier with a query (`./x.js?second-copy`) asks the bundler or test runner for a second instance of a
+      // module that does resolve; dependency-cruiser cannot resolve the query, so it is not judged here.
+      to: { couldNotResolve: true, pathNot: "[?]" },
     },
     {
       name: "no-duplicate-dep-types",
@@ -92,7 +123,13 @@ module.exports = {
       name: "not-to-test",
       severity: "error",
       comment: "Production source must not import test code.",
-      from: { pathNot: "[.](?:spec|test)[.](?:js|mjs|cjs|ts|cts|mts|jsx|tsx)$" },
+      // Test code may import test code: a test file, and any file under a test folder (its helpers and fixtures).
+      from: {
+        pathNot: [
+          "[.](?:spec|test)[.](?:js|mjs|cjs|ts|cts|mts|jsx|tsx)$",
+          "(^|/)(?:test|tests|__tests__|__mocks__)/",
+        ],
+      },
       to: { path: "(^|/)(?:test|tests|__tests__|__mocks__)/" },
     },
     {

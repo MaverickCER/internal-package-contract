@@ -1,0 +1,24 @@
+{
+  "exceptions": [
+    {
+      "id": "socket:left-pad@1.3.0:networkAccess",
+      "version": 2,
+      "justification": "Needed.",
+      "alternatives": "None fit.",
+      "remediation": "Remove it when upstream fixes it.",
+      "method": "independent-human-review",
+      "exceptionType": "required-for-package-to-exist",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "package": "left-pad",
+      "packageVersion": "1.3.0",
+      "type": "networkAccess",
+      "severity": "low"
+    }
+  ]
+}

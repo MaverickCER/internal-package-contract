@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `ApiContract`: the public TypeScript API changed no more than the branch's changesets declare.
  *
@@ -7,7 +9,10 @@
  * diff and classification live in `scripts/api-contract/check.ts`; this policy only reads its
  * evidence.
  *
- * Fails when the diff requires a higher release level than the changesets declare. Fails when a
+ * Fails when the diff requires a higher release level than the changesets declare. Fails when the branch removes a
+ * member the last release did not mark `@deprecated`: a member is deprecated in one release and removed in a later
+ * one, and the removal itself needs a breaking bump, so it is never earlier than the next minor.
+ * `"internal-package-contract": { "apiContract": { "requireDeprecation": false } }` in package.json turns that rule off. Fails when a
  * target's baseline records another version than package.json. The release did not refresh it, so
  * later changes would pass unjudged. The `version` script runs `update-baseline`, so the release
  * pull request carries the refreshed baselines. Fails when the branch rewrote a baseline while
@@ -24,13 +29,14 @@
  * Runs in the consumer `contract` job and in both git hooks, after `Build`. IPC's own self-contract
  * leaves it out: this package has no library surface, and `SurfaceContract` guards its CLI.
  *
- * Limit: a behaviour change behind an unchanged type signature is invisible here.
+ * Limit: a behavior change behind an unchanged type signature is invisible here. `BehaviorChanges` covers the part
+ * a test expects.
  */
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { abnormalTermination, unparseableRationale } from "./shared.js"
+import { describeAbnormalTermination, formatUnparseableRationale } from "./shared.js"
 import type {
   ApiContractEvidence,
   ApiContractTargetResult,
@@ -38,7 +44,7 @@ import type {
 } from "../scripts/api-contract/evidence-types.js"
 
 /** Absolute path to this feature's check script: resolved from IPC's own installed location, since `run` executes with the consumer's repo as cwd. */
-const checkScript = path.join(
+const CHECK_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "scripts",
@@ -48,6 +54,18 @@ const checkScript = path.join(
 
 interface EvaluateApiContractPolicyInput {
   readonly evidence: ApiContractEvidence
+  /** Whether a removal needs an earlier release that marked the member `@deprecated`. On unless a package opts out. */
+  readonly requireDeprecation?: boolean
+}
+
+/** What a package sets under `"internal-package-contract"."apiContract"` in package.json, or passes to {@link createApiContract}. */
+export interface ApiContractOptions {
+  /**
+   * Fail a removal that the last release did not mark `@deprecated`. The default is `true`: a member is deprecated
+   * in one release and removed in a later one, never in the same. Set `false` for a package whose API is not yet
+   * public enough to need a notice. Only the boolean `false` turns it off; anything else leaves it on.
+   */
+  readonly requireDeprecation?: boolean
 }
 
 interface ApiContractDeterminant {
@@ -125,7 +143,7 @@ function getApiContractDeterminant(evidence: ApiContractEvidence): ApiContractDe
  *   `"none"` requirement is always satisfied).
  * @returns an imperative sentence telling the contributor how to add the right changeset.
  */
-function remediationForLevel(level: RequiredReleaseLevel | undefined): string {
+function getRemediationForLevel(level: RequiredReleaseLevel | undefined): string {
   switch (level) {
     case "major":
       return "Run `npx changeset add` and declare a `major` bump for this change"
@@ -151,6 +169,7 @@ function remediationForLevel(level: RequiredReleaseLevel | undefined): string {
  */
 export function evaluateApiContractPolicy({
   evidence,
+  requireDeprecation = true,
 }: EvaluateApiContractPolicyInput): PolicyResult {
   const determinant = getApiContractDeterminant(evidence)
 
@@ -182,9 +201,24 @@ export function evaluateApiContractPolicy({
       rationale: [
         `Contract impact: ${determinant.summary}`,
         "",
-        "Internal schema-version consistency violation(s):",
+        "Internal schema-version consistency violation(s). Fix each one:",
         ...determinant.staleLiteralExplanations.map((explanation) => `- ${explanation}`),
         ...(determinant.lowerTierLine ? ["", determinant.lowerTierLine] : []),
+      ].join("\n"),
+    }
+  }
+
+  const undeprecated = evidence.removedWithoutDeprecation ?? []
+  if (requireDeprecation && undeprecated.length > 0) {
+    return {
+      outcome: "fail",
+      rationale: [
+        `ApiContract: this branch removes ${String(undeprecated.length)} member(s) that the last release did not mark \`@deprecated\`:`,
+        ...undeprecated.map((name) => `- \`${name}\``),
+        "",
+        "A removal follows a release that deprecates the member, so users see the notice first.",
+        "Put the members back, add a `@deprecated` tag to each that names its replacement, and release that. Remove them in a later minor release (a later major from 1.0.0).",
+        'A package that does not need the notice sets `"internal-package-contract": { "apiContract": { "requireDeprecation": false } }` in package.json (see VERSIONING.md, Deprecation).',
       ].join("\n"),
     }
   }
@@ -202,8 +236,8 @@ export function evaluateApiContractPolicy({
           : []),
         "",
         `The changesets on this branch do not declare a \`${determinant.requiredLevel ?? "?"}\` ` +
-          `release. ${remediationForLevel(determinant.requiredLevel)}, so Changesets bumps ` +
-          `the version correctly.`,
+          `release. ${getRemediationForLevel(determinant.requiredLevel)}, so Changesets bumps ` +
+          `the version correctly. Add that changeset, then run the check again.`,
         ...(determinant.lowerTierLine ? ["", determinant.lowerTierLine] : []),
       ].join("\n"),
     }
@@ -217,7 +251,8 @@ export function evaluateApiContractPolicy({
         "",
         `The public contract could not be deterministically classified, so no minimum required ` +
           `level can be established. The branch's changesets declare \`${determinant.declaredLevel}\`. ` +
-          `Manually confirm that is an appropriate bump for this change.`,
+          `Manually confirm that is an appropriate bump for this change. ` +
+          `Run \`internal-package-contract report\` to read the change.`,
         ...(determinant.lowerTierLine ? ["", determinant.lowerTierLine] : []),
       ].join("\n"),
     }
@@ -242,28 +277,69 @@ export function evaluateApiContractPolicy({
 // targets and this check has nothing to compare. contract.ts is evaluated with the consumer repo as
 // cwd, so this is decided once at assembly, as `resolveConfig` does. Otherwise check.ts would throw
 // at run time and surface as an opaque JSON-parse failure.
-const hasTypedocConfig = existsSync(path.join(process.cwd(), "typedoc.json"))
+const HAS_TYPEDOC_CONFIG = existsSync(path.join(process.cwd(), "typedoc.json"))
 
-export const apiContract: CheckDefinitionConfig = hasTypedocConfig
-  ? {
-      run: ["tsx", checkScript, "--release-tag=public"],
-      output: { format: "json" },
-      policy: ({ result }): PolicyResult => {
-        const terminated = abnormalTermination(result, "the api-contract check")
-        if (terminated) return { outcome: "fail", rationale: terminated }
+/**
+ * Builds the check.
+ * @param options - What the package changes from the default; see {@link ApiContractOptions}.
+ * @returns The check definition.
+ */
+export function createApiContract(options: ApiContractOptions = {}): CheckDefinitionConfig {
+  return HAS_TYPEDOC_CONFIG
+    ? {
+        run: ["tsx", CHECK_SCRIPT, "--release-tag=public"],
+        output: { format: "json" },
+        policy: ({ result }): PolicyResult => {
+          const terminated = describeAbnormalTermination(result, "the api-contract check")
+          if (terminated) return { outcome: "fail", rationale: terminated }
 
-        if (!result.output?.success) {
-          return { outcome: "fail", rationale: unparseableRationale("ApiContract:", result) }
-        }
+          if (!result.output?.success) {
+            return {
+              outcome: "fail",
+              rationale: formatUnparseableRationale(
+                "ApiContract:",
+                result,
+                " Run `npx tsx scripts/api-contract/check.ts --release-tag=public` by hand to see its output.",
+              ),
+            }
+          }
 
-        return evaluateApiContractPolicy({ evidence: result.output.value as ApiContractEvidence })
-      },
+          return evaluateApiContractPolicy({
+            evidence: result.output.value as ApiContractEvidence,
+            ...options,
+          })
+        },
+      }
+    : {
+        run: ["node", "-e", ""],
+        policy: (): PolicyResult => ({
+          outcome: "pass",
+          rationale:
+            "ApiContract: no typedoc.json, so this package documents no public entry points to compare.",
+        }),
+      }
+}
+
+/**
+ * @param cwd - The package root.
+ * @returns The options package.json sets under `"internal-package-contract"."apiContract"`; none when the file or the key is missing or unreadable.
+ */
+export function readApiContractOptions(cwd: string): ApiContractOptions {
+  let manifest: {
+    readonly "internal-package-contract"?: {
+      readonly apiContract?: { readonly requireDeprecation?: unknown }
     }
-  : {
-      run: ["node", "-e", ""],
-      policy: (): PolicyResult => ({
-        outcome: "pass",
-        rationale:
-          "ApiContract: no typedoc.json, so this package documents no public entry points to compare.",
-      }),
-    }
+  } | null = null
+  try {
+    manifest = JSON.parse(readFileSync(path.join(cwd, "package.json")).toString())
+  } catch {
+    // No package.json, or not JSON: it sets nothing.
+  }
+  return manifest?.["internal-package-contract"]?.apiContract?.requireDeprecation === false
+    ? { requireDeprecation: false }
+    : {}
+}
+
+export const API_CONTRACT_CHECK: CheckDefinitionConfig = createApiContract(
+  readApiContractOptions(process.cwd()),
+)

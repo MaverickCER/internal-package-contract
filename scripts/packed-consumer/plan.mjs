@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a package's consumers can reach, and how to read it when reaching it fails. Source-level tests show
 // the code works; only installing the packed tarball into a clean project and importing each entry point
 // shows the published package does. This module is the pure half, read by scripts/check-packed-consumer.mjs
@@ -28,7 +30,7 @@ function walk(target, visit) {
  * @param {string} condition
  * @returns {boolean}
  */
-function hasCondition(target, condition) {
+function getHasCondition(target, condition) {
   let found = false
   walk(target, (key) => {
     found = found || key === condition
@@ -41,7 +43,7 @@ function hasCondition(target, condition) {
  * @param {unknown} target
  * @returns {string[]}
  */
-export function targetFiles(target) {
+export function getTargetFiles(target) {
   const files = []
   walk(target, (_key, value) => {
     if (typeof value === "string") files.push(value)
@@ -58,7 +60,7 @@ export function targetFiles(target) {
  * @returns {{ specifier: string, require: boolean, json: boolean }[]} `json` is set when every file the
  *   subpath points at is JSON, which Node can only import with a JSON import attribute.
  */
-export function entryPoints(manifest) {
+export function getEntryPoints(manifest) {
   const { name, exports } = manifest
   if (exports === undefined || exports === null) {
     return manifest.main === undefined
@@ -71,8 +73,8 @@ export function entryPoints(manifest) {
     .filter(([key, target]) => !SKIPPED_KEYS.has(key) && !key.includes("*") && target !== null)
     .map(([key, target]) => ({
       specifier: key === "." ? name : `${name}/${key.slice(2)}`,
-      require: hasCondition(target, "require"),
-      json: targetFiles(target).every((file) => file.endsWith(".json")),
+      require: getHasCondition(target, "require"),
+      json: getTargetFiles(target).every((file) => file.endsWith(".json")),
     }))
 }
 
@@ -81,10 +83,10 @@ export function entryPoints(manifest) {
  * @param {{ exports?: unknown, main?: string, bin?: string | Record<string, string> }} manifest
  * @returns {string[]} package-relative paths, without a leading `./`, sorted and unique.
  */
-export function promisedFiles(manifest) {
+export function getPromisedFiles(manifest) {
   const bins = typeof manifest.bin === "string" ? [manifest.bin] : Object.values(manifest.bin ?? {})
   const exported =
-    manifest.exports === undefined ? [manifest.main ?? ""] : targetFiles(manifest.exports)
+    manifest.exports === undefined ? [manifest.main ?? ""] : getTargetFiles(manifest.exports)
   return [
     ...new Set(
       [...exported, ...bins]
@@ -100,7 +102,7 @@ export function promisedFiles(manifest) {
  * @param {readonly string[]} packed - the tarball's file paths.
  * @returns {string[]}
  */
-export function missingFromTarball(promised, packed) {
+export function getMissingFromTarball(promised, packed) {
   const present = new Set(packed)
   return promised.filter((file) => !present.has(file))
 }
@@ -109,7 +111,7 @@ export function missingFromTarball(promised, packed) {
  * @param {string} output - what `node` printed when the import failed.
  * @returns {string | undefined} the package the failure says could not be found, if it says so.
  */
-export function missingPackage(output) {
+export function getMissingPackage(output) {
   const found = /Cannot find (?:module|package) '([^']+)'/.exec(output)?.[1]
   if (found === undefined) return undefined
   const parts = found.split("/")
@@ -125,7 +127,7 @@ export function missingPackage(output) {
  * @returns {{ kind: "peer", peer: string } | { kind: "broken", reason: string }}
  */
 export function classifyFailure(output, manifest) {
-  const missing = missingPackage(output)
+  const missing = getMissingPackage(output)
   const peers = new Set([
     ...Object.keys(manifest.peerDependencies ?? {}),
     ...Object.keys(manifest.peerDependenciesMeta ?? {}),
@@ -157,19 +159,20 @@ export function readTarball(gzipped) {
   for (let entry = 0; entry < tar.length / BLOCK; entry += 1) {
     const header = tar.subarray(offset, offset + BLOCK)
     if (header.length < BLOCK || header.every((byte) => byte === 0)) break
-    const field = (start, length) =>
+    const getField = (start, length) =>
       header
         .subarray(start, start + length)
         .toString("utf8")
         .replace(/\0[\s\S]*/, "")
-    const size = Number.parseInt(field(124, 12), 8)
+    const size = Number.parseInt(getField(124, 12), 8)
     const type = String.fromCharCode(header[156])
     const body = tar.subarray(offset + BLOCK, offset + BLOCK + size)
     if (type === "x") {
       extendedPath = /(?:^|\n)\d+ path=([^\n]*)/.exec(body.toString("utf8"))?.[1]
     } else if (type === "0" || type === "\0") {
-      const prefix = field(345, 155)
-      const name = extendedPath ?? (prefix === "" ? field(0, 100) : `${prefix}/${field(0, 100)}`)
+      const prefix = getField(345, 155)
+      const name =
+        extendedPath ?? (prefix === "" ? getField(0, 100) : `${prefix}/${getField(0, 100)}`)
       files.push({ name: name.replace(/^package\//, ""), content: body })
       extendedPath = undefined
     }
@@ -182,6 +185,6 @@ export function readTarball(gzipped) {
  * @param {Buffer} gzipped - the contents of the `.tgz`.
  * @returns {string[]} each file's path inside the package, without the leading `package/`.
  */
-export function tarballFiles(gzipped) {
+export function getTarballFiles(gzipped) {
   return readTarball(gzipped).map((file) => file.name)
 }

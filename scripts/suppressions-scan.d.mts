@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type TypeScript from "typescript"
 
 export const DOMAINS: readonly string[]

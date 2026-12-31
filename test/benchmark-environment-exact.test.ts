@@ -7,35 +7,35 @@ import {
   collectBundleSizes,
   collectEnvironment,
   describeEnvironment,
-  gitState,
-  physicalCores,
+  getGitState,
+  getPhysicalCores,
 } from "../scripts/benchmark/kit/environment.mjs"
 
 type Exec = (command: string, args: string[], options: object) => string
 type Read = (file: string, encoding: string) => string
-const never = (): never => {
+const getNever = (): never => {
   throw new Error("should not be called")
 }
 
-describe("physicalCores()", () => {
+describe("getPhysicalCores()", () => {
   it("asks sysctl on macOS and reads the number, trimmed", () => {
     const calls: unknown[][] = []
-    const exec: Exec = (...args) => {
+    const getExec: Exec = (...args) => {
       calls.push(args)
       return " 10 \n"
     }
-    expect(physicalCores("darwin", exec, never)).toBe(10)
+    expect(getPhysicalCores("darwin", getExec, getNever)).toBe(10)
     expect(calls).toEqual([["sysctl", ["-n", "hw.physicalcpu"], { encoding: "utf8" }]])
   })
 
   it("is null when sysctl fails, and does not read cpuinfo on macOS", () => {
     expect(
-      physicalCores(
+      getPhysicalCores(
         "darwin",
         () => {
           throw new Error("no sysctl")
         },
-        never,
+        getNever,
       ),
     ).toBeNull()
   })
@@ -60,57 +60,65 @@ describe("physicalCores()", () => {
         "",
       ].join("\n")
     }
-    expect(physicalCores("linux", never, read)).toBe(3)
+    expect(getPhysicalCores("linux", getNever, read)).toBe(3)
     expect(reads).toEqual([["/proc/cpuinfo", "utf8"]])
   })
 
   it("treats a missing physical id as 0, and counts the same core id once per package", () => {
-    expect(physicalCores("linux", never, () => "core id: 0\ncore id: 1\ncore id: 1\n")).toBe(2)
+    expect(getPhysicalCores("linux", getNever, () => "core id: 0\ncore id: 1\ncore id: 1\n")).toBe(
+      2,
+    )
     expect(
-      physicalCores(
+      getPhysicalCores(
         "linux",
-        never,
+        getNever,
         () => "physical id : 0\ncore id : 0\nphysical id : 1\ncore id : 0\n",
       ),
     ).toBe(2)
     expect(
-      physicalCores(
+      getPhysicalCores(
         "linux",
-        never,
+        getNever,
         () => "physical id : 3 \ncore id : 7 \nphysical id : 3\ncore id : 7\n",
       ),
     ).toBe(1)
   })
 
   it("does not read cpuinfo on a platform other than Linux, even if it could", () => {
-    expect(physicalCores("win32", never, () => "core id: 0\n")).toBeNull()
-    expect(physicalCores("freebsd", never, () => "core id: 0\n")).toBeNull()
+    expect(getPhysicalCores("win32", getNever, () => "core id: 0\n")).toBeNull()
+    expect(getPhysicalCores("freebsd", getNever, () => "core id: 0\n")).toBeNull()
   })
 
   it("uses 0 as the physical id until one is seen, and again when a line gives none", () => {
-    expect(physicalCores("linux", never, () => "core id: 0\nphysical id: 0\ncore id: 0\n")).toBe(1)
-    expect(physicalCores("linux", never, () => "core id: 0\nphysical id\ncore id: 0\n")).toBe(1)
+    expect(
+      getPhysicalCores("linux", getNever, () => "core id: 0\nphysical id: 0\ncore id: 0\n"),
+    ).toBe(1)
+    expect(getPhysicalCores("linux", getNever, () => "core id: 0\nphysical id\ncore id: 0\n")).toBe(
+      1,
+    )
   })
 
   it("survives lines with no colon", () => {
-    expect(physicalCores("linux", never, () => "physical id\ncore id\ncore id\n")).toBe(1)
-    expect(physicalCores("linux", never, () => "physical id\ncore id: 4\n")).toBe(1)
+    expect(getPhysicalCores("linux", getNever, () => "physical id\ncore id\ncore id\n")).toBe(1)
+    expect(getPhysicalCores("linux", getNever, () => "physical id\ncore id: 4\n")).toBe(1)
   })
 
   it("ignores lines that merely contain the keys", () => {
-    expect(physicalCores("linux", never, () => "not physical id: 9\nnot core id: 9\n")).toBeNull()
+    expect(
+      getPhysicalCores("linux", getNever, () => "not physical id: 9\nnot core id: 9\n"),
+    ).toBeNull()
   })
 
   it("is null when there are no core ids, when the read fails, and on any other platform", () => {
-    expect(physicalCores("linux", never, () => "processor : 0\n")).toBeNull()
-    expect(physicalCores("linux", never, () => "")).toBeNull()
+    expect(getPhysicalCores("linux", getNever, () => "processor : 0\n")).toBeNull()
+    expect(getPhysicalCores("linux", getNever, () => "")).toBeNull()
     expect(
-      physicalCores("linux", never, () => {
+      getPhysicalCores("linux", getNever, () => {
         throw new Error("no proc")
       }),
     ).toBeNull()
-    expect(physicalCores("win32", never, never)).toBeNull()
-    expect(physicalCores("", never, never)).toBeNull()
+    expect(getPhysicalCores("win32", getNever, getNever)).toBeNull()
+    expect(getPhysicalCores("", getNever, getNever)).toBeNull()
   })
 })
 
@@ -162,19 +170,19 @@ describe("describeEnvironment()", () => {
   })
 
   it("names the runner from the environment", () => {
-    const of = (env: Record<string, string | undefined>) => {
+    const getOf = (env: Record<string, string | undefined>) => {
       const { isCI, runner } = describeEnvironment({ ...system, env })
       return { isCI, runner }
     }
-    expect(of({})).toEqual({ isCI: false, runner: "local" })
-    expect(of({ CI: "true" })).toEqual({ isCI: true, runner: "CI (unspecified)" })
-    expect(of({ CI: "true", GITHUB_ACTIONS: "true" })).toEqual({
+    expect(getOf({})).toEqual({ isCI: false, runner: "local" })
+    expect(getOf({ CI: "true" })).toEqual({ isCI: true, runner: "CI (unspecified)" })
+    expect(getOf({ CI: "true", GITHUB_ACTIONS: "true" })).toEqual({
       isCI: true,
       runner: "GitHub Actions",
     })
-    expect(of({ GITHUB_ACTIONS: "true" })).toEqual({ isCI: false, runner: "GitHub Actions" })
-    expect(of({ CI: "", GITHUB_ACTIONS: "" })).toEqual({ isCI: false, runner: "local" })
-    expect(of({ CI: "true", GITHUB_ACTIONS: "" })).toEqual({
+    expect(getOf({ GITHUB_ACTIONS: "true" })).toEqual({ isCI: false, runner: "GitHub Actions" })
+    expect(getOf({ CI: "", GITHUB_ACTIONS: "" })).toEqual({ isCI: false, runner: "local" })
+    expect(getOf({ CI: "true", GITHUB_ACTIONS: "" })).toEqual({
       isCI: true,
       runner: "CI (unspecified)",
     })
@@ -198,21 +206,21 @@ describe("collectEnvironment()", () => {
   })
 })
 
-describe("gitState()", () => {
+describe("getGitState()", () => {
   const record = (replies: (args: string[]) => string) => {
     const calls: { command: string; args: string[]; options: unknown }[] = []
-    const exec: Exec = (command, args, options) => {
+    const getExec: Exec = (command, args, options) => {
       calls.push({ command, args, options })
       return replies(args)
     }
-    return { calls, exec }
+    return { calls, exec: getExec }
   }
 
   it("asks git for the commit, branch and status, quietly, in the given folder", () => {
     const { calls, exec } = record((args) =>
       args[0] === "status" ? "" : `out-${args.join("-")}\n`,
     )
-    expect(gitState("/repo", exec)).toEqual({
+    expect(getGitState("/repo", exec)).toEqual({
       gitCommit: "out-rev-parse-HEAD",
       gitBranch: "out-rev-parse---abbrev-ref-HEAD",
       gitDirty: false,
@@ -237,20 +245,29 @@ describe("gitState()", () => {
 
   it("is dirty exactly when status prints something, and unknown when it fails", () => {
     expect(
-      gitState("/r", record((args) => (args[0] === "status" ? " M a.ts\n" : "x\n")).exec).gitDirty,
+      getGitState("/r", record((args) => (args[0] === "status" ? " M a.ts\n" : "x\n")).exec)
+        .gitDirty,
     ).toBe(true)
     expect(
-      gitState("/r", record((args) => (args[0] === "status" ? "\n" : "x\n")).exec).gitDirty,
+      getGitState("/r", record((args) => (args[0] === "status" ? "\n" : "x\n")).exec).gitDirty,
     ).toBe(false)
-    const failing: Exec = (_command, args) => {
+    const getFailing: Exec = (_command, args) => {
       if (args[0] === "status") throw new Error("no repo")
       return "x\n"
     }
-    expect(gitState("/r", failing)).toEqual({ gitCommit: "x", gitBranch: "x", gitDirty: null })
-    const allFail: Exec = () => {
+    expect(getGitState("/r", getFailing)).toEqual({
+      gitCommit: "x",
+      gitBranch: "x",
+      gitDirty: null,
+    })
+    const getAllFail: Exec = () => {
       throw new Error("no git")
     }
-    expect(gitState("/r", allFail)).toEqual({ gitCommit: null, gitBranch: null, gitDirty: null })
+    expect(getGitState("/r", getAllFail)).toEqual({
+      gitCommit: null,
+      gitBranch: null,
+      gitDirty: null,
+    })
   })
 })
 

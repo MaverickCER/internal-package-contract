@@ -5,16 +5,16 @@ import {
   type Surface,
 } from "../scripts/surface-contract/classify.js"
 
-const empty: Surface = { cli: {}, schemas: {}, action: null }
-const withSchema = (schema: unknown): Surface => ({ ...empty, schemas: { "./s": schema } })
-const withCli = (help: string, exitCode: number | null = 0): Surface => ({
-  ...empty,
+const EMPTY: Surface = { cli: {}, schemas: {}, action: null }
+const wrapWithSchema = (schema: unknown): Surface => ({ ...EMPTY, schemas: { "./s": schema } })
+const wrapWithCli = (help: string, exitCode: number | null = 0): Surface => ({
+  ...EMPTY,
   cli: { x: { exitCode, help } },
 })
 const act = (
   inputs: Record<string, { required: boolean; default: string | null }>,
   outputs: string[] = [],
-): Surface => ({ ...empty, action: { inputs, outputs } })
+): Surface => ({ ...EMPTY, action: { inputs, outputs } })
 
 describe("flattenSchema (exact)", () => {
   it("keeps scalar members of any type as set members and addresses objects in arrays by index", () => {
@@ -54,7 +54,7 @@ describe("flattenSchema (exact)", () => {
 
 describe("classifySurface (every message, flag and impact)", () => {
   it("CLI changes", () => {
-    expect(classifySurface(withCli("--a"), empty)).toEqual([
+    expect(classifySurface(wrapWithCli("--a"), EMPTY)).toEqual([
       {
         id: "cli:x",
         kind: "cli-removed",
@@ -63,7 +63,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "The `x` command was removed.",
       },
     ])
-    expect(classifySurface(empty, withCli("--a"))).toEqual([
+    expect(classifySurface(EMPTY, wrapWithCli("--a"))).toEqual([
       {
         id: "cli:x",
         kind: "cli-added",
@@ -72,7 +72,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "The `x` command was added.",
       },
     ])
-    expect(classifySurface(withCli("--a", 0), withCli("--a", null))).toEqual([
+    expect(classifySurface(wrapWithCli("--a", 0), wrapWithCli("--a", null))).toEqual([
       {
         id: "cli:x",
         kind: "cli-exit-code-changed",
@@ -81,7 +81,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "`x --help` exited 0, now null.",
       },
     ])
-    expect(classifySurface(withCli("--a --b"), withCli("--a --c"))).toEqual([
+    expect(classifySurface(wrapWithCli("--a --b"), wrapWithCli("--a --c"))).toEqual([
       {
         id: "cli:x:--b",
         kind: "cli-flag-removed",
@@ -97,7 +97,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "`x` now documents --c.",
       },
     ])
-    expect(classifySurface(withCli("old"), withCli("new"))).toEqual([
+    expect(classifySurface(wrapWithCli("old"), wrapWithCli("new"))).toEqual([
       {
         id: "cli:x",
         kind: "cli-help-changed",
@@ -109,7 +109,7 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("whole schemas and the whole action", () => {
-    expect(classifySurface(withSchema({}), empty)).toEqual([
+    expect(classifySurface(wrapWithSchema({}), EMPTY)).toEqual([
       {
         id: "schema:./s",
         kind: "schema-removed",
@@ -118,7 +118,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "The schema served at ./s was removed.",
       },
     ])
-    expect(classifySurface(empty, withSchema({}))).toEqual([
+    expect(classifySurface(EMPTY, wrapWithSchema({}))).toEqual([
       {
         id: "schema:./s",
         kind: "schema-added",
@@ -127,7 +127,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "The schema served at ./s was added.",
       },
     ])
-    expect(classifySurface(act({}), empty)).toEqual([
+    expect(classifySurface(act({}), EMPTY)).toEqual([
       {
         id: "action",
         kind: "action-removed",
@@ -136,7 +136,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "The GitHub Action was removed.",
       },
     ])
-    expect(classifySurface(empty, act({}))).toEqual([
+    expect(classifySurface(EMPTY, act({}))).toEqual([
       {
         id: "action",
         kind: "action-added",
@@ -150,7 +150,7 @@ describe("classifySurface (every message, flag and impact)", () => {
   it("schema changes", () => {
     const base = { type: "object", required: ["a"], properties: { a: { type: "string" } } }
     const grown = { ...base, properties: { ...base.properties, b: { type: "number", minimum: 1 } } }
-    expect(classifySurface(withSchema(base), withSchema(grown))).toEqual([
+    expect(classifySurface(wrapWithSchema(base), wrapWithSchema(grown))).toEqual([
       {
         id: "schema:./s:/properties/b",
         kind: "schema-property-added",
@@ -159,7 +159,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "/properties/b is a new property in ./s.",
       },
     ])
-    expect(classifySurface(withSchema(grown), withSchema(base))).toEqual([
+    expect(classifySurface(wrapWithSchema(grown), wrapWithSchema(base))).toEqual([
       {
         id: "schema:./s:/properties/b",
         kind: "schema-property-removed",
@@ -169,7 +169,7 @@ describe("classifySurface (every message, flag and impact)", () => {
       },
     ])
     expect(
-      classifySurface(withSchema(base), withSchema({ ...base, required: ["a", "z"] })),
+      classifySurface(wrapWithSchema(base), wrapWithSchema({ ...base, required: ["a", "z"] })),
     ).toEqual([
       {
         id: 'schema:./s:/required#"z"',
@@ -180,7 +180,7 @@ describe("classifySurface (every message, flag and impact)", () => {
       },
     ])
     expect(
-      classifySurface(withSchema({ ...base, required: ["a", "z"] }), withSchema(base)),
+      classifySurface(wrapWithSchema({ ...base, required: ["a", "z"] }), wrapWithSchema(base)),
     ).toEqual([
       {
         id: 'schema:./s:/required#"z"',
@@ -190,7 +190,9 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: '/required#"z" no longer lists "z" in ./s.',
       },
     ])
-    expect(classifySurface(withSchema({ enum: ["x"] }), withSchema({ enum: ["x", "y"] }))).toEqual([
+    expect(
+      classifySurface(wrapWithSchema({ enum: ["x"] }), wrapWithSchema({ enum: ["x", "y"] })),
+    ).toEqual([
       {
         id: 'schema:./s:/enum#"y"',
         kind: "schema-set-member-added",
@@ -199,7 +201,9 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: '/enum#"y" now lists "y" in ./s.',
       },
     ])
-    expect(classifySurface(withSchema({ enum: ["x", "y"] }), withSchema({ enum: ["x"] }))).toEqual([
+    expect(
+      classifySurface(wrapWithSchema({ enum: ["x", "y"] }), wrapWithSchema({ enum: ["x"] })),
+    ).toEqual([
       {
         id: 'schema:./s:/enum#"y"',
         kind: "schema-set-member-removed",
@@ -208,7 +212,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: '/enum#"y" no longer lists "y" in ./s.',
       },
     ])
-    expect(classifySurface(withSchema({ type: "a" }), withSchema({ type: "b" }))).toEqual([
+    expect(classifySurface(wrapWithSchema({ type: "a" }), wrapWithSchema({ type: "b" }))).toEqual([
       {
         id: "schema:./s:/type",
         kind: "schema-changed",
@@ -217,7 +221,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: '/type changed from "a" to "b" in ./s.',
       },
     ])
-    expect(classifySurface(withSchema({}), withSchema({ maxItems: 2 }))).toEqual([
+    expect(classifySurface(wrapWithSchema({}), wrapWithSchema({ maxItems: 2 }))).toEqual([
       {
         id: "schema:./s:/maxItems",
         kind: "schema-constraint-added",
@@ -226,7 +230,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "/maxItems is a new constraint in ./s.",
       },
     ])
-    expect(classifySurface(withSchema({ maxItems: 2 }), withSchema({}))).toEqual([
+    expect(classifySurface(wrapWithSchema({ maxItems: 2 }), wrapWithSchema({}))).toEqual([
       {
         id: "schema:./s:/maxItems",
         kind: "schema-constraint-removed",
@@ -236,7 +240,7 @@ describe("classifySurface (every message, flag and impact)", () => {
       },
     ])
     expect(
-      classifySurface(withSchema({ description: "a" }), withSchema({ description: "b" })),
+      classifySurface(wrapWithSchema({ description: "a" }), wrapWithSchema({ description: "b" })),
     ).toEqual([
       {
         id: "schema:./s",
@@ -249,21 +253,21 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("reads the keyword a set member belongs to at any depth", () => {
-    const deep = (required: string[]) => withSchema({ properties: { o: { required } } })
-    expect(classifySurface(deep(["a"]), deep(["a", "b"]))).toEqual([
+    const getDeep = (required: string[]) => wrapWithSchema({ properties: { o: { required } } })
+    expect(classifySurface(getDeep(["a"]), getDeep(["a", "b"]))).toEqual([
       expect.objectContaining({
         id: 'schema:./s:/properties/o/required#"b"',
         kind: "schema-required-added",
       }),
     ])
-    expect(classifySurface(deep(["a", "b"]), deep(["a"]))).toEqual([
+    expect(classifySurface(getDeep(["a", "b"]), getDeep(["a"]))).toEqual([
       expect.objectContaining({ kind: "schema-required-removed", impact: "compatible" }),
     ])
   })
 
   it("names a new property by its own root, never a sibling that shares a prefix", () => {
-    const before = withSchema({ properties: { ab: { type: "string" } } })
-    const after = withSchema({ properties: { a: { type: "string" }, ab: { type: "string" } } })
+    const before = wrapWithSchema({ properties: { ab: { type: "string" } } })
+    const after = wrapWithSchema({ properties: { a: { type: "string" }, ab: { type: "string" } } })
     expect(classifySurface(before, after)).toEqual([
       expect.objectContaining({
         id: "schema:./s:/properties/a",
@@ -277,8 +281,8 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("reports a new nested property under an existing one as that nested property, once", () => {
-    const before = withSchema({ properties: { o: { type: "object" } } })
-    const after = withSchema({
+    const before = wrapWithSchema({ properties: { o: { type: "object" } } })
+    const after = wrapWithSchema({
       properties: { o: { type: "object", properties: { n: { type: "string", pattern: "x" } } } },
     })
     const changes = classifySurface(before, after)
@@ -291,8 +295,8 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("treats a constraint added inside an existing property as a constraint, not a new property", () => {
-    const before = withSchema({ properties: { a: { type: "string" } } })
-    const after = withSchema({ properties: { a: { type: "string", minLength: 2 } } })
+    const before = wrapWithSchema({ properties: { a: { type: "string" } } })
+    const after = wrapWithSchema({ properties: { a: { type: "string", minLength: 2 } } })
     expect(classifySurface(before, after)).toEqual([
       expect.objectContaining({
         id: "schema:./s:/properties/a/minLength",
@@ -308,23 +312,23 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("does not call a property new when it only gained or lost a scalar value at the same pointer", () => {
-    const a = withSchema({ properties: { p: { type: "string" } } })
-    const b = withSchema({ properties: { p: { type: "number" } } })
+    const a = wrapWithSchema({ properties: { p: { type: "string" } } })
+    const b = wrapWithSchema({ properties: { p: { type: "number" } } })
     expect(classifySurface(a, b)).toEqual([expect.objectContaining({ kind: "schema-changed" })])
   })
 
   it("reports each distinct leaf of a changed array of objects", () => {
-    const a = withSchema({ anyOf: [{ type: "string" }, { type: "null" }] })
-    const b = withSchema({ anyOf: [{ type: "string" }, { type: "number" }] })
+    const a = wrapWithSchema({ anyOf: [{ type: "string" }, { type: "null" }] })
+    const b = wrapWithSchema({ anyOf: [{ type: "string" }, { type: "number" }] })
     expect(classifySurface(a, b)).toEqual([
       expect.objectContaining({ id: "schema:./s:/anyOf/1/type", kind: "schema-changed" }),
     ])
   })
 
   it("action changes", () => {
-    const opt = (def: string | null = null) => ({ required: false, default: def })
-    const req = (def: string | null = null) => ({ required: true, default: def })
-    expect(classifySurface(act({ a: opt() }), act({}))).toEqual([
+    const getOpt = (def: string | null = null) => ({ required: false, default: def })
+    const getReq = (def: string | null = null) => ({ required: true, default: def })
+    expect(classifySurface(act({ a: getOpt() }), act({}))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-removed",
@@ -333,7 +337,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "Action input a was removed.",
       },
     ])
-    expect(classifySurface(act({}), act({ a: opt() }))).toEqual([
+    expect(classifySurface(act({}), act({ a: getOpt() }))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-added",
@@ -342,7 +346,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "Action input a was added.",
       },
     ])
-    expect(classifySurface(act({}), act({ a: req() }))).toEqual([
+    expect(classifySurface(act({}), act({ a: getReq() }))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-added",
@@ -351,7 +355,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "Action input a was added and is required.",
       },
     ])
-    expect(classifySurface(act({ a: opt() }), act({ a: req() }))).toEqual([
+    expect(classifySurface(act({ a: getOpt() }), act({ a: getReq() }))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-required",
@@ -360,7 +364,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "Action input a is now required.",
       },
     ])
-    expect(classifySurface(act({ a: req() }), act({ a: opt() }))).toEqual([
+    expect(classifySurface(act({ a: getReq() }), act({ a: getOpt() }))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-optional",
@@ -369,7 +373,7 @@ describe("classifySurface (every message, flag and impact)", () => {
         explanation: "Action input a is now optional.",
       },
     ])
-    expect(classifySurface(act({ a: opt("1") }), act({ a: opt("2") }))).toEqual([
+    expect(classifySurface(act({ a: getOpt("1") }), act({ a: getOpt("2") }))).toEqual([
       {
         id: "action:input:a",
         kind: "action-input-default-changed",
@@ -418,14 +422,13 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("reports a changed exit code and changed help text together when no flag changed", () => {
-    expect(classifySurface(withCli("old", 0), withCli("new", 1)).map((c) => c.kind)).toEqual([
-      "cli-exit-code-changed",
-      "cli-help-changed",
-    ])
+    expect(
+      classifySurface(wrapWithCli("old", 0), wrapWithCli("new", 1)).map((c) => c.kind),
+    ).toEqual(["cli-exit-code-changed", "cli-help-changed"])
   })
   it("names a multi-character new property in full, and a nested one under a property with siblings", () => {
-    const a = withSchema({ properties: { o: { type: "object" }, p: { type: "string" } } })
-    const b = withSchema({
+    const a = wrapWithSchema({ properties: { o: { type: "object" }, p: { type: "string" } } })
+    const b = wrapWithSchema({
       properties: {
         o: { type: "object", properties: { n: { type: "string", pattern: "x" } } },
         p: { type: "string" },
@@ -443,8 +446,8 @@ describe("classifySurface (every message, flag and impact)", () => {
   })
 
   it("treats a boolean property schema that became an object as breaking, never as a new property", () => {
-    const before = withSchema({ properties: { a: true } })
-    const after = withSchema({ properties: { a: { type: "string" } } })
+    const before = wrapWithSchema({ properties: { a: true } })
+    const after = wrapWithSchema({ properties: { a: { type: "string" } } })
     expect(classifySurface(before, after).map((c) => [c.id, c.kind])).toEqual([
       ["schema:./s:/properties/a", "schema-constraint-removed"],
       ["schema:./s:/properties/a/type", "schema-constraint-added"],

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export interface Finding {
   level: "fail" | "warn" | "note"
   kind:
@@ -23,21 +25,21 @@ export function resolveGates(
     normalizedOverheadMaxIncreasePercent?: Partial<Gates["normalizedOverheadMaxIncreasePercent"]>
   },
 ): Gates
-export function complexityFindings(current: object | undefined): Finding[]
-export function undeterminedFindings(current: object | undefined): Finding[]
-export function complexityGainFindings(input: {
+export function getComplexityFindings(current: object | undefined): Finding[]
+export function getUndeterminedFindings(current: object | undefined): Finding[]
+export function getComplexityGainFindings(input: {
   suite: string
   release: object | null | undefined
   current: object | undefined
   records: readonly Record<string, unknown>[]
   now: Date
 }): Finding[]
-export function overheadFindings(
+export function getOverheadFindings(
   current: object | undefined,
   references: { name: string; results: object | null | undefined; sameMachine?: boolean }[],
   gates: Gates,
 ): Finding[]
-export function environmentNotes(
+export function getEnvironmentNotes(
   previous: object | null | undefined,
   current: object | undefined,
 ): Finding[]

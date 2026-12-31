@@ -1,11 +1,13 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
- * The registry for "this check could not run here", and the `degraded` helper behind it. A check
- * calls `degraded` when it never got to look at its subject: no Chrome, no `gh`, no Socket key, an
+ * The registry for "this check could not run here", and the `judgeDegradation` helper behind it. A check
+ * calls `judgeDegradation` when it never got to look at its subject: no Chrome, no `gh`, no Socket key, an
  * unreachable link host.
  *
  * Reads: `.repo-contract/exceptions/environment.json`, once per degraded verdict.
  *
- * `degraded` always returns a `warn`, led by a marker the run loop and the report read. With a
+ * `judgeDegradation` always returns a `warn`, led by a marker the run loop and the report read. With a
  * complete, unexpired record `environment:<Check>:<code>` the result's class is `not-evaluated`.
  * Without one the class is `unexcepted` and the rationale names the id to add. Under `--strict`,
  * the CI default, an unexcepted result fails the run (`scripts/contract-run.mjs`). A registry that
@@ -40,12 +42,12 @@
 import path from "node:path"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
-import type { PolicyResult } from "repo-contract"
+import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import { NOT_EVALUATED_ACCEPTED, NOT_EVALUATED_UNEXCEPTED } from "../scripts/contract-report.mjs"
 import {
   EXCEPTION_V2_FIELD_KEYS,
-  isExpired,
-  isValidNonEmptyStringField,
+  getIsExpired,
+  getIsValidNonEmptyStringField,
   validateExceptionRegistry,
 } from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
@@ -68,7 +70,7 @@ export interface EnvironmentExceptionRecord extends Partial<ExceptionV2Fields> {
  * @param code - Why it could not run, e.g. `"ci"` or `"no-chrome"`.
  * @returns The record id that accepts this degradation.
  */
-export function environmentExceptionId(check: string, code: string): string {
+export function deriveEnvironmentExceptionId(check: string, code: string): string {
   return `environment:${check}:${code}`
 }
 
@@ -79,13 +81,13 @@ export const ENVIRONMENT_EXCEPTION_SCHEMA: ExceptionRegistrySchema<EnvironmentEx
   validateRecord(core: ExceptionRecordCore, raw, index, errors) {
     const at = `exceptions[${String(index)}]`
     const { check, code } = raw
-    const checkValid = isValidNonEmptyStringField(check, `${at}.check`, errors)
-    const codeValid = isValidNonEmptyStringField(code, `${at}.code`, errors)
+    const checkValid = getIsValidNonEmptyStringField(check, `${at}.check`, errors)
+    const codeValid = getIsValidNonEmptyStringField(code, `${at}.code`, errors)
     if (!checkValid || !codeValid) return undefined
-    const derived = environmentExceptionId(check, code)
+    const derived = deriveEnvironmentExceptionId(check, code)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own check and code (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own check and code (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -93,7 +95,7 @@ export const ENVIRONMENT_EXCEPTION_SCHEMA: ExceptionRegistrySchema<EnvironmentEx
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly EnvironmentExceptionRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly EnvironmentExceptionRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -113,7 +115,7 @@ const registrySchema: StandardSchemaV1<unknown, readonly EnvironmentExceptionRec
  * @param now - The clock `expires` is compared against.
  * @returns The names of the problems, in a stable order.
  */
-export function incompleteFields(
+export function listIncompleteFields(
   record: { readonly justification: string } & Partial<ExceptionV2Fields>,
   now: Date,
 ): string[] {
@@ -124,8 +126,8 @@ export function incompleteFields(
     const value = flat[key]
     if (typeof value !== "string" || value.trim() === "") missing.push(key)
   }
-  // Stryker disable next-line ConditionalExpression: `isExpired` is false for anything that is not a date string, so the type check only narrows the type
-  if (typeof record.expires === "string" && isExpired(record.expires, now)) {
+  // Stryker disable next-line ConditionalExpression: `getIsExpired` is false for anything that is not a date string, so the type check only narrows the type
+  if (typeof record.expires === "string" && getIsExpired(record.expires, now)) {
     missing.push(`expires (${record.expires} has passed)`)
   }
   return missing
@@ -144,7 +146,7 @@ export function incompleteFields(
  * @returns A `warn` whose rationale starts with the accepted or unexcepted marker, or a `fail`
  *   when the registry itself is malformed.
  */
-export async function degraded(input: {
+export async function judgeDegradation(input: {
   readonly check: string
   readonly code?: string
   readonly codes?: readonly string[]
@@ -153,16 +155,16 @@ export async function degraded(input: {
   readonly now?: Date
 }): Promise<PolicyResult> {
   const codes = input.codes ?? (input.code === undefined ? [] : [input.code])
-  const ids = codes.map((code) => environmentExceptionId(input.check, code))
+  const ids = codes.map((code) => deriveEnvironmentExceptionId(input.check, code))
   const loaded = await loadExceptionRegistry({
     path: path.join(input.cwd ?? process.cwd(), ENVIRONMENT_REGISTRY_RELATIVE_PATH),
-    schema: registrySchema,
+    schema: REGISTRY_SCHEMA,
   })
   if (!loaded.ok) {
     return {
       outcome: "fail",
       rationale: [
-        `${ENVIRONMENT_REGISTRY_RELATIVE_PATH} failed to load, so "${input.check} could not run" cannot be judged:`,
+        `${ENVIRONMENT_REGISTRY_RELATIVE_PATH} failed to load, so "${input.check} could not run" cannot be judged. Fix each error:`,
         ...loaded.errors.map((error) => `- ${error}`),
       ].join("\n"),
     }
@@ -176,7 +178,7 @@ export async function degraded(input: {
       unaccepted.push(`${id} (no record)`)
       continue
     }
-    const missing = incompleteFields(record, now)
+    const missing = listIncompleteFields(record, now)
     if (missing.length > 0) unaccepted.push(`${id} (missing: ${missing.join(", ")})`)
   }
   if (unaccepted.length > 0) {
@@ -187,6 +189,37 @@ export async function degraded(input: {
   }
   return {
     outcome: "warn",
-    rationale: `${NOT_EVALUATED_ACCEPTED} ${ids.join(", ")}): ${input.rationale}`,
+    rationale: `${NOT_EVALUATED_ACCEPTED} ${ids.join(", ")}): ${input.rationale} Delete the record when the cause is fixed.`,
+  }
+}
+
+/** The degradation code of a check stopped at its time limit: `environment:<Check>:timeout`. */
+export const TIMEOUT_CODE = "timeout"
+
+/**
+ * Gives a check a time limit. A run stopped at it says nothing about the check's subject, so it is a degradation
+ * with the code {@link TIMEOUT_CODE}, like any other "could not run here": a warning locally, a failure under
+ * `--strict` until a record accepts it. Any other result goes to the check's own policy.
+ * @param id - The check's id, e.g. `"SecurityDeps"`.
+ * @param definition - The check.
+ * @param timeoutMs - The longest it may run, in milliseconds.
+ * @returns The check with `timeoutMs` set and its policy wrapped.
+ */
+export function wrapWithTimeLimit(
+  id: string,
+  definition: CheckDefinitionConfig,
+  timeoutMs: number,
+): CheckDefinitionConfig {
+  return {
+    ...definition,
+    timeoutMs,
+    policy: async (context: Parameters<CheckDefinitionConfig["policy"]>[0]) =>
+      context.result.status === "timed_out"
+        ? judgeDegradation({
+            check: id,
+            code: TIMEOUT_CODE,
+            rationale: `${id} ran for its limit of ${String(timeoutMs / 60_000)} minutes and was stopped. Check that this machine can reach the service it calls (SECURITY.md, "Outbound connections"), then run it again. A repository that needs longer sets a larger timeoutMs with createCheckWithEvidence (docs/customizing.md, "Customizing a check").`,
+          })
+        : definition.policy(context),
   }
 }

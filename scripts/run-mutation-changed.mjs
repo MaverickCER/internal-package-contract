@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for `internal-package-contract mutation` (scripts/mutation/changed.mjs). Like the
 // `Mutation` check, it uses the package's own `stryker.config.*` when it has one, else the bundled
 // baseline. It runs Stryker from the nearest `node_modules/.bin`.
@@ -8,7 +10,7 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { run } from "./mutation/changed.mjs"
-import { defaultBase } from "./report/collect.mjs"
+import { getDefaultBase } from "./report/collect.mjs"
 
 const BUNDLED = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -38,11 +40,14 @@ for (let dir = import.meta.dirname; ;) {
 /** @param {string} cwd @returns {string | undefined} the package's own Stryker config, when it has one. */
 const ownConfig = (cwd) => CONFIGS.find((name) => existsSync(path.join(cwd, name)))
 
-process.exitCode = await run(
-  process.argv.slice(2),
-  process.cwd(),
-  { out: (text) => process.stdout.write(text), err: (text) => process.stderr.write(text) },
-  {
+process.exitCode = await run({
+  argv: process.argv.slice(2),
+  cwd: process.cwd(),
+  io: {
+    writeOut: (text) => process.stdout.write(text),
+    writeError: (text) => process.stderr.write(text),
+  },
+  seams: {
     // Every mutant of the files named, whatever an earlier run recorded, under the package's own concurrency.
     spawn: (args, cwd) =>
       spawnSync(
@@ -62,6 +67,6 @@ process.exitCode = await run(
       const file = name === undefined ? BUNDLED : path.join(cwd, name)
       return (await import(pathToFileURL(file).href)).default.mutate ?? []
     },
-    baseOf: defaultBase,
+    baseOf: getDefaultBase,
   },
-)
+})

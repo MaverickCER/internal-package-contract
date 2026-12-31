@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `DocsFragments`: every `#fragment` link in the hand-written Markdown names a heading that exists.
  *
@@ -18,9 +20,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-docs-fragments.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-docs-fragments.mjs")
 
 interface BrokenFragment {
   readonly file: string
@@ -35,8 +37,8 @@ interface FragmentReport {
   readonly error?: string
 }
 
-export const docsFragments: CheckDefinitionConfig = {
-  run: ["node", scriptPath],
+export const DOCS_FRAGMENTS_CHECK: CheckDefinitionConfig = {
+  run: ["node", SCRIPT_PATH],
   output: { format: "json" },
   policy: ({ result }): PolicyResult => {
     const envelope = parseToolEnvelope<FragmentReport>(
@@ -50,7 +52,7 @@ export const docsFragments: CheckDefinitionConfig = {
     if (!report.ok) {
       return {
         outcome: "fail",
-        rationale: `Docs (fragments): scan failed: ${report.error ?? "unknown error"}.`,
+        rationale: `Docs (fragments): scan failed: ${report.error ?? "unknown error"}. Fix that, then run the check again.`,
       }
     }
 
@@ -62,7 +64,7 @@ export const docsFragments: CheckDefinitionConfig = {
     return {
       outcome: "fail",
       rationale: [
-        `Docs (fragments): ${String(broken.length)} broken heading link(s):`,
+        `Docs (fragments): ${String(broken.length)} broken heading link(s). Fix each link or heading:`,
         ...broken.map((b) => {
           const closest =
             b.availableFragments.length > 0 ? b.availableFragments.join(", ") : "(no headings)"

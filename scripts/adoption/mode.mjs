@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Adoption mode: a package moving to this standard sees every check's errors. Only the promoted
 // checks decide the exit code, and the package promotes them one at a time.
 //
@@ -11,8 +13,9 @@
 // permanent: once it has passed, the `AdoptionMode` check fails until the file is removed (`promote
 // --all`).
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
+import { writeFileAtomic } from "../write-file-atomic.mjs"
 
 export const ADOPTION_FILE = ".repo-contract/adoption.json"
 /** How long a package gets before every check enforces. */
@@ -71,12 +74,12 @@ export function readAdoption(cwd, now = new Date()) {
  * @param {number} [days]
  * @returns {{ version: 1, startedAt: string, expiresAt: string, enforce: string[] }} a new adoption: nothing enforced yet.
  */
-export function newAdoption(now = new Date(), days = DEFAULT_DAYS) {
-  const date = (time) => new Date(time).toISOString().slice(0, 10)
+export function getNewAdoption(now = new Date(), days = DEFAULT_DAYS) {
+  const getDate = (time) => new Date(time).toISOString().slice(0, 10)
   return {
     version: 1,
-    startedAt: date(now.getTime()),
-    expiresAt: date(now.getTime() + days * DAY),
+    startedAt: getDate(now.getTime()),
+    expiresAt: getDate(now.getTime() + days * DAY),
     enforce: [],
   }
 }
@@ -88,7 +91,7 @@ export function newAdoption(now = new Date(), days = DEFAULT_DAYS) {
 export function writeAdoption(cwd, adoption) {
   const file = path.join(cwd, ADOPTION_FILE)
   mkdirSync(path.dirname(file), { recursive: true })
-  writeFileSync(file, `${JSON.stringify(adoption, null, 2)}\n`)
+  writeFileAtomic(file, `${JSON.stringify(adoption, null, 2)}\n`)
 }
 
 /**
@@ -97,8 +100,8 @@ export function writeAdoption(cwd, adoption) {
  * @param {Adoption} adoption
  * @returns {string[]} the ids of failing checks the package has not promoted; empty unless adoption mode is active.
  */
-export function advisoryFailures(results, adoption) {
-  const unpromoted = new Set(unpromotedChecks(results, adoption))
+export function getAdvisoryFailures(results, adoption) {
+  const unpromoted = new Set(getUnpromotedChecks(results, adoption))
   return Object.entries(results)
     .filter(([id, result]) => result.outcome === "fail" && unpromoted.has(id))
     .map(([id]) => id)
@@ -111,7 +114,7 @@ export function advisoryFailures(results, adoption) {
  * @param {Adoption} adoption
  * @returns {string[]}
  */
-export function unpromotedChecks(results, adoption) {
+export function getUnpromotedChecks(results, adoption) {
   if (adoption.state !== "active") return []
   const enforced = new Set(adoption.enforce)
   return Object.keys(results).filter((id) => !enforced.has(id) && id !== "AdoptionMode")
@@ -121,7 +124,7 @@ export function unpromotedChecks(results, adoption) {
  * @param {readonly string[]} argv - what follows `promote`.
  * @param {string} cwd
  * @param {readonly string[]} available - every check id the contract declares.
- * @param {{ out: (text: string) => void, err: (text: string) => void }} io
+ * @param {{ writeOut: (text: string) => void, writeError: (text: string) => void }} io
  * @param {Date} [now]
  * @returns {number} the exit code.
  */
@@ -129,29 +132,31 @@ export function promote(argv, cwd, available, io, now = new Date()) {
   const usage = "Usage: internal-package-contract promote <Check> [<Check>...] | --all\n"
   const adoption = readAdoption(cwd, now)
   if (adoption.state === "absent") {
-    io.err(`[promote] this package is not in adoption mode: every check already enforces.\n`)
+    io.writeError(`[promote] this package is not in adoption mode: every check already enforces.\n`)
     return 1
   }
   if (adoption.state === "invalid") {
-    io.err(`[promote] ${adoption.problem}\n`)
+    io.writeError(`[promote] ${adoption.problem}\n`)
     return 1
   }
   if (argv.length === 0) {
-    io.err(`[promote] name the checks to enforce, or --all.\n${usage}`)
+    io.writeError(`[promote] name the checks to enforce, or --all.\n${usage}`)
     return 2
   }
   if (argv.includes("--all")) {
     if (argv.length > 1) {
-      io.err(`[promote] --all stands alone.\n${usage}`)
+      io.writeError(`[promote] --all stands alone.\n${usage}`)
       return 2
     }
     rmSync(path.join(cwd, ADOPTION_FILE))
-    io.out("[promote] adoption mode is over: every check enforces from now on.\n")
+    io.writeOut("[promote] adoption mode is over: every check enforces from now on.\n")
     return 0
   }
   const unknown = argv.filter((id) => !available.includes(id))
   if (unknown.length > 0) {
-    io.err(`[promote] not a check: ${unknown.join(", ")}. Checks: ${available.join(", ")}.\n`)
+    io.writeError(
+      `[promote] not a check: ${unknown.join(", ")}. Checks: ${available.join(", ")}.\n`,
+    )
     return 2
   }
   const enforce = [...new Set([...adoption.enforce, ...argv])].sort()
@@ -161,7 +166,7 @@ export function promote(argv, cwd, available, io, now = new Date()) {
     expiresAt: adoption.expiresAt,
     enforce,
   })
-  io.out(
+  io.writeOut(
     `[promote] now enforcing: ${argv.join(", ")}. ${String(available.length - enforce.length)} check(s) still report failures without failing the run.\n`,
   )
   return 0

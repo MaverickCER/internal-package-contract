@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Generated regions inside hand-written Markdown.
 //
 // A document that mixes prose a person owns with a fact the package can derive marks the derived part:
@@ -91,16 +93,25 @@ export function findRegions(text) {
 }
 
 /**
+ * @param {string} text - a Markdown document.
+ * @returns {"\r\n" | "\n"} the line ending the document uses: `\r\n` when its first line break is one, else `\n`.
+ */
+export function getLineEnding(text) {
+  return text[text.indexOf("\n") - 1] === "\r" ? "\r\n" : "\n"
+}
+
+/**
  * @param {string} text - a document whose regions are well formed (see {@link findRegions}).
  * @param {Region[]} regions
  * @param {(name: string) => string} render - the generated body for a region, without surrounding blank lines.
+ * @param {string} [eol] - the line break written around a body; the body's own breaks are the caller's.
  * @returns {string} the document with every region's body replaced.
  */
-export function replaceRegions(text, regions, render) {
+export function replaceRegions(text, regions, render, eol = "\n") {
   let out = ""
   let cursor = 0
   for (const region of regions) {
-    out += `${text.slice(cursor, region.start)}\n${render(region.name)}\n\n`
+    out += `${text.slice(cursor, region.start)}${eol}${render(region.name)}${eol}${eol}`
     cursor = region.end
   }
   return out + text.slice(cursor)

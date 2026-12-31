@@ -1,0 +1,17 @@
+{
+  "apart": [
+    [
+      "./cli",
+      "./cli/run"
+    ]
+  ],
+  "upstream": [
+    {
+      "name": "__helper",
+      "dependency": "left-pad",
+      "reason": "The dependency ships two copies.",
+      "link": "https://example.com/issues/1",
+      "review": "2099-01-01"
+    }
+  ]
+}

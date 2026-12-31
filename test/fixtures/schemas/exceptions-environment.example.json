@@ -1,0 +1,25 @@
+{
+  "exceptions": [
+    {
+      "id": "environment:Chrome:ci",
+      "version": 2,
+      "justification": "No browser on CI.",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "check": "Chrome",
+      "code": "ci"
+    },
+    {
+      "id": "environment:Lint:legacy",
+      "version": 1,
+      "justification": "Legacy shape.",
+      "check": "Lint",
+      "code": "legacy"
+    }
+  ]
+}

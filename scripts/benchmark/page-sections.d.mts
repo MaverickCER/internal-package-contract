@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 type Measurements = Record<
   string,
   Record<string, { medianMs: number; inputs?: Record<string, number> }>
@@ -5,8 +7,8 @@ type Measurements = Record<
 export function groupKind(
   name: string,
 ): "baseline" | "with-package" | "derived-overhead" | "function" | undefined
-export function isDerivedGroup(name: string): boolean
-export function packageCostRows(
+export function getIsDerivedGroup(name: string): boolean
+export function getPackageCostRows(
   measurements: Measurements | undefined,
   tierOrder: readonly string[],
   noiseFloorMs: number,

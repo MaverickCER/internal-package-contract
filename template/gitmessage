@@ -5,4 +5,4 @@
 # <footer>   -- BREAKING CHANGE: ... / Refs: #123
 #
 # type:  feat fix docs style refactor perf test build ci chore revert
-# A `!` after type/scope, or a `BREAKING CHANGE:` footer, marks a major bump.
+# A `!` after type/scope, or a `BREAKING CHANGE:` footer, marks a major bump (a minor one below 1.0.0).

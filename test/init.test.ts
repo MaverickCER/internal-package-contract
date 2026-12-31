@@ -10,13 +10,14 @@ import {
   parseInitArgs,
   render,
   renderJson,
-  shaFromLockfile,
+  getShaFromLockfile,
   validatePackageName,
 } from "../scripts/init-lib.mjs"
 import { inspectManaged } from "../scripts/managed-files/inspect.mjs"
+import { getMinimumNodeVersion, judgeEngineMatrix } from "../scripts/engines/validate.mjs"
 
-const initScript = path.resolve(__dirname, "../bin/scaffold.mjs")
-const packageTemplate = path.resolve(__dirname, "../template/package")
+const INIT_SCRIPT = path.resolve(__dirname, "../bin/scaffold.mjs")
+const PACKAGE_TEMPLATE = path.resolve(__dirname, "../template/package")
 
 describe("parseInitArgs()", () => {
   it("parses flags in both `--flag value` and `--flag=value` forms", () => {
@@ -73,33 +74,40 @@ describe("validatePackageName()", () => {
 
 const SHA = "8a0b0cf0000000000000000000000000000000ab"
 
-describe("shaFromLockfile()", () => {
+describe("getShaFromLockfile()", () => {
   const lock = (resolved: unknown) =>
-    JSON.stringify({ packages: { "node_modules/internal-package-contract": { resolved } } })
+    JSON.stringify({
+      packages: { "node_modules/@maverickcer/internal-package-contract": { resolved } },
+    })
 
   it("reads the commit a git dependency resolved to", () => {
     expect(
-      shaFromLockfile(
+      getShaFromLockfile(
         lock(`git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`),
       ),
     ).toBe(SHA)
   })
 
   it("is undefined without a lockfile, an entry, a pinned commit, or valid JSON", () => {
-    expect(shaFromLockfile(undefined)).toBeUndefined()
-    expect(shaFromLockfile("not json")).toBeUndefined()
-    expect(shaFromLockfile("{}")).toBeUndefined()
-    expect(shaFromLockfile(lock("https://registry.npmjs.org/x/-/x-1.0.0.tgz"))).toBeUndefined()
-    expect(shaFromLockfile(lock(42))).toBeUndefined()
-    expect(shaFromLockfile(lock("git+ssh://x.git#main"))).toBeUndefined()
+    expect(getShaFromLockfile(undefined)).toBeUndefined()
+    expect(getShaFromLockfile("not json")).toBeUndefined()
+    expect(getShaFromLockfile("{}")).toBeUndefined()
+    expect(getShaFromLockfile(lock("https://registry.npmjs.org/x/-/x-1.0.0.tgz"))).toBeUndefined()
+    expect(getShaFromLockfile(lock(42))).toBeUndefined()
+    expect(getShaFromLockfile(lock("git+ssh://x.git#main"))).toBeUndefined()
   })
 })
 
 describe("buildPinVars()", () => {
   it("names the release tag and carries the commit, or an empty one when unknown", () => {
-    expect(buildPinVars({ version: "0.8.1", sha: SHA })).toEqual({ ipcRef: "v0.8.1", ipcSha: SHA })
+    expect(buildPinVars({ version: "0.8.1", sha: SHA })).toEqual({
+      ipcRef: "v0.8.1",
+      ipcVersion: "0.8.1",
+      ipcSha: SHA,
+    })
     expect(buildPinVars({ version: "0.8.1", sha: undefined })).toEqual({
       ipcRef: "v0.8.1",
+      ipcVersion: "0.8.1",
       ipcSha: "",
     })
   })
@@ -115,10 +123,15 @@ describe("buildVars() / render() / renderJson()", () => {
       description: "TODO: describe @acme/demo.",
       year: "2030",
       ipcRef: "main",
+      ipcVersion: "main",
       ipcSha: "",
     })
     expect(buildVars({ name: "demo", owner: "Acme", description: "D", year: 1 }).repo).toBe("demo")
     expect(buildVars({ name: "demo", owner: "o" }).year).toBe(String(new Date().getFullYear()))
+    const getVersion = (ipcRef: string) =>
+      buildVars({ name: "demo", owner: "o", ipcRef }).ipcVersion
+    expect(getVersion("v0.22.0")).toBe("0.22.0")
+    expect(getVersion("next/v2")).toBe("next/v2")
   })
   const vars = buildVars({ name: "@acme/demo", owner: "Acme", description: "D", year: 2030 })
   it("replaces every known placeholder, every occurrence, and nothing else", () => {
@@ -147,7 +160,7 @@ describe("buildVars() / render() / renderJson()", () => {
 
 describe("listTemplateFiles()", () => {
   it("lists nested files as sorted posix paths", () => {
-    const files = listTemplateFiles(packageTemplate)
+    const files = listTemplateFiles(PACKAGE_TEMPLATE)
     expect(files).toEqual([...files].sort())
     expect(files).toContain("package.json")
     expect(files).toContain(".github/workflows/sync-internal-package-contract.yml")
@@ -164,19 +177,26 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
   afterEach(() => rmSync(cwd, { recursive: true, force: true }))
 
-  const init = (...args: string[]) =>
-    spawnSync(process.execPath, [initScript, ...args], { cwd, encoding: "utf8" })
+  const getInit = (...args: string[]) =>
+    spawnSync(process.execPath, [INIT_SCRIPT, ...args], { cwd, encoding: "utf8" })
 
-  function allFiles(dir = cwd): string[] {
+  function getAllFiles(dir = cwd): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-      entry.isDirectory() ? allFiles(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
+      entry.isDirectory() ? getAllFiles(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
     )
   }
 
   it("scaffolds a complete package with every placeholder replaced", () => {
-    const run = init("--name", "@acme/demo-pkg", "--owner", "Acme", "--description", "Does a thing")
+    const run = getInit(
+      "--name",
+      "@acme/demo-pkg",
+      "--owner",
+      "Acme",
+      "--description",
+      "Does a thing",
+    )
     expect(run.status).toBe(0)
-    for (const rel of listTemplateFiles(packageTemplate)) {
+    for (const rel of listTemplateFiles(PACKAGE_TEMPLATE)) {
       expect(existsSync(path.join(cwd, rel)), rel).toBe(true)
     }
     const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"))
@@ -192,7 +212,7 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
     expect(readFileSync(path.join(cwd, "src/index.ts"), "utf8")).toContain(
       'return "@acme/demo-pkg"',
     )
-    for (const file of allFiles()) {
+    for (const file of getAllFiles()) {
       expect(readFileSync(file, "utf8"), file).not.toMatch(
         /\{\{(name|repo|owner|ownerLower|description|year)\}\}/,
       )
@@ -200,7 +220,7 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
 
   it("without --name, writes the Scorecard workflow and the pin-sync workflow, pinned to a commit", () => {
-    expect(init().status).toBe(0)
+    expect(getInit().status).toBe(0)
     expect(existsSync(path.join(cwd, ".github/workflows/scorecard.yml"))).toBe(true)
     const sync = readFileSync(
       path.join(cwd, ".github/workflows/sync-internal-package-contract.yml"),
@@ -211,14 +231,14 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
 
   it("scaffolds the generated regions already written, so GeneratedRegions has nothing to report", () => {
-    expect(init("--name", "@acme/demo-pkg", "--owner", "Acme").status).toBe(0)
+    expect(getInit("--name", "@acme/demo-pkg", "--owner", "Acme").status).toBe(0)
     const agents = readFileSync(path.join(cwd, "AGENTS.md"), "utf8")
     expect(agents).toContain("| `@acme/demo-pkg` | `src/`")
     expect(agents).toMatch(/<!-- ipc:begin entry-points -->\n\n\| Export/)
   })
 
   it("scaffolds the shared documents already enrolled and current, so the first `sync` has nothing to report", () => {
-    expect(init("--name", "@acme/demo-pkg", "--owner", "Acme").status).toBe(0)
+    expect(getInit("--name", "@acme/demo-pkg", "--owner", "Acme").status).toBe(0)
     const states = inspectManaged({
       cwd,
       packageRoot: path.resolve(__dirname, ".."),
@@ -237,7 +257,7 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
 
   it("scaffolds a documented benchmark suite, its guides and its scripts", () => {
-    init("--name", "demo")
+    getInit("--name", "demo")
     for (const file of [
       "suite.mjs",
       "benchmark.config.json",
@@ -254,7 +274,7 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
 
   it("never ships minification or URL-bearing build config by default", () => {
-    init("--name", "demo")
+    getInit("--name", "demo")
     const tsup = readFileSync(path.join(cwd, "tsup.config.ts"), "utf8")
     expect(tsup).not.toMatch(/minify\w*\s*[:=]\s*(?!false)\S*true/)
     // An install-time script is what a supply-chain policy should not have to trust, and `prepare` also
@@ -266,16 +286,16 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
 
   it("is non-destructive: an existing file is kept and reported, --force overwrites it", () => {
     writeFileSync(path.join(cwd, "README.md"), "mine\n")
-    const first = init("--name", "demo")
+    const first = getInit("--name", "demo")
     expect(first.stdout).toContain("README.md (exists)")
     expect(readFileSync(path.join(cwd, "README.md"), "utf8")).toBe("mine\n")
-    const forced = init("--name", "demo", "--force")
+    const forced = getInit("--name", "demo", "--force")
     expect(forced.stdout).toContain("+ README.md")
     expect(readFileSync(path.join(cwd, "README.md"), "utf8")).toContain("# demo")
   })
 
   it("without --name it scaffolds hygiene files only, not a package", () => {
-    const run = init()
+    const run = getInit()
     expect(run.status).toBe(0)
     expect(existsSync(path.join(cwd, ".gitignore"))).toBe(true)
     for (const guide of ["README.md", "WRITING-BENCHMARKS.md", "READING-BENCHMARKS.md"]) {
@@ -291,13 +311,13 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
       path.join(cwd, "package-lock.json"),
       JSON.stringify({
         packages: {
-          "node_modules/internal-package-contract": {
+          "node_modules/@maverickcer/internal-package-contract": {
             resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
           },
         },
       }),
     )
-    expect(init("--name", "demo").status).toBe(0)
+    expect(getInit("--name", "demo").status).toBe(0)
     const release = readFileSync(path.join(cwd, ".github/workflows/release.yml"), "utf8")
     expect(release).toMatch(new RegExp(`release-npm-changesets\\.yml@${SHA} # v\\d+\\.\\d+\\.\\d+`))
     expect(release).not.toContain("@main")
@@ -307,35 +327,44 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
     )
     expect(sync).toContain(`dependency-pin-sync.yml@${SHA} # v`)
     const dep = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")).devDependencies[
-      "internal-package-contract"
+      "@maverickcer/internal-package-contract"
     ]
-    expect(dep).toMatch(/^github:MaverickCER\/internal-package-contract#v\d+\.\d+\.\d+$/)
+    expect(dep).toMatch(/^\^\d+\.\d+\.\d+$/)
   })
 
   it("scaffolds Dependabot for npm and for GitHub Actions, leaving the contract pin to the sync workflow", () => {
-    expect(init("--name", "demo").status).toBe(0)
+    expect(getInit("--name", "demo").status).toBe(0)
     const dependabot = readFileSync(path.join(cwd, ".github/dependabot.yml"), "utf8")
     expect(dependabot).toContain("package-ecosystem: npm")
     expect(dependabot).toContain("package-ecosystem: github-actions")
-    expect(dependabot).toContain('dependency-name: "internal-package-contract"')
+    expect(dependabot).toContain('dependency-name: "@maverickcer/internal-package-contract"')
   })
 
-  it("proves the declared Node floor in the scaffolded workflow, not just the newest Node", () => {
-    expect(init("--name", "demo").status).toBe(0)
+  it("proves the exact declared Node floor in the scaffolded workflow, with the package's own smoke script", () => {
+    expect(getInit("--name", "demo").status).toBe(0)
     const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
       engines: { node: string }
     }
-    const floor = /(\d+)/.exec(pkg.engines.node)?.[1]
     const workflow = readFileSync(path.join(cwd, ".github/workflows/contract.yml"), "utf8")
-    expect(workflow).toContain(`node-version: ${String(floor)}.x`)
+    // EngineMatrix reads the exact minimum and counts the node-floor job, which sets up that version.
+    expect(judgeEngineMatrix(pkg, [workflow])).toMatchObject({
+      state: "ok",
+      minimum: getMinimumNodeVersion(pkg.engines.node),
+      nodeFloorJob: true,
+    })
+    const smoke = readFileSync(path.join(cwd, "scripts/smoke-floor.mjs"), "utf8")
+    expect(smoke).toContain('resolver("demo")')
+    expect(smoke).not.toContain("{{")
   })
 
   it("scaffolds a `required` job that stands for every other job, so a skipped or cancelled one cannot pass", () => {
-    init()
+    getInit()
     const workflow = readFileSync(path.join(cwd, ".github/workflows/contract.yml"), "utf8")
     const required = workflow.slice(workflow.indexOf("\n  required:\n"))
     expect(required).toContain("if: always()")
-    expect(required).toContain("needs: [node-floor, typescript-7]")
+    expect(required).toContain(
+      "needs: [ci-options, code-scanning, node-floor, node-26, typescript-7, windows]",
+    )
     expect(required).toContain("n.result !== 'success'")
     // Every other job id in the file, except contract, is in that needs list.
     const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n"))
@@ -346,11 +375,11 @@ describe("internal-package-contract init (real run)", { timeout: 120_000 }, () =
   })
 
   it("exits 1 with the problem and usage for a bad name or unknown argument", () => {
-    const badName = init("--name", "Bad Name")
+    const badName = getInit("--name", "Bad Name")
     expect(badName.status).toBe(1)
     expect(badName.stderr).toContain("is not a valid npm package name")
     expect(badName.stderr).toContain("Usage: internal-package-contract init")
-    const unknown = init("--nope")
+    const unknown = getInit("--nope")
     expect(unknown.status).toBe(1)
     expect(unknown.stderr).toContain('Unknown argument "--nope".')
     expect(existsSync(path.join(cwd, ".gitignore"))).toBe(false)

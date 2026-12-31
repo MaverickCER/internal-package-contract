@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const STANDARD: string
 export const NOT_RUN: string[]
 export interface Outcome {
@@ -10,17 +12,17 @@ export interface Regression {
   to: string
   rationale: string
 }
-export function outcomesOf(file: string): Map<string, Outcome>
+export function getOutcomesOf(file: string): Map<string, Outcome>
 export function compare(
   before: Map<string, Outcome>,
   after: Map<string, Outcome>,
 ): { regressions: Regression[]; improvements: string[] }
-export function satisfies(version: string, range: string): boolean
-export function nestedDependencies(
+export function getSatisfies(version: string, range: string): boolean
+export function getNestedDependencies(
   standard: string,
   consumer: string,
 ): { name: string; wanted: string; installed: string | undefined }[]
-export function workspaceOf(input: { consumer: string; standard: string | undefined }): string
+export function getWorkspaceOf(input: { consumer: string; standard: string | undefined }): string
 export function runContract(
   work: string,
   skip: string[],
@@ -30,10 +32,10 @@ export function verifyConsumer(input: {
   standard: string
   skip: string[]
   keep: boolean
-  io: { out: (text: string) => void }
+  io: { writeOut: (text: string) => void }
 }): { regressions: Regression[]; problem?: string }
 export function run(
   argv: string[],
   cwd: string,
-  io: { out: (text: string) => void; err: (text: string) => void },
+  io: { writeOut: (text: string) => void; writeError: (text: string) => void },
 ): number

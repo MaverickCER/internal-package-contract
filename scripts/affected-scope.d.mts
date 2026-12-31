@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import type { AffectedResult } from "repo-contract/affected"
 
 export interface ScopeDocument {
@@ -26,12 +28,12 @@ export function resolveRunScope(input: {
 export function writeScope(cwd: string, doc: ScopeDocument): void
 export function readScope(cwd: string): ScopeDocument | undefined
 export function describeScope(doc: ScopeDocument): string
-export function withScope<
+export function wrapWithScope<
   Config extends { checks: Record<string, { policy: (ctx: never) => unknown }> },
 >(config: Config, doc: { scope: string }): Config
 
 /** What the affected analysis reads the repository with. */
-export function capabilities(cwd: string): {
+export function getCapabilities(cwd: string): {
   git: (args: readonly string[]) => Promise<string | undefined>
   readFile: (file: string) => Promise<string | undefined>
 }

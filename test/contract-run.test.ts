@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { REPORT_DIR, cleanUp, isCi, isStrict, runContract } from "../scripts/contract-run.mjs"
+import type { CheckDefinitionConfig } from "repo-contract"
+import { REPORT_DIR, cleanUp, getIsCi, getIsStrict, runContract } from "../scripts/contract-run.mjs"
+import { makeContext, makeResult } from "./support.js"
 
 let cwd: string
 beforeEach(() => {
@@ -16,20 +18,22 @@ afterEach(() => {
   process.exitCode = undefined
 })
 
-describe("isCi() / isStrict()", () => {
+describe("getIsCi() / getIsStrict()", () => {
   it("recognises CI from CI or GITHUB_ACTIONS, ignoring false-looking values", () => {
-    expect(isCi({ CI: "true" })).toBe(true)
-    expect(isCi({ GITHUB_ACTIONS: "true" })).toBe(true)
-    for (const value of ["false", "0", ""]) expect(isCi({ CI: value })).toBe(false)
-    expect(isCi({})).toBe(false)
+    expect(getIsCi({ CI: "true" })).toBe(true)
+    expect(getIsCi({ GITHUB_ACTIONS: "true" })).toBe(true)
+    for (const value of ["false", "0", ""]) expect(getIsCi({ CI: value })).toBe(false)
+    expect(getIsCi({})).toBe(false)
   })
 
   it("is strict under --strict or in CI, unless --no-strict", () => {
-    expect(isStrict([], {})).toBe(false)
-    expect(isStrict(["--strict"], {})).toBe(true)
-    expect(isStrict([], { CI: "true" })).toBe(true)
-    expect(isStrict(["--no-strict"], { CI: "true" })).toBe(false)
-    expect(isStrict(["--strict", "--no-strict"], {})).toBe(false)
+    expect(getIsStrict([], {})).toBe(false)
+    expect(getIsStrict(["--strict"], {})).toBe(true)
+    expect(getIsStrict([], { CI: "true" })).toBe(true)
+    expect(getIsStrict(["--no-strict"], { CI: "true" })).toBe(false)
+    expect(() => getIsStrict(["--strict", "--no-strict"], {})).toThrow(
+      "--strict and --no-strict contradict each other. Give one of them.",
+    )
   })
 })
 
@@ -67,7 +71,7 @@ describe("cleanUp()", () => {
   })
 })
 
-const evidence = (ids: string[]) => ({
+const getEvidence = (ids: string[]) => ({
   version: 1,
   startedAt: "2026-01-01T00:00:00.000Z",
   completedAt: "2026-01-01T00:00:01.000Z",
@@ -75,12 +79,12 @@ const evidence = (ids: string[]) => ({
   checks: Object.fromEntries(ids.map((id) => [id, { durationMs: 100 }])),
 })
 
-function fakeRun(outcomes: Record<string, "pass" | "warn" | "fail">, rationale = "r") {
+function getFakeRun(outcomes: Record<string, "pass" | "warn" | "fail">, rationale = "r") {
   return vi.fn((_config: unknown, options?: { checks: readonly string[] }) => {
     const ids = options?.checks ?? Object.keys(outcomes)
     const checks = Object.fromEntries(ids.map((id) => [id, { outcome: outcomes[id], rationale }]))
     return Promise.resolve({
-      evidence: evidence([...ids]),
+      evidence: getEvidence([...ids]),
       verdict: { passed: !ids.some((id) => outcomes[id] === "fail"), checks },
     })
   })
@@ -95,7 +99,7 @@ describe("runContract()", () => {
   const config = { checks: { Lint: {}, Tests: {}, SecuritySocket: {} } }
 
   it("runs everything, defers SecuritySocket until the rest passed, and writes the report", async () => {
-    const run = fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
     const cap = capture()
     const result = await runContract({
       runRepoContract: run as never,
@@ -128,7 +132,7 @@ describe("runContract()", () => {
 
   it("prepares what the checks expect on disk, once, before any check runs", async () => {
     const order: string[] = []
-    const run = fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
     const cap = capture()
     await runContract({
       runRepoContract: ((...args: Parameters<typeof run>) => {
@@ -150,7 +154,7 @@ describe("runContract()", () => {
   })
 
   it("skips the Socket scan, and says so, when an earlier check failed", async () => {
-    const run = fakeRun({ Lint: "fail", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "fail", Tests: "pass", SecuritySocket: "pass" })
     const cap = capture()
     await runContract({
       runRepoContract: run as never,
@@ -170,7 +174,7 @@ describe("runContract()", () => {
   })
 
   it("honours --checks and --skip, and runs a lone selection in one phase", async () => {
-    const run = fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
     const cap = capture()
     await runContract({
       runRepoContract: run as never,
@@ -187,7 +191,7 @@ describe("runContract()", () => {
   })
 
   it("passes no options when the whole contract runs and nothing is deferred", async () => {
-    const run = fakeRun({ Lint: "pass" })
+    const run = getFakeRun({ Lint: "pass" })
     await runContract({
       runRepoContract: run as never,
       config: { checks: { Lint: {} } },
@@ -204,7 +208,7 @@ describe("runContract()", () => {
     const rationale = "Not evaluated (no exception recorded; add x): y"
     const strictCap = capture()
     await runContract({
-      runRepoContract: fakeRun({ Lint: "warn" }, rationale) as never,
+      runRepoContract: getFakeRun({ Lint: "warn" }, rationale) as never,
       config: { checks: { Lint: {} } },
       cwd,
       title: "T",
@@ -218,7 +222,7 @@ describe("runContract()", () => {
     process.exitCode = undefined
     const laxCap = capture()
     await runContract({
-      runRepoContract: fakeRun({ Lint: "warn" }, rationale) as never,
+      runRepoContract: getFakeRun({ Lint: "warn" }, rationale) as never,
       config: { checks: { Lint: {} } },
       cwd,
       title: "T",
@@ -233,7 +237,7 @@ describe("runContract()", () => {
   it("appends the Markdown summary to $GITHUB_STEP_SUMMARY, and cleans up even when the run throws", async () => {
     const summary = path.join(cwd, "step-summary.md")
     await runContract({
-      runRepoContract: fakeRun({ Lint: "pass" }) as never,
+      runRepoContract: getFakeRun({ Lint: "pass" }) as never,
       config: { checks: { Lint: {} } },
       cwd,
       title: "Contract",
@@ -272,7 +276,7 @@ describe("runContract(): the scope of the run", () => {
   }
 
   it("says what the run covers, and keeps that where the checks can read it, past the cleanup", async () => {
-    const run = fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
     const cap = capture()
     await runContract({
       runRepoContract: run as never,
@@ -295,7 +299,7 @@ describe("runContract(): the scope of the run", () => {
   it("decides the scope from the command line and the environment it was given", async () => {
     const seen: unknown[] = []
     await runContract({
-      runRepoContract: fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
+      runRepoContract: getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
       config,
       cwd,
       title: "T",
@@ -321,7 +325,7 @@ describe("runContract(): the scope of the run", () => {
   it("runs everything by default and says so", async () => {
     const cap = capture()
     await runContract({
-      runRepoContract: fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
+      runRepoContract: getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
       config,
       cwd,
       title: "T",
@@ -335,7 +339,7 @@ describe("runContract(): the scope of the run", () => {
   it("keeps the scope line off stdout under --json", async () => {
     const cap = capture()
     await runContract({
-      runRepoContract: fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
+      runRepoContract: getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" }) as never,
       config,
       cwd,
       title: "T",
@@ -348,7 +352,7 @@ describe("runContract(): the scope of the run", () => {
   })
 
   it("stops before running anything when the scope flag is misused", async () => {
-    const run = fakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
+    const run = getFakeRun({ Lint: "pass", Tests: "pass", SecuritySocket: "pass" })
     await expect(
       runContract({
         runRepoContract: run as never,
@@ -364,17 +368,16 @@ describe("runContract(): the scope of the run", () => {
   })
 
   it("runs the checks with the scope handed to their policies when the run is narrowed, and untouched when it is not", async () => {
-    const seen: { policy: (ctx: object) => unknown }[] = []
+    type Checks = Record<string, Pick<CheckDefinitionConfig, "policy">>
+    const seen: Checks[] = []
     const policy = vi.fn()
     const withPolicies = {
       checks: { Lint: { policy }, Tests: { policy }, SecuritySocket: { policy } },
     }
-    const run = vi.fn(
-      async (given: { checks: Record<string, { policy: (ctx: object) => unknown }> }) => {
-        seen.push(given.checks["Lint"] as never)
-        return { evidence: evidence(["Lint", "Tests"]), verdict: { passed: true, checks: {} } }
-      },
-    )
+    const run = vi.fn(async (given: { checks: Checks }) => {
+      seen.push(given.checks)
+      return { evidence: getEvidence(["Lint", "Tests"]), verdict: { passed: true, checks: {} } }
+    })
     await runContract({
       runRepoContract: run as never,
       config: withPolicies,
@@ -385,8 +388,9 @@ describe("runContract(): the scope of the run", () => {
       out: capture().out,
       scope: (async () => narrow) as never,
     })
-    await (seen[0] as { policy: (ctx: object) => unknown }).policy({ result: 1 })
-    expect(policy).toHaveBeenCalledWith({ result: 1, scope: narrow })
+    const context = makeContext(makeResult())
+    await seen[0]?.["Lint"]?.policy(context)
+    expect(policy).toHaveBeenCalledWith({ ...context, scope: narrow })
 
     seen.length = 0
     policy.mockClear()
@@ -399,6 +403,6 @@ describe("runContract(): the scope of the run", () => {
       env: {},
       out: capture().out,
     })
-    expect(seen[0]).toBe(withPolicies.checks.Lint)
+    expect(seen[0]?.["Lint"]).toBe(withPolicies.checks.Lint)
   })
 })

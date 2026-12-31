@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Entry point for the `Suppressions` check (see checks/suppressions.ts). Finds every suppression
 // comment in the repository (scripts/suppressions-scan.mjs) and prints one JSON envelope: `{ ok:
 // true, files, suppressions }`, or `{ ok: false, error }` when the scan itself failed. The contract

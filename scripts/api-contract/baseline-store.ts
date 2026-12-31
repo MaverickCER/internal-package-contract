@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 
-const execFileAsync = promisify(execFile)
+const EXEC_FILE_ASYNC = promisify(execFile)
 
 /**
  * Adapted from repo-contract's `scripts/api-contract/baseline-store.ts`. Baselines are kept per
@@ -42,7 +44,7 @@ interface Baseline {
  * @param target - This target's name (see targets.ts).
  * @returns The repository-relative directory this target's baseline files live under.
  */
-export function baselineDir(target: string): string {
+export function getBaselineDir(target: string): string {
   return path.posix.join(".repo-contract", "api-contract", target)
 }
 
@@ -50,7 +52,7 @@ export function baselineDir(target: string): string {
  * @param content - The text to hash.
  * @returns The hex-encoded sha256 digest of `content`.
  */
-export function sha256(content: string): string {
+export function getSha256(content: string): string {
   // Line endings are not content: a Windows checkout with `core.autocrlf` rewrites a committed LF
   // baseline to CRLF, which must not read as "manually edited".
   return createHash("sha256").update(content.replace(/\r\n/g, "\n")).digest("hex")
@@ -66,7 +68,7 @@ export function sha256(content: string): string {
 function assertValidBaselineMeta(value: unknown, target: string): asserts value is BaselineMeta {
   if (typeof value !== "object" || value === null) {
     throw new Error(
-      `${baselineDir(target)}/baseline.meta.json is corrupted or was manually edited (not a JSON object). Regenerate it with the update-baseline command.`,
+      `${getBaselineDir(target)}/baseline.meta.json is corrupted or was manually edited (not a JSON object). Regenerate it with the update-baseline command.`,
     )
   }
   const meta = value as Record<string, unknown>
@@ -81,13 +83,13 @@ function assertValidBaselineMeta(value: unknown, target: string): asserts value 
   for (const field of stringFields) {
     if (typeof meta[field] !== "string") {
       throw new Error(
-        `${baselineDir(target)}/baseline.meta.json is corrupted or was manually edited ("${field}" must be a string). Regenerate it with the update-baseline command.`,
+        `${getBaselineDir(target)}/baseline.meta.json is corrupted or was manually edited ("${field}" must be a string). Regenerate it with the update-baseline command.`,
       )
     }
   }
   if (typeof meta["apiJsonSchemaVersion"] !== "number") {
     throw new Error(
-      `${baselineDir(target)}/baseline.meta.json is corrupted or was manually edited ("apiJsonSchemaVersion" must be a number). Regenerate it with the update-baseline command.`,
+      `${getBaselineDir(target)}/baseline.meta.json is corrupted or was manually edited ("apiJsonSchemaVersion" must be a number). Regenerate it with the update-baseline command.`,
     )
   }
 }
@@ -132,11 +134,11 @@ export async function readPackageJson(root: string): Promise<{ name: string; ver
  */
 async function assertInsideGitWorkTree(root: string): Promise<void> {
   try {
-    await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root })
+    await EXEC_FILE_ASYNC("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root })
   } catch (error) {
     throw new Error(
       `"${root}" is not inside a git working tree: the committed baseline can only be read from git, ` +
-        "and this check refuses to fall back to an untrusted working-tree copy.",
+        "and this check refuses to fall back to an untrusted working-tree copy. Run the check inside the repository's git working tree.",
       { cause: error },
     )
   }
@@ -154,11 +156,35 @@ export async function readFileAtHead(
   root: string,
   relativePath: string,
 ): Promise<string | undefined> {
-  const shown = await execFileAsync("git", ["show", `HEAD:${relativePath}`], {
+  const shown = await EXEC_FILE_ASYNC("git", ["show", `HEAD:${relativePath}`], {
     cwd: root,
-    maxBuffer: 1024 * 1024 * 64,
+    maxBuffer: Infinity,
   }).catch(() => undefined)
   return shown?.stdout
+}
+
+/**
+ * The committed baseline of each target, in the shape `getBaselinesEditedWithoutRelease` (scripts/baseline-guard.mjs)
+ * compares against the merge base.
+ * @param root - Absolute path to the consumer's project root.
+ * @param targets - The targets whose baselines are read (see targets.ts).
+ * @returns For each target: its `baseline.api.json` and `baseline.meta.json` paths relative to `root`, and the
+ * `baseline.api.json` text at `HEAD` (`undefined` when none is committed).
+ */
+export async function getBaselinesAtHead(
+  root: string,
+  targets: readonly { readonly name: string }[],
+): Promise<{ path: string; versionFile: string; current: string | undefined }[]> {
+  return Promise.all(
+    targets.map(async (target) => {
+      const file = path.posix.join(getBaselineDir(target.name), "baseline.api.json")
+      return {
+        path: file,
+        versionFile: path.posix.join(getBaselineDir(target.name), "baseline.meta.json"),
+        current: await readFileAtHead(root, file),
+      }
+    }),
+  )
 }
 
 /**
@@ -173,7 +199,7 @@ export async function readFileAtHead(
 export async function readBaseline(root: string, target: string): Promise<Baseline | undefined> {
   await assertInsideGitWorkTree(root)
 
-  const dir = baselineDir(target)
+  const dir = getBaselineDir(target)
   const metaText = await readFileAtHead(root, path.posix.join(dir, "baseline.meta.json"))
   if (metaText === undefined) return undefined
 
@@ -190,16 +216,16 @@ export async function readBaseline(root: string, target: string): Promise<Baseli
   const dtsText = await readFileAtHead(root, path.posix.join(dir, "baseline.d.ts"))
   if (apiJsonText === undefined || dtsText === undefined) {
     throw new Error(
-      `${dir}/baseline.meta.json exists at HEAD but baseline.api.json/baseline.d.ts do not: the committed baseline is incomplete.`,
+      `${dir}/baseline.meta.json exists at HEAD but baseline.api.json/baseline.d.ts do not: the committed baseline is incomplete. Run \`internal-package-contract update-baseline\` and commit all three files.`,
     )
   }
 
-  if (sha256(apiJsonText) !== meta.apiJsonHash) {
+  if (getSha256(apiJsonText) !== meta.apiJsonHash) {
     throw new Error(
       `${dir}/baseline.api.json's content does not match the hash recorded in baseline.meta.json: the committed baseline is corrupted or was manually edited. Regenerate it with the update-baseline command.`,
     )
   }
-  if (sha256(dtsText) !== meta.dtsHash) {
+  if (getSha256(dtsText) !== meta.dtsHash) {
     throw new Error(
       `${dir}/baseline.d.ts's content does not match the hash recorded in baseline.meta.json: the committed baseline is corrupted or was manually edited. Regenerate it with the update-baseline command.`,
     )
@@ -248,12 +274,12 @@ export async function writeBaselineFiles(
     packageVersion: input.packageVersion,
     apiExtractorVersion: input.apiExtractorVersion,
     apiJsonSchemaVersion: input.apiJsonSchemaVersion,
-    apiJsonHash: sha256(input.apiJsonText),
-    dtsHash: sha256(input.dtsText),
+    apiJsonHash: getSha256(input.apiJsonText),
+    dtsHash: getSha256(input.dtsText),
     generatedAt: new Date().toISOString(),
   }
 
-  const dir = path.join(root, baselineDir(target))
+  const dir = path.join(root, getBaselineDir(target))
   await mkdir(dir, { recursive: true })
   await writeFileAtomic(path.join(dir, "baseline.api.json"), input.apiJsonText)
   await writeFileAtomic(path.join(dir, "baseline.d.ts"), input.dtsText)

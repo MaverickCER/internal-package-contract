@@ -1,0 +1,20 @@
+{
+  "exceptions": [
+    {
+      "id": "suppression:eslint:no-console:src/a.ts:abc123",
+      "version": 2,
+      "justification": "A CLI prints.",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "domain": "eslint",
+      "rule": "no-console",
+      "file": "src/a.ts",
+      "anchor": "abc123"
+    }
+  ]
+}

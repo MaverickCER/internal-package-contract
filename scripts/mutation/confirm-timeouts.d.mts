@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export interface Mutant {
   status?: string
   mutatorName?: string
@@ -10,13 +12,13 @@ export interface Report {
 }
 export const MAXIMUM_CONFIRMED: number
 export const REASON: string
-export function timedOut(report: Report): { file: string; mutant: Mutant }[]
-export function same(mutant: Mutant, other: Mutant): boolean
+export function getTimedOut(report: Report): { file: string; mutant: Mutant }[]
+export function getSame(mutant: Mutant, other: Mutant): boolean
 export function confirmTimeouts(
   report: Report,
   rerun: (file: string, from: number, to: number) => Report | undefined,
 ): { confirmed: number; caught: number }
-export function strykerRerun(
+export function getStrykerRerun(
   cwd: string,
   common: string[],
   evidence: string,

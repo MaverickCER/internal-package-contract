@@ -4,7 +4,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { diagnose, renderReport, run } from "../scripts/doctor/run.mjs"
 
-const packageRoot = path.resolve(import.meta.dirname, "..")
+const PACKAGE_ROOT = path.resolve(import.meta.dirname, "..")
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-doctor-"))
@@ -15,21 +15,23 @@ const write = (rel: string, text: string): void => {
   writeFileSync(path.join(dir, rel), text)
 }
 type GitHook = (args: string[]) => string | undefined
-const git =
+const getGit =
   (value?: string): GitHook =>
   () =>
     value
-const find = async (id: string, hook: GitHook = git()) =>
-  (await diagnose({ cwd: dir, packageRoot, git: hook })).find((item) => item.id === id)
+const find = async (id: string, hook: GitHook = getGit()) =>
+  (await diagnose({ cwd: dir, packageRoot: PACKAGE_ROOT, git: hook })).find(
+    (item) => item.id === id,
+  )
 
 describe("diagnose: a directory that is not a package", () => {
   it("says to start one, and checks nothing else", async () => {
-    const items = await diagnose({ cwd: dir, packageRoot, git: git() })
+    const items = await diagnose({ cwd: dir, packageRoot: PACKAGE_ROOT, git: getGit() })
     expect(items).toHaveLength(1)
     expect(items[0]?.id).toBe("package")
     expect(items[0]?.fix).toContain("init --name <package>")
     write("package.json", "{ nope")
-    expect(await diagnose({ cwd: dir, packageRoot, git: git() })).toHaveLength(1)
+    expect(await diagnose({ cwd: dir, packageRoot: PACKAGE_ROOT, git: getGit() })).toHaveLength(1)
   })
 })
 
@@ -47,19 +49,20 @@ describe("diagnose: a package that has not adopted the standard", () => {
       "Run `npm install` so the lockfile pins a commit, then `internal-package-contract init` (it writes only what is missing).",
     )
     expect(workflows?.what).toBe(
-      "Missing workflows: release.yml (publishes the package), scorecard.yml (publishes the OpenSSF Scorecard result), sync-internal-package-contract.yml (keeps the pin current).",
+      "Missing workflows: release.yml (publishes the package), scorecard.yml (publishes the OpenSSF Scorecard result), dependency-advisories.yml (runs SecurityDeps every day, so no time frame passes between pull requests), sync-internal-package-contract.yml (keeps the pin current).",
     )
   })
   it("does not look at managed files before there is a dependency to compare them to", async () => {
     expect(await find("managed")).toBeUndefined()
   })
   it("asks for the hooks unless git is using this package's", async () => {
-    expect((await find("hooks", git(undefined)))?.state).toBe("todo")
-    expect((await find("hooks", git("")))?.state).toBe("todo")
-    expect((await find("hooks", git("/x/hooks")))?.state).toBe("todo")
-    expect((await find("hooks", git("node_modules/internal-package-contract/hooks")))?.state).toBe(
-      "ok",
-    )
+    expect((await find("hooks", getGit(undefined)))?.state).toBe("todo")
+    expect((await find("hooks", getGit("")))?.state).toBe("todo")
+    expect((await find("hooks", getGit("/x/hooks")))?.state).toBe("todo")
+    expect(
+      (await find("hooks", getGit("node_modules/@maverickcer/internal-package-contract/hooks")))
+        ?.state,
+    ).toBe("ok")
   })
   it("asks for a landing page when there is no docs/site.json", async () => {
     const site = await find("site")
@@ -122,16 +125,22 @@ describe("diagnose: a package that has adopted the standard", () => {
       JSON.stringify({
         name: "w",
         devDependencies: {
-          "internal-package-contract": "github:MaverickCER/internal-package-contract#v0.12.0",
+          "@maverickcer/internal-package-contract":
+            "github:MaverickCER/internal-package-contract#v0.12.0",
         },
         scripts: { contract: "internal-package-contract" },
       }),
     )
-    for (const file of ["release.yml", "scorecard.yml", "sync-internal-package-contract.yml"]) {
+    for (const file of [
+      "release.yml",
+      "scorecard.yml",
+      "dependency-advisories.yml",
+      "sync-internal-package-contract.yml",
+    ]) {
       write(`.github/workflows/${file}`, "x\n")
     }
     expect((await find("dependency"))?.what).toBe(
-      "internal-package-contract is pinned: github:MaverickCER/internal-package-contract#v0.12.0.",
+      "@maverickcer/internal-package-contract is pinned: github:MaverickCER/internal-package-contract#v0.12.0.",
     )
     expect((await find("script"))?.state).toBe("ok")
     expect((await find("workflows"))?.state).toBe("ok")
@@ -141,7 +150,7 @@ describe("diagnose: a package that has adopted the standard", () => {
       "package.json",
       JSON.stringify({
         name: "w",
-        devDependencies: { "internal-package-contract": "github:O/r#v1.0.0" },
+        devDependencies: { "@maverickcer/internal-package-contract": "github:O/r#v1.0.0" },
         "internal-package-contract": { copies: ["releasing"] },
       }),
     )
@@ -179,14 +188,22 @@ describe("renderReport / run", () => {
   it("exits 1 while there is something to run, and 0 when only manual steps remain", async () => {
     write("package.json", "{}")
     const out: string[] = []
-    const io = { out: (t: string) => out.push(t), err: () => undefined }
-    expect(await run([], dir, packageRoot, io)).toBe(1)
+    const io = { writeOut: (t: string) => out.push(t), writeError: () => undefined }
+    expect(await run({ argv: [], cwd: dir, packageRoot: PACKAGE_ROOT, io })).toBe(1)
     expect(out.join("")).toContain("[TODO  ]")
   })
   it("rejects an argument", async () => {
     const err: string[] = []
     expect(
-      await run(["--x"], dir, packageRoot, { out: () => undefined, err: (t) => err.push(t) }),
+      await run({
+        argv: ["--x"],
+        cwd: dir,
+        packageRoot: PACKAGE_ROOT,
+        io: {
+          writeOut: () => undefined,
+          writeError: (t) => err.push(t),
+        },
+      }),
     ).toBe(2)
     expect(err.join("")).toBe(
       "[doctor] unknown argument: --x\nUsage: internal-package-contract doctor\n",
@@ -196,8 +213,8 @@ describe("renderReport / run", () => {
 
 describe("diagnose: a symlinked install and a linked worktree", () => {
   const link = (target: string): void => {
-    mkdirSync(path.join(dir, "node_modules"), { recursive: true })
-    symlinkSync(target, path.join(dir, "node_modules", "internal-package-contract"))
+    mkdirSync(path.join(dir, "node_modules", "@maverickcer"), { recursive: true })
+    symlinkSync(target, path.join(dir, "node_modules", "@maverickcer", "internal-package-contract"))
   }
   beforeEach(() => write("package.json", JSON.stringify({ name: "w" })))
   it("says to install a copy when the standard is installed as a symlink", async () => {
@@ -208,30 +225,32 @@ describe("diagnose: a symlinked install and a linked worktree", () => {
     expect(item?.state).toBe("todo")
     expect(item?.what).toContain("installed as a symlink")
     expect(item?.fix).toBe(
-      "Install a copy instead: `npm install --install-links --save-dev file:<path to internal-package-contract>`.",
+      "Install a copy instead: `npm install --install-links --save-dev file:<path to @maverickcer/internal-package-contract>`.",
     )
   })
   it("says nothing about a copy, or an install that is not there", async () => {
     expect(await find("install")).toBeUndefined()
-    mkdirSync(path.join(dir, "node_modules", "internal-package-contract"), { recursive: true })
+    mkdirSync(path.join(dir, "node_modules", "@maverickcer", "internal-package-contract"), {
+      recursive: true,
+    })
     expect(await find("install")).toBeUndefined()
   })
   it("flags a linked worktree, where the git directory differs from the common one", async () => {
-    const hook = (args: string[]) =>
+    const getHook = (args: string[]) =>
       args.includes("--git-dir")
         ? "/repo/.git/worktrees/w"
         : args.includes("--git-common-dir")
           ? "/repo/.git"
           : undefined
-    const item = await find("worktree", hook)
+    const item = await find("worktree", getHook)
     expect(item?.state).toBe("todo")
     expect(item?.fix).toContain("git push origin <branch>:<branch>")
   })
   it("does not flag the main checkout, or a directory git cannot describe", async () => {
-    const same = (args: string[]) => (args[0] === "rev-parse" ? "/repo/.git" : undefined)
-    expect(await find("worktree", same)).toBeUndefined()
-    expect(await find("worktree", git(undefined))).toBeUndefined()
-    const half = (args: string[]) => (args.includes("--git-dir") ? "/repo/.git" : undefined)
-    expect(await find("worktree", half)).toBeUndefined()
+    const getSame = (args: string[]) => (args[0] === "rev-parse" ? "/repo/.git" : undefined)
+    expect(await find("worktree", getSame)).toBeUndefined()
+    expect(await find("worktree", getGit(undefined))).toBeUndefined()
+    const getHalf = (args: string[]) => (args.includes("--git-dir") ? "/repo/.git" : undefined)
+    expect(await find("worktree", getHalf)).toBeUndefined()
   })
 })

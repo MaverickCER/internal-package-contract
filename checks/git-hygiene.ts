@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `GitHygiene`: the repository is publishable. Nothing tracked that must not be, nothing imported
  * that is not tracked, and a `package.json` that scopes what ships.
@@ -22,7 +24,8 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { abnormalTermination, packageRoot } from "./shared.js"
+import { STRYKER_SANDBOX } from "../scripts/stryker-sandbox.mjs"
+import { describeAbnormalTermination, PACKAGE_ROOT } from "./shared.js"
 
 interface GitHygieneEvidence {
   readonly isRepo: boolean
@@ -52,7 +55,7 @@ const MUST_IGNORE_TRACKED = [
   /^build\//,
   /^coverage\//,
   /^reports\//,
-  /^\.stryker-tmp\//,
+  STRYKER_SANDBOX,
   /\.log$/,
   /\.tgz$/,
 ]
@@ -60,7 +63,7 @@ const MUST_IGNORE_TRACKED = [
 /** Substrings a `.gitignore` must contain to be considered complete. */
 const GITIGNORE_ESSENTIALS = ["node_modules", "dist", "coverage", ".stryker-tmp", "reports"]
 
-const scriptPath = path.join(packageRoot, "scripts", "git-hygiene.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "git-hygiene.mjs")
 
 /** Issues that block a publish outright: something that must never be committed, or a `package.json` gap an unscoped publish would ship as-is. */
 function collectBlockingIssues(ev: GitHygieneEvidence): string[] {
@@ -73,9 +76,7 @@ function collectBlockingIssues(ev: GitHygieneEvidence): string[] {
   const badTracked = ev.tracked.filter((f) => MUST_IGNORE_TRACKED.some((re) => re.test(f)))
   if (badTracked.length > 0) {
     blocking.push(
-      `${String(badTracked.length)} tracked file(s) that must not be committed: ${badTracked
-        .slice(0, 10)
-        .join(", ")}${badTracked.length > 10 ? " …" : ""}`,
+      `${String(badTracked.length)} tracked file(s) that must not be committed: ${badTracked.join(", ")}`,
     )
   }
 
@@ -86,9 +87,8 @@ function collectBlockingIssues(ev: GitHygieneEvidence): string[] {
   if (ev.untrackedTargets.length > 0) {
     blocking.push(
       `${String(ev.untrackedTargets.length)} import(s) that resolve only to a file git does not track, so a clean checkout (CI, a consumer) will not have it; add the file, or fix the .gitignore pattern that hides it: ${ev.untrackedTargets
-        .slice(0, 10)
         .map(({ file, specifier, target }) => `${file} imports ${specifier} (${target})`)
-        .join("; ")}${ev.untrackedTargets.length > 10 ? " …" : ""}`,
+        .join("; ")}`,
     )
   }
 
@@ -122,11 +122,11 @@ function collectWarnings(ev: GitHygieneEvidence): string[] {
   return warnings
 }
 
-export const gitHygiene: CheckDefinitionConfig = {
-  run: ["node", scriptPath],
+export const GIT_HYGIENE_CHECK: CheckDefinitionConfig = {
+  run: ["node", SCRIPT_PATH],
   output: { format: "json" },
   policy: ({ result }): PolicyResult => {
-    const terminated = abnormalTermination(result, "git-hygiene")
+    const terminated = describeAbnormalTermination(result, "git-hygiene")
     if (terminated) return { outcome: "fail", rationale: terminated }
 
     if (
@@ -136,7 +136,8 @@ export const gitHygiene: CheckDefinitionConfig = {
     ) {
       return {
         outcome: "fail",
-        rationale: "Git hygiene: evidence gatherer produced no readable JSON.",
+        rationale:
+          "Git hygiene: evidence gatherer produced no readable JSON. Run `git status` to check the repository, then run the check again.",
       }
     }
     const ev = result.output.value as GitHygieneEvidence
@@ -152,7 +153,7 @@ export const gitHygiene: CheckDefinitionConfig = {
       return {
         outcome: "fail",
         rationale: [
-          "Git hygiene: blocking issue(s):",
+          "Git hygiene: blocking issue(s). Fix each one:",
           ...blocking.map((b) => `- ${b}`),
           ...(warnings.length > 0
             ? ["", "Also (non-blocking):", ...warnings.map((w) => `- ${w}`)]
@@ -165,10 +166,10 @@ export const gitHygiene: CheckDefinitionConfig = {
       return {
         outcome: "warn",
         rationale: [
-          "Git hygiene: no blocking issues; non-blocking suggestions:",
+          "Git hygiene: no blocking issues; non-blocking suggestions. Fix them when the repository allows:",
           ...warnings.map((w) => `- ${w}`),
           "",
-          "`internal-package-contract init` scaffolds the missing repo files.",
+          "Run `internal-package-contract init` to scaffold the missing repo files.",
         ].join("\n"),
       }
     }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What this repository's workflows and scripts read from the environment, written down once. None of it is required:
 // every variable has a default, a missing credential is a warning, and a missing setting takes its default.
 // `internal-package-contract env` reads this file (it never runs it) and writes docs/ENVIRONMENT.md.
@@ -6,24 +8,25 @@ import { createEnv, documentEnv } from "../reexports/env-cap/index.ts"
 // Anything is accepted: none of these is required, and a missing one is not an error.
 const accept = (): true => true
 
-const ciSecrets = {
+const CI_SECRETS = {
   PIN_SYNC_TOKEN: { default: "", validator: accept },
   SOCKET_SECURITY_API_KEY: { default: "", validator: accept },
 }
 
-const toolSettings = {
+const TOOL_SETTINGS = {
   IPC_RELEASE: { default: "", validator: accept },
   IPC_LOGS: { default: "failing", validator: accept },
   CODE_SCANNING_MAX_PAGES: { default: "20", validator: accept },
   SOCKET_SCORE_RETRY_WAIT_MS: { default: "5000", validator: accept },
   CHROME_PATH: { default: "", validator: accept },
   PUPPETEER_EXECUTABLE_PATH: { default: "", validator: accept },
+  IPC_CHROME_FETCH: { default: "1", validator: accept },
 }
 
-export const ciSecretsEnv = createEnv(ciSecrets, { name: "ci-secrets" })
-export const toolSettingsEnv = createEnv(toolSettings, { name: "tool-settings" })
+export const CI_SECRETS_ENV = createEnv(CI_SECRETS, { name: "ci-secrets" })
+export const TOOL_SETTINGS_ENV = createEnv(TOOL_SETTINGS, { name: "tool-settings" })
 
-documentEnv(ciSecrets, {
+documentEnv(CI_SECRETS, {
   category: "CI secrets",
   variables: {
     PIN_SYNC_TOKEN: {
@@ -43,7 +46,7 @@ documentEnv(ciSecrets, {
   },
 })
 
-documentEnv(toolSettings, {
+documentEnv(TOOL_SETTINGS, {
   category: "Tool settings",
   variables: {
     IPC_RELEASE: {
@@ -68,6 +71,10 @@ documentEnv(toolSettings, {
     PUPPETEER_EXECUTABLE_PATH: {
       description:
         "A Chrome or Chromium to use for the accessibility scan, under the name Puppeteer uses. It wins over CHROME_PATH.",
+    },
+    IPC_CHROME_FETCH: {
+      description:
+        "0 stops the accessibility scan fetching the pinned Chrome for Testing build when no Chrome is found; it then degrades as Accessibility:no-chrome.",
     },
   },
 })

@@ -6,7 +6,7 @@
 // by the standard, and docs/ENVIRONMENT.md includes it. Write here only what is particular to this package, so no
 // fact has two copies that can disagree. For example:
 //
-//   import { createEnv, documentEnv } from "internal-package-contract/env-cap"
+//   import { createEnv, documentEnv } from "@maverickcer/internal-package-contract/env-cap"
 //
 //   const settings = { MY_SERVICE_TOKEN: { default: "", validator: (value: string) => value.length > 0 } }
 //   export const settingsEnv = createEnv(settings, { name: "settings" })

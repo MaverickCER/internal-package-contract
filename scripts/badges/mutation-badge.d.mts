@@ -1,7 +1,9 @@
-export function mutationScore(report: {
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
+export function getMutationScore(report: {
   files?: Record<string, { mutants?: { status: string }[] }>
 }): number | undefined
-export function mutationBadge(percent: number): {
+export function getMutationBadge(percent: number): {
   schemaVersion: 1
   label: string
   message: string
@@ -10,9 +12,9 @@ export function mutationBadge(percent: number): {
 export function run(
   argv: readonly string[],
   cwd: string,
-  io: { out: (text: string) => void; err: (text: string) => void },
+  io: { writeOut: (text: string) => void; writeError: (text: string) => void },
 ): number
-export function mutationDetails(
+export function getMutationDetails(
   report: { files?: Record<string, { mutants?: { status: string }[] }> },
   percent: number,
 ): {
@@ -22,4 +24,4 @@ export function mutationDetails(
   applicable: number
   byStatus: Record<string, number>
 }
-export function detailsPathOf(badge: string): string
+export function getDetailsPathOf(badge: string): string

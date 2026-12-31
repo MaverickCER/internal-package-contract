@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { coderabbitai } from "../../../checks/coderabbitai.js"
+import { createCodeRabbitCheck } from "../../../checks/coderabbitai.js"
 import { makeContext, makeJsonParseFailure, makeJsonResult, makeResult } from "../../support.js"
 
 let cwd: string
@@ -16,9 +16,10 @@ afterEach(() => {
 })
 
 const REGISTRY = ".repo-contract/exceptions/coderabbit.json"
-const run = (evidence: unknown) => coderabbitai().policy(makeContext(makeJsonResult(evidence)))
+const run = (evidence: unknown) =>
+  createCodeRabbitCheck().policy(makeContext(makeJsonResult(evidence)))
 
-describe("coderabbitai().policy", () => {
+describe("createCodeRabbitCheck().policy", () => {
   it("records a CI run as a degradation naming the environment record that would accept it", async () => {
     const result = await run({
       status: "not-applicable",
@@ -50,7 +51,11 @@ describe("coderabbitai().policy", () => {
       registryPath: REGISTRY,
       existingRecordCount: 0,
     })
-    expect(failed).toEqual({ outcome: "warn", rationale: "CodeRabbit review failed: boom" })
+    expect(failed).toEqual({
+      outcome: "warn",
+      rationale:
+        "CodeRabbit review failed: boom Run the CodeRabbit CLI by hand to see the same error.",
+    })
     const clean = await run({
       status: "reviewed",
       registryPath: REGISTRY,
@@ -66,20 +71,20 @@ describe("coderabbitai().policy", () => {
   })
 
   it("fails when the script never ran or its output was not JSON", async () => {
-    const spawnFailed = await coderabbitai().policy(
+    const spawnFailed = await createCodeRabbitCheck().policy(
       makeContext(
         makeResult({ status: "spawn_error", spawnError: "not found", spawnErrorCode: "ENOENT" }),
       ),
     )
     expect(spawnFailed.outcome).toBe("fail")
     expect(spawnFailed.rationale).toContain("tsx could not be spawned (ENOENT): not found")
-    const unparsed = await coderabbitai().policy(
+    const unparsed = await createCodeRabbitCheck().policy(
       makeContext(makeJsonParseFailure("bad", { stdout: "text" })),
     )
     expect(unparsed).toEqual({
       outcome: "fail",
       rationale:
-        "CodeRabbit: scripts/coderabbitai/review.ts output could not be parsed as JSON. bad\ntext",
+        "CodeRabbit: scripts/coderabbitai/review.ts output could not be parsed as JSON. bad Run `npx tsx scripts/coderabbitai/review.ts` by hand to see its output. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\ntext",
     })
   })
 })

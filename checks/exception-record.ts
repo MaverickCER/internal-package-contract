@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The record validator every `.repo-contract/exceptions/*.json` registry shares. Also the
  * security-family fields and verdict helpers the registry-backed checks build on. repo-contract
@@ -102,7 +104,7 @@ export interface ExceptionV2Fields {
 }
 
 /** Every v2 field blank: what a newly scaffolded stub starts with. */
-export function emptyV2Fields(): ExceptionV2Fields {
+export function createEmptyV2Fields(): ExceptionV2Fields {
   return {
     ruleBroken: "",
     attempted: "",
@@ -125,7 +127,7 @@ export interface VersionedExceptionRecord {
 }
 
 /** Whether `record` is a legacy `version: 1` record. */
-export function isLegacyRecord(record: { readonly version: 1 | 2 }): boolean {
+export function getIsLegacyRecord(record: { readonly version: 1 | 2 }): boolean {
   return record.version === 1
 }
 
@@ -137,7 +139,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
  * @param now - The clock to compare against.
  * @returns `true` only for a valid date strictly before today's date.
  */
-export function isExpired(expires: string, now: Date = new Date()): boolean {
+export function getIsExpired(expires: string, now: Date = new Date()): boolean {
   // An empty string is not a date either, so it is never expired.
   if (!ISO_DATE.test(expires)) return false
   return expires < now.toISOString().slice(0, 10)
@@ -152,13 +154,17 @@ function validateV2Fields(
   let ok = true
   for (const key of EXCEPTION_V2_FIELD_KEYS) {
     if (typeof entry[key] !== "string") {
-      errors.push(`${at}.${key} must be a string (a version 2 record carries it).`)
+      errors.push(
+        `${at}.${key} must be a string (a version 2 record carries it). Set it to a string.`,
+      )
       ok = false
     }
   }
   const expires = entry["expires"]
   if (typeof expires !== "string" || (expires !== "" && !ISO_DATE.test(expires))) {
-    errors.push(`${at}.expires must be "" or a YYYY-MM-DD date (got ${JSON.stringify(expires)}).`)
+    errors.push(
+      `${at}.expires must be "" or a YYYY-MM-DD date (got ${JSON.stringify(expires)}). Set it to one of those.`,
+    )
     ok = false
   }
   if (!ok) return undefined
@@ -167,7 +173,7 @@ function validateV2Fields(
   ) as unknown as ExceptionV2Fields
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function getIsPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
@@ -177,8 +183,8 @@ function validateOneExceptionRecord<TRecord extends { readonly id: string }>(
   schema: ExceptionRegistrySchema<TRecord>,
   errors: string[],
 ): TRecord | undefined {
-  if (!isPlainObject(entry)) {
-    errors.push(`exceptions[${String(index)}] must be an object.`)
+  if (!getIsPlainObject(entry)) {
+    errors.push(`exceptions[${String(index)}] must be an object. Replace it with an object.`)
     return undefined
   }
 
@@ -187,7 +193,7 @@ function validateOneExceptionRecord<TRecord extends { readonly id: string }>(
   const unknownKeys = Object.keys(entry).filter((key) => !allowedKeys.has(key))
   if (unknownKeys.length > 0) {
     errors.push(
-      `exceptions[${String(index)}] has unrecognized field(s) ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}; only ${[...allowedKeys].map((key) => JSON.stringify(key)).join(", ")} are permitted.`,
+      `exceptions[${String(index)}] has unrecognized field(s) ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}; only ${[...allowedKeys].map((key) => JSON.stringify(key)).join(", ")} are permitted. Remove the other fields.`,
     )
   }
 
@@ -197,20 +203,20 @@ function validateOneExceptionRecord<TRecord extends { readonly id: string }>(
     typeof id === "string" && id.startsWith(schema.namespace) && id.length > schema.namespace.length
   if (!idValid) {
     errors.push(
-      `exceptions[${String(index)}].id must be a non-empty string beginning with ${JSON.stringify(schema.namespace)} (got ${JSON.stringify(id)}).`,
+      `exceptions[${String(index)}].id must be a non-empty string beginning with ${JSON.stringify(schema.namespace)} (got ${JSON.stringify(id)}). Set it to one that does.`,
     )
   }
 
   const versionValid = version === 1 || version === 2
   if (!versionValid) {
     errors.push(
-      `exceptions[${String(index)}].version must be the number 2 (or the legacy 1) (got ${JSON.stringify(version)}).`,
+      `exceptions[${String(index)}].version must be the number 2 (or the legacy 1) (got ${JSON.stringify(version)}). Set it to 2.`,
     )
   }
 
   const justificationValid = typeof justification === "string"
   if (!justificationValid) {
-    errors.push(`exceptions[${String(index)}].justification must be a string.`)
+    errors.push(`exceptions[${String(index)}].justification must be a string. Write one.`)
   }
 
   if (!idValid || !versionValid || !justificationValid || unknownKeys.length > 0) {
@@ -259,7 +265,7 @@ export function validateExceptionRegistry<TRecord extends { readonly id: string 
     const firstIndex = seenIds.get(record.id)
     if (firstIndex !== undefined) {
       errors.push(
-        `exceptions[${String(index)}] reuses the id ${JSON.stringify(record.id)} already held by exceptions[${String(firstIndex)}].`,
+        `exceptions[${String(index)}] reuses the id ${JSON.stringify(record.id)} already held by exceptions[${String(firstIndex)}]. Give it its own id.`,
       )
       continue
     }
@@ -386,9 +392,9 @@ export function validateSecurityExceptionFields(
   const { alternatives, remediation, method, exceptionType } = raw
 
   const alternativesValid = typeof alternatives === "string"
-  if (!alternativesValid) errors.push(`${at}.alternatives must be a string.`)
+  if (!alternativesValid) errors.push(`${at}.alternatives must be a string. Write one.`)
   const remediationValid = typeof remediation === "string"
-  if (!remediationValid) errors.push(`${at}.remediation must be a string.`)
+  if (!remediationValid) errors.push(`${at}.remediation must be a string. Write one.`)
 
   // Stryker disable ConditionalExpression: `typeof method === "string"` guarding
   // `.includes(method)` is an equivalent mutant when forced to `true`. `Array.includes` on a
@@ -400,7 +406,7 @@ export function validateSecurityExceptionFields(
   // Stryker restore ConditionalExpression
   if (!methodValid) {
     errors.push(
-      `${at}.method must be "" or one of ${EXCEPTION_METHODS.map((m) => JSON.stringify(m)).join(", ")} (got ${JSON.stringify(method)}).`,
+      `${at}.method must be "" or one of ${EXCEPTION_METHODS.map((m) => JSON.stringify(m)).join(", ")} (got ${JSON.stringify(method)}). Set it to one of those.`,
     )
   }
 
@@ -415,7 +421,7 @@ export function validateSecurityExceptionFields(
   // Stryker restore ConditionalExpression
   if (!exceptionTypeValid) {
     errors.push(
-      `${at}.exceptionType must be "" or one of ${allowedExceptionTypes.map((t) => JSON.stringify(t)).join(", ")} (got ${JSON.stringify(exceptionType)}).`,
+      `${at}.exceptionType must be "" or one of ${allowedExceptionTypes.map((t) => JSON.stringify(t)).join(", ")} (got ${JSON.stringify(exceptionType)}). Set it to one of those.`,
     )
   }
 
@@ -429,7 +435,7 @@ export function validateSecurityExceptionFields(
     method !== "mechanical-reverification"
   ) {
     errors.push(
-      `${at}: exceptionType "validated-false-positive" requires method "mechanical-reverification" (a false-positive claim rests on a re-run, not opinion); got method ${JSON.stringify(method)}.`,
+      `${at}: exceptionType "validated-false-positive" requires method "mechanical-reverification" (a false-positive claim rests on a re-run, not opinion); got method ${JSON.stringify(method)}. Set the method to "mechanical-reverification".`,
     )
     return undefined
   }
@@ -443,13 +449,13 @@ export function validateSecurityExceptionFields(
 }
 
 /** `value` is a non-empty string: pushes a `"<at> must be a non-empty string."` message onto `errors` otherwise. Shared identity-field validator every registry schema with a required string key (`package`, `type`, `range`, ...) uses. */
-export function isValidNonEmptyStringField(
+export function getIsValidNonEmptyStringField(
   value: unknown,
   at: string,
   errors: string[],
 ): value is string {
   const valid = typeof value === "string" && value.length > 0
-  if (!valid) errors.push(`${at} must be a non-empty string.`)
+  if (!valid) errors.push(`${at} must be a non-empty string. Write one.`)
   return valid
 }
 
@@ -460,7 +466,7 @@ export function isValidNonEmptyStringField(
  * structured {@link EXCEPTION_V2_FIELD_KEYS}. For those it answers {@link LEGACY_FIELD_VALUE}, so
  * the record stays valid until it is migrated. A `version: 2` record must have written them.
  */
-export function recordFieldValue<TRecord>(record: TRecord, requirement: string): string {
+export function getRecordFieldValue<TRecord>(record: TRecord, requirement: string): string {
   const flat = record as unknown as Record<string, unknown>
   const value = flat[requirement]
   if (typeof value === "string") return value
@@ -471,8 +477,33 @@ export function recordFieldValue<TRecord>(record: TRecord, requirement: string):
 /** What a legacy record reports for a structured field it never had (non-empty, so a v1 record still satisfies a v2 requirement). */
 export const LEGACY_FIELD_VALUE = "(legacy version 1 record)"
 
+/** How many hex characters of the digest an id kept before ids carried all 64. */
+export const LEGACY_HASH_LENGTH = 12
+
+/**
+ * Whether `id` is a record id from before ids carried the full digest: the id `derived` gives, with its last part cut
+ * to the first `LEGACY_HASH_LENGTH` hex characters. Such an id is accepted and rewritten to `derived` the next time
+ * the registry is written ("accept-and-rewrite"). A 12-hex id that is not that prefix matches nothing. A 12-hex
+ * prefix is 48 bits: a different suppression whose digest starts with the same 12 characters would take the record
+ * over. Finding one takes about 2^48 hashes against a record that has not been rewritten yet, and each record is
+ * rewritten on the first run that sees it.
+ * @param id - the id a record carries.
+ * @param derived - the full id computed from the record's own fields.
+ * @returns true for the legacy form of `derived`.
+ */
+export function getIsLegacyIdOf(id: string, derived: string): boolean {
+  const cut = derived.lastIndexOf(":") + 1
+  const hash = id.slice(cut)
+  return (
+    id.length === cut + LEGACY_HASH_LENGTH &&
+    id.slice(0, cut) === derived.slice(0, cut) &&
+    /^[0-9a-f]+$/u.test(hash) &&
+    derived.slice(cut).startsWith(hash)
+  )
+}
+
 /** Widens typed records to the flat shape `writeExceptionRegistry` (`repo-contract/helpers`) accepts: TypeScript will not infer the implicit index signature through an `interface`. */
-function asFlatExceptionRecords<TRecord extends { readonly id: string }>(
+function getAsFlatExceptionRecords<TRecord extends { readonly id: string }>(
   records: readonly TRecord[],
 ): readonly (Record<string, unknown> & { readonly id: string })[] {
   return records as unknown as readonly (Record<string, unknown> & { readonly id: string })[]
@@ -503,7 +534,7 @@ export function evaluateFindingVerdict<TRecord>(
     classifications,
     config,
     globalDefault,
-    fieldValue: recordFieldValue,
+    fieldValue: getRecordFieldValue,
   })
   return { verdict: determinant.verdict, missing: determinant.missing }
 }
@@ -553,7 +584,7 @@ export async function reconcileAndPersistExceptionRegistry<
     await mkdir(path.dirname(registryPath), { recursive: true })
     const write = await writeExceptionRegistry({
       path: registryPath,
-      records: asFlatExceptionRecords([...activeRecords, ...staleRecords]),
+      records: getAsFlatExceptionRecords([...activeRecords, ...staleRecords]),
     })
     if (!write.ok) {
       return { ok: false, rationale: `Writing ${registryRelativePath} failed: ${write.error}` }

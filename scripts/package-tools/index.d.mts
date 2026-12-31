@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export interface ToolIo {
-  out: (text: string) => void
-  err: (text: string) => void
+  writeOut: (text: string) => void
+  writeError: (text: string) => void
 }
 export const TOOLS: Readonly<
   Record<

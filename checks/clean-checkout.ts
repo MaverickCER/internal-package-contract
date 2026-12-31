@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `CleanCheckout`: the files git tracks type-check on their own, as CI and every consumer will see
  * them.
@@ -18,9 +20,9 @@
  */
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-clean-checkout.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-clean-checkout.mjs")
 
 interface CleanCheckoutReport {
   readonly ok: boolean
@@ -30,9 +32,9 @@ interface CleanCheckoutReport {
 }
 
 /** @returns the `CleanCheckout` check. */
-export function cleanCheckoutCheck(): CheckDefinitionConfig {
+export function createCleanCheckoutCheck(): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: ({ result }): PolicyResult => {
       const envelope = parseToolEnvelope<CleanCheckoutReport>(
@@ -54,7 +56,7 @@ export function cleanCheckoutCheck(): CheckDefinitionConfig {
       return {
         outcome: "fail",
         rationale: [
-          "CleanCheckout: the files git tracks do not type-check on their own, so CI and every consumer will fail where this machine passes (a file is ignored or was never added):",
+          "CleanCheckout: the files git tracks do not type-check on their own, so CI and every consumer will fail where this machine passes (a file is ignored or was never added). Add each missing file or fix .gitignore:",
           output.trimEnd(),
         ].join("\n"),
       }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `Mutation`: every Stryker mutant is detected, or a hand-verified record in
  * `.repo-contract/exceptions/mutation.json` covers it. None times out.
@@ -74,20 +76,26 @@ import {
 } from "repo-contract/helpers"
 import {
   EXCEPTION_V2_FIELD_KEYS,
-  isValidNonEmptyStringField,
-  recordFieldValue,
+  getIsValidNonEmptyStringField,
+  getRecordFieldValue,
   validateExceptionRegistry,
 } from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
 import { reportToAdopt } from "../scripts/mutation/adopt.mjs"
-import { shardSpecOf } from "../scripts/mutation/shard.mjs"
-import { narrowedScope } from "./scope.js"
-import { abnormalTermination, bundledConfig, combinedOutput, packageRoot } from "./shared.js"
+import { getShardSpecOf } from "../scripts/mutation/shard.mjs"
+import type { Env } from "./shared.js"
+import { readNarrowedScope } from "./scope.js"
+import {
+  describeAbnormalTermination,
+  resolveBundledConfig,
+  combineOutput,
+  PACKAGE_ROOT,
+} from "./shared.js"
 
 /** Where a consumer's mutation exception registry lives: the standard `.repo-contract/exceptions/*.json` location every repo-contract v0.4.0+ registry shares. */
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/mutation.json"
 
-const scriptPath = path.join(packageRoot, "scripts", "run-mutation.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "run-mutation.mjs")
 
 /** @internal Exported for {@link extractSpan}'s own direct-test parameter type. */
 export interface MutantLocation {
@@ -99,6 +107,8 @@ interface Mutant {
   readonly mutatorName?: string
   readonly replacement?: string
   readonly location?: MutantLocation
+  /** Why Stryker gave the status, such as "Hit limit reached (5001/5000)" for a mutant that looped. */
+  readonly statusReason?: string
 }
 interface MutationReportFile {
   readonly mutants?: readonly Mutant[]
@@ -109,7 +119,7 @@ export interface MutationReport {
   readonly files?: Record<string, MutationReportFile>
 }
 
-/** One `.repo-contract/exceptions/mutation.json` record: the shared core plus this registry's own identity fields. @internal Exported for {@link fieldValue}'s own direct-test fixtures. */
+/** One `.repo-contract/exceptions/mutation.json` record: the shared core plus this registry's own identity fields. @internal Exported for {@link getFieldValue}'s own direct-test fixtures. */
 export interface MutationExceptionRecord extends Partial<ExceptionV2Fields> {
   readonly id: string
   readonly version: 1 | 2
@@ -158,6 +168,8 @@ export interface ResolvedMutant {
    * rationale names it, so a reader goes straight to the mutant without opening the JSON report.
    */
   readonly line: number
+  /** Stryker's reason for the status, when it gave one. */
+  readonly reason?: string
 }
 
 /**
@@ -176,6 +188,7 @@ export function resolveMutants(report: MutationReport): readonly ResolvedMutant[
         original: extractSpan(fileResult.source, mutant.location),
         replacement: mutant.replacement ?? "",
         line: mutant.location?.start.line ?? 0,
+        ...(mutant.statusReason === undefined ? {} : { reason: mutant.statusReason }),
       })
     }
   }
@@ -183,7 +196,7 @@ export function resolveMutants(report: MutationReport): readonly ResolvedMutant[
 }
 
 /** Whether a registry record describes exactly this mutant: same file, mutator, original source text and replacement. */
-function matchesRecord(mutant: ResolvedMutant, record: MutationExceptionRecord): boolean {
+function getMatchesRecord(mutant: ResolvedMutant, record: MutationExceptionRecord): boolean {
   return (
     mutant.file === record.file &&
     mutant.mutator === record.mutator &&
@@ -197,8 +210,8 @@ function matchesRecord(mutant: ResolvedMutant, record: MutationExceptionRecord):
  * non-string field, such as `version`, or a missing key. The real callers only ask for `file`,
  * `mutator`, `original` and `replacement`, so they never reach it.
  */
-export function fieldValue(record: MutationExceptionRecord, requirement: string): string {
-  return recordFieldValue(record, requirement)
+export function getFieldValue(record: MutationExceptionRecord, requirement: string): string {
+  return getRecordFieldValue(record, requirement)
 }
 
 /**
@@ -211,7 +224,7 @@ function deriveMutationId(
   mutant: Pick<ResolvedMutant, "file" | "mutator" | "original" | "replacement">,
 ): string {
   const digest = hashRequirementFields(mutant, ["original", "replacement"], (m, field) =>
-    fieldValue(m as unknown as MutationExceptionRecord, field),
+    getFieldValue(m as unknown as MutationExceptionRecord, field),
   )
   return `mutation:${mutant.file}:${mutant.mutator}:${digest.slice(0, 12)}`
 }
@@ -224,18 +237,18 @@ export const MUTATION_EXCEPTION_SCHEMA: ExceptionRegistrySchema<MutationExceptio
     const at = `exceptions[${String(index)}]`
     const { file, mutator, original, replacement } = raw
 
-    const fileValid = isValidNonEmptyStringField(file, `${at}.file`, errors)
-    const mutatorValid = isValidNonEmptyStringField(mutator, `${at}.mutator`, errors)
-    const originalValid = isValidNonEmptyStringField(original, `${at}.original`, errors)
+    const fileValid = getIsValidNonEmptyStringField(file, `${at}.file`, errors)
+    const mutatorValid = getIsValidNonEmptyStringField(mutator, `${at}.mutator`, errors)
+    const originalValid = getIsValidNonEmptyStringField(original, `${at}.original`, errors)
     const replacementValid = typeof replacement === "string"
-    if (!replacementValid) errors.push(`${at}.replacement must be a string.`)
+    if (!replacementValid) errors.push(`${at}.replacement must be a string. Write one.`)
     if (!fileValid || !mutatorValid || !originalValid || !replacementValid) return undefined
 
     const identity = { file, mutator, original, replacement }
     const derived = deriveMutationId(identity)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file/mutator/original/replacement (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file/mutator/original/replacement (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -268,12 +281,12 @@ async function readMutationReport(
     const raw = await readFile(path.join(process.cwd(), "reports/mutation/mutation.json"), "utf8")
     return { ok: true, report: JSON.parse(raw) as MutationReport }
   } catch {
-    const tail = combinedOutput(result).slice(-3000)
+    const tail = combineOutput(result).slice(-3000)
     return {
       ok: false,
       result: {
         outcome: "fail",
-        rationale: `Mutation: Stryker did not produce reports/mutation/mutation.json.${tail ? `\n${tail}` : ""}`,
+        rationale: `Mutation: Stryker did not produce reports/mutation/mutation.json. Run \`internal-package-contract mutation\` to see why.${tail ? `\n${tail}` : ""}`,
       },
     }
   }
@@ -295,7 +308,7 @@ function resolveRecordOutcome(
   record: MutationExceptionRecord,
   mutants: readonly ResolvedMutant[],
 ): RecordOutcome {
-  const matches = mutants.filter((m) => matchesRecord(m, record))
+  const matches = mutants.filter((m) => getMatchesRecord(m, record))
   if (matches.length === 0) {
     return {
       stale: `${record.id}: ${record.file} [${record.mutator}] "${record.original}" -> "${record.replacement}" no longer matches any mutant in the report; the surrounding code likely changed.`,
@@ -312,7 +325,7 @@ function resolveRecordOutcome(
     classifications: CLASSIFICATION,
     config: EXCEPTION_POLICY_CONFIG,
     globalDefault: GLOBAL_DEFAULT,
-    fieldValue,
+    fieldValue: getFieldValue,
   })
   if (determinant.verdict === "insufficient") {
     return {
@@ -362,12 +375,6 @@ function applyExceptionRegistry(
 }
 
 /**
- * How many offending mutants a failing rationale lists one by one. A regression of hundreds of
- * mutants would otherwise flood the output and the CI step-summary limit all checks share. Past
- * two dozen, more lines add nothing.
- */
-const MAX_LISTED_OFFENDERS = 25
-/**
  * Each offender's `original` and `replacement` snippet is collapsed to one line and capped. A
  * multi-line span, common for `BlockStatement` and `ArrowFunction` mutants, would make the listing unreadable.
  */
@@ -382,34 +389,38 @@ export function truncateSnippet(text: string): string {
 }
 
 /**
- * Lists the Survived, NoCoverage and Timeout mutants no record covers, each with file, line,
+ * Why a Timeout timed out, as a trailing note: Stryker's own reason tells a mutant that looped ("Hit limit
+ * reached") from a run that only outlasted its time limit, which a quieter machine may not repeat.
+ * @param mutant - an offending mutant.
+ * @returns `""` for any other status.
+ */
+function getTimeoutReason(mutant: ResolvedMutant): string {
+  if (mutant.status !== "Timeout") return ""
+  return ` (${truncateSnippet(mutant.reason ?? "Stryker gave no reason")})`
+}
+
+/**
+ * Lists every Survived, NoCoverage and Timeout mutant no record covers, each with file, line,
  * mutator and a short before/after snippet. A failing rationale then says which mutant and where,
  * not only how many. A reader can hand-verify that exact mutant next, as the module comment
  * describes.
  * @internal Exported for direct unit coverage.
  */
 export function formatOffendingMutants(offenders: readonly ResolvedMutant[]): string {
-  const lines = offenders
-    .slice(0, MAX_LISTED_OFFENDERS)
+  return offenders
     .map(
       (m) =>
-        `- ${m.file}:${String(m.line)} [${m.status} ${m.mutator}] "${truncateSnippet(m.original)}" -> "${truncateSnippet(m.replacement)}"`,
+        `- ${m.file}:${String(m.line)} [${m.status} ${m.mutator}] "${truncateSnippet(m.original)}" -> "${truncateSnippet(m.replacement)}"${getTimeoutReason(m)}`,
     )
-  if (offenders.length > MAX_LISTED_OFFENDERS) {
-    lines.push(`... and ${String(offenders.length - MAX_LISTED_OFFENDERS)} more.`)
-  }
-  return lines.join("\n")
+    .join("\n")
 }
-
-/** How many files to name when listing where `Ignored` mutants are. */
-const MAX_IGNORED_FILES = 5
 
 /**
  * The evidence for mutants Stryker did not test because a `// Stryker disable` comment (or
  * `ignoreStatic`) told it not to. They count neither for nor against the score. Without this note a
  * file could exclude most of itself from mutation testing behind a clean score.
  * @param mutants - Every mutant in the report.
- * @returns A leading-space note naming the count and the files holding most of them, or `""` for none.
+ * @returns A leading-space note naming the count and every file holding them, most first, or `""` for none.
  * @internal Exported for direct unit coverage.
  */
 export function describeIgnored(mutants: readonly ResolvedMutant[]): string {
@@ -419,15 +430,10 @@ export function describeIgnored(mutants: readonly ResolvedMutant[]): string {
   }
   if (byFile.size === 0) return ""
   const total = [...byFile.values()].reduce((sum, n) => sum + n, 0)
-  const top = [...byFile.entries()]
+  const files = [...byFile.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, MAX_IGNORED_FILES)
     .map(([file, n]) => `${file} ${String(n)}`)
-  const more =
-    byFile.size > MAX_IGNORED_FILES
-      ? `, +${String(byFile.size - MAX_IGNORED_FILES)} more file(s)`
-      : ""
-  return `; ${String(total)} ignored by Stryker disable comments or ignoreStatic (${top.join(", ")}${more})`
+  return `; ${String(total)} ignored by Stryker disable comments or ignoreStatic (${files.join(", ")})`
 }
 
 /** The final score/verdict once every valid mutant has been counted, suppressions applied. */
@@ -435,7 +441,7 @@ function summarizeMutationScore(
   mutants: readonly ResolvedMutant[],
   suppressed: ReadonlySet<ResolvedMutant>,
 ): PolicyResult {
-  const counts: Record<string, number> = {}
+  const counts = Object.create(null) as Record<string, number>
   for (const mutant of mutants) {
     if (suppressed.has(mutant)) continue
     counts[mutant.status] = (counts[mutant.status] ?? 0) + 1
@@ -487,27 +493,30 @@ function summarizeMutationScore(
   return {
     outcome: "fail",
     rationale: [
-      `Mutation: ${summary}; ${String(survived)} survived, ${String(noCoverage)} no-coverage, ${String(timeout)} timeout must all be zero.`,
+      `Mutation: ${summary}; ${String(survived)} survived, ${String(noCoverage)} no-coverage, ${String(timeout)} timeout must all be zero. Add tests that kill each mutant listed below.`,
       formatOffendingMutants(offenders),
     ].join("\n"),
   }
 }
 
-/** @returns the `Mutation` check. */
-export function mutation(): CheckDefinitionConfig {
+/**
+ * @param env - where `IPC_MUTATION_SHARD` and `IPC_MUTATION_REPORT` are read from, passed in by the caller.
+ * @returns the `Mutation` check.
+ */
+export function createMutationCheck(env: Env): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath, "--fallback-config", bundledConfig("stryker.config.mjs")],
+    run: ["node", SCRIPT_PATH, "--fallback-config", resolveBundledConfig("stryker.config.mjs")],
     policy: async (ctx): Promise<PolicyResult> => {
       const { result } = ctx
       // A narrowed run mutates only the sources a change affects; with none, there is nothing to judge.
-      const narrowed = narrowedScope(ctx)
+      const narrowed = readNarrowedScope(ctx)
       if (narrowed?.mutate.length === 0) {
         // A supplied report has nothing to be judged against here, and must not pass as if it had.
-        if (reportToAdopt(process.env, process.cwd()) !== undefined) {
+        if (reportToAdopt(env, process.cwd()) !== undefined) {
           return {
             outcome: "fail",
             rationale:
-              "Mutation: IPC_MUTATION_REPORT names a report, but no source file is affected by this change, so there is nothing to judge it against.",
+              "Mutation: IPC_MUTATION_REPORT names a report, but no source file is affected by this change, so there is nothing to judge it against. Remove IPC_MUTATION_REPORT from the environment, or change a source file.",
           }
         }
         return {
@@ -515,8 +524,8 @@ export function mutation(): CheckDefinitionConfig {
           rationale: "Mutation: no source file is affected by this change, so nothing was mutated.",
         }
       }
-      const shard = shardSpecOf(process.env)
-      const terminated = abnormalTermination(result, "Stryker")
+      const shard = getShardSpecOf(env)
+      const terminated = describeAbnormalTermination(result, "Stryker")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       const reportResult = await readMutationReport(result)
@@ -547,7 +556,7 @@ export function mutation(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            `Mutation: ${REGISTRY_RELATIVE_PATH} failed to load:`,
+            `Mutation: ${REGISTRY_RELATIVE_PATH} failed to load. Fix each error:`,
             ...loaded.errors.map((e) => `- ${e}`),
           ].join("\n"),
         }
@@ -555,7 +564,11 @@ export function mutation(): CheckDefinitionConfig {
 
       const mutants = resolveMutants(reportResult.report)
       if (mutants.length === 0) {
-        return { outcome: "fail", rationale: "Mutation: Stryker report contains 0 valid mutants." }
+        return {
+          outcome: "fail",
+          rationale:
+            "Mutation: Stryker report contains 0 valid mutants. Run `internal-package-contract mutation` and fix what it prints.",
+        }
       }
 
       // A record is stale, and must go, only when it matches nothing in the report: its code changed.
@@ -573,7 +586,7 @@ export function mutation(): CheckDefinitionConfig {
         return {
           outcome: "fail",
           rationale: [
-            `Mutation: ${REGISTRY_RELATIVE_PATH} has ${String(stale.length + insufficient.length)} problem(s):`,
+            `Mutation: ${REGISTRY_RELATIVE_PATH} has ${String(stale.length + insufficient.length)} problem(s). Complete or remove each record:`,
             ...insufficient.map((s) => `- ${s}`),
             ...stale.map((s) => `- ${s}`),
           ].join("\n"),

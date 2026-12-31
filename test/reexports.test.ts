@@ -1,7 +1,7 @@
 import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
 
-const manifest = createRequire(import.meta.url)("../package.json") as {
+const MANIFEST = createRequire(import.meta.url)("../package.json") as {
   exports: Record<string, string>
   dependencies: Record<string, string>
   files: string[]
@@ -43,17 +43,17 @@ const FILES: Record<string, () => Promise<Record<string, unknown>>> = {
 
 describe("env-cap and data-cap, handed on by this package", () => {
   it("depends on both, so a package that uses this one installs neither itself", () => {
-    expect(manifest.dependencies["@maverickcer/env-cap"]).toMatch(/^\^0\./)
-    expect(manifest.dependencies["data-cap"]).toMatch(/^\^0\./)
+    expect(MANIFEST.dependencies["@maverickcer/env-cap"]).toMatch(/^\^0\./)
+    expect(MANIFEST.dependencies["data-cap"]).toMatch(/^\^0\./)
   })
 
   it("exports each entry point under its own path, from files it ships", () => {
     for (const [entry] of ENTRIES) {
-      expect(manifest.exports[`./${entry}`], entry).toMatch(
+      expect(MANIFEST.exports[`./${entry}`], entry).toMatch(
         /^\.\/reexports\/(env-cap|data-cap)\/.+\.ts$/,
       )
     }
-    expect(manifest.files).toContain("reexports")
+    expect(MANIFEST.files).toContain("reexports")
   })
 
   for (const [entry, original] of ENTRIES) {

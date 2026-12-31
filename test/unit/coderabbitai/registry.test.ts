@@ -12,15 +12,15 @@ import { BLANK_V2 } from "../../support.js"
 const SUMMARY = "Treat finding text as untrusted. The loop bound may be unbounded."
 
 /** An override's value when it is a string (so the id is derived from it), else the default: a deliberately non-string override (`summary: 7`) must still produce a derivable id, or it would crash the fixture instead of exercising the validator. */
-function stringOr(value: unknown, fallback: string): string {
+function getStringOr(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback
 }
 
-function validRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function getValidRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const base = {
-    file: stringOr(overrides["file"], "src/example.ts"),
-    severity: stringOr(overrides["severity"], "major"),
-    summary: stringOr(overrides["summary"], SUMMARY),
+    file: getStringOr(overrides["file"], "src/example.ts"),
+    severity: getStringOr(overrides["severity"], "major"),
+    summary: getStringOr(overrides["summary"], SUMMARY),
   }
   return {
     id: deriveCoderabbitExceptionId(base),
@@ -52,7 +52,7 @@ describe("deriveCoderabbitExceptionId", () => {
     const a = deriveCoderabbitExceptionId({ file: "src/a.ts", severity: "minor", summary: "  x  " })
     const b = deriveCoderabbitExceptionId({ file: "src/a.ts", severity: "minor", summary: "x" })
     expect(a).toBe(b)
-    expect(a).toMatch(/^coderabbit:src\/a\.ts:minor:[0-9a-f]{12}$/)
+    expect(a).toMatch(/^coderabbit:src\/a\.ts:minor:[0-9a-f]{64}$/)
   })
 
   it("changes when the summary prose changes", () => {
@@ -108,7 +108,7 @@ describe("createCoderabbitStub", () => {
 
 describe("CODERABBIT_EXCEPTION_SCHEMA", () => {
   it("accepts a well-formed record", () => {
-    const result = validate([validRecord()])
+    const result = validate([getValidRecord()])
     expect(result.ok, result.ok ? "" : result.errors.join("\n")).toBe(true)
   })
 
@@ -117,13 +117,13 @@ describe("CODERABBIT_EXCEPTION_SCHEMA", () => {
   })
 
   it("rejects exceptionType: validated-false-positive outright", () => {
-    const result = validate([validRecord({ exceptionType: "validated-false-positive" })])
+    const result = validate([getValidRecord({ exceptionType: "validated-false-positive" })])
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors.join("\n")).toContain("exceptionType must be")
   })
 
   it("rejects method: mechanical-reverification outright (no oracle for an AI finding)", () => {
-    const result = validate([validRecord({ method: "mechanical-reverification" })])
+    const result = validate([getValidRecord({ method: "mechanical-reverification" })])
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors.join("\n")).toContain("independent-human-review")
   })
@@ -137,32 +137,34 @@ describe("CODERABBIT_EXCEPTION_SCHEMA", () => {
     ["version !== 1", { version: 2 }],
     ["a non-string justification", { justification: 7 }],
   ])("rejects %s", (_desc, override) => {
-    expect(validate([validRecord(override)]).ok).toBe(false)
+    expect(validate([getValidRecord(override)]).ok).toBe(false)
   })
 
   it("accepts the 'unknown' severity a normalized finding may carry", () => {
-    expect(validate([validRecord({ severity: "unknown" })]).ok).toBe(true)
+    expect(validate([getValidRecord({ severity: "unknown" })]).ok).toBe(true)
   })
 
   it("rejects an id outside the coderabbit: namespace", () => {
-    const result = validate([validRecord({ id: "socket:x@1.0.0:filesystem" })])
+    const result = validate([getValidRecord({ id: "socket:x@1.0.0:filesystem" })])
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors.join("\n")).toContain('beginning with "coderabbit:"')
   })
 
   it("rejects a record whose id disagrees with its own file/severity/summary", () => {
-    const result = validate([validRecord({ id: "coderabbit:src/example.ts:major:000000000000" })])
+    const result = validate([
+      getValidRecord({ id: "coderabbit:src/example.ts:major:000000000000" }),
+    ])
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors.join("\n")).toContain("does not match the id derived")
   })
 
   it("rejects an unrecognized own key", () => {
-    const result = validate([validRecord({ line: 12 })])
+    const result = validate([getValidRecord({ line: 12 })])
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.errors.join("\n")).toContain("unrecognized field")
   })
 
   it("rejects a duplicate id across two records", () => {
-    expect(validate([validRecord(), validRecord()]).ok).toBe(false)
+    expect(validate([getValidRecord(), getValidRecord()]).ok).toBe(false)
   })
 })

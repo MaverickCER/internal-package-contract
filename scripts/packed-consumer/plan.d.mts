@@ -1,18 +1,23 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export function readTarball(gzipped: Buffer): { name: string; content: Buffer }[]
-export function tarballFiles(gzipped: Buffer): string[]
-export function targetFiles(target: unknown): string[]
-export function entryPoints(manifest: {
+export function getTarballFiles(gzipped: Buffer): string[]
+export function getTargetFiles(target: unknown): string[]
+export function getEntryPoints(manifest: {
   name: string
   exports?: unknown
   main?: string
 }): { specifier: string; require: boolean; json: boolean }[]
-export function promisedFiles(manifest: {
+export function getPromisedFiles(manifest: {
   exports?: unknown
   main?: string
   bin?: string | Record<string, string>
 }): string[]
-export function missingFromTarball(promised: readonly string[], packed: readonly string[]): string[]
-export function missingPackage(output: string): string | undefined
+export function getMissingFromTarball(
+  promised: readonly string[],
+  packed: readonly string[],
+): string[]
+export function getMissingPackage(output: string): string | undefined
 export function classifyFailure(
   output: string,
   manifest: {

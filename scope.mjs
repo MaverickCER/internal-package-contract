@@ -1,4 +1,5 @@
-// What this repository's own gates cover, in one place (coverage, CRAP, duplication, mutation).
+// What this repository's own gates cover, in one place (coverage, CRAP, duplication, mutation). CRAP scores
+// only the `.ts` files here: crap4ts skips `.mjs` (checks/crap.ts).
 //
 // The gates apply to everything this package ships and runs (`checks/`, `scripts/` and `bin/`)
 // not just `checks/`. The only things left out are process entry points: a few lines that read argv
@@ -9,6 +10,15 @@
 
 /** Source trees every gate covers. */
 export const SCOPE_DIRS = ["checks", "scripts", "bin", "runtime"]
+
+/**
+ * Files outside those trees that every gate covers too. `config/` holds the files a consumer's tools load: data,
+ * baselines, and TypeDoc plugins that their own tests (test/typedoc-*.test.ts) run inside a real TypeDoc. The
+ * options reader for TypeDoc's `extends` chain is named here: `scripts/check-typedoc-config.mjs` and
+ * `config/typedoc-markdown.mjs` both use it, and it sits in `config/` because a config export may import only from
+ * `config/` (test/config-isolation.test.ts).
+ */
+export const SCOPE_FILES = ["config/typedoc-chain.mjs"]
 
 /** Process entry points excluded from the gates (see above). */
 export const ENTRY_SHELLS = [

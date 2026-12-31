@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 MaverickCER
+#
+# License and holder for the files that cannot carry an SPDX comment of their own: JSON, CSS, the
+# shell hooks, the secretlint ignore list and the scaffold text under `template`. Every shipped source
+# file (.mjs, .cjs, .js, .ts, .mts) carries its own header, which `test/spdx-headers.test.ts` checks.
+version = 1
+SPDX-PackageName = "internal-package-contract"
+SPDX-PackageSupplier = "MaverickCER"
+SPDX-PackageDownloadLocation = "https://github.com/MaverickCER/internal-package-contract"
+
+[[annotations]]
+path = [
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "config/**.json",
+  "config/**.jsonc",
+  "config/**.css",
+  "config/secretlintignore",
+  "hooks/commit-msg",
+  "hooks/pre-commit",
+  "hooks/pre-push",
+  "scripts/**.json",
+  "scripts/**.css",
+  "template/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 MaverickCER"
+SPDX-License-Identifier = "MIT"

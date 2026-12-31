@@ -12,4 +12,7 @@ export default defineConfig({
   dts: false,
   sourcemap: true,
   treeshake: true,
+  // One shared chunk per helper, in both formats, so an app that loads two entries carries each helper once
+  // (the BuiltChunks check). tsup splits ESM by default; CommonJS only with this on.
+  splitting: true,
 })

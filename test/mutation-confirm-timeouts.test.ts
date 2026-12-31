@@ -7,9 +7,9 @@ import {
   confirmTimeouts,
   MAXIMUM_CONFIRMED,
   REASON,
-  same,
-  strykerRerun,
-  timedOut,
+  getSame,
+  getStrykerRerun,
+  getTimedOut,
 } from "../scripts/mutation/confirm-timeouts.mjs"
 import type { Mutant, Report } from "../scripts/mutation/confirm-timeouts.mjs"
 
@@ -19,7 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const mutant = (status: string, line = 10, over: Partial<Mutant> = {}): Mutant => ({
+const getMutant = (status: string, line = 10, over: Partial<Mutant> = {}): Mutant => ({
   status,
   mutatorName: "StringLiteral",
   replacement: '""',
@@ -28,39 +28,45 @@ const mutant = (status: string, line = 10, over: Partial<Mutant> = {}): Mutant =
 })
 const reportOf = (...mutants: Mutant[]): Report => ({ files: { "a.ts": { mutants } } })
 
-describe("timedOut and same", () => {
+describe("getTimedOut and same", () => {
   it("lists only the mutants that timed out, with the file of each", () => {
     const report: Report = {
       files: {
-        "a.ts": { mutants: [mutant("Killed"), mutant("Timeout")] },
-        "b.ts": { mutants: [mutant("Timeout", 3)] },
+        "a.ts": { mutants: [getMutant("Killed"), getMutant("Timeout")] },
+        "b.ts": { mutants: [getMutant("Timeout", 3)] },
       },
     }
-    expect(timedOut(report).map(({ file, mutant: m }) => [file, m.location.start.line])).toEqual([
-      ["a.ts", 10],
-      ["b.ts", 3],
-    ])
-    expect(timedOut({ files: {} })).toEqual([])
+    expect(getTimedOut(report).map(({ file, mutant: m }) => [file, m.location.start.line])).toEqual(
+      [
+        ["a.ts", 10],
+        ["b.ts", 3],
+      ],
+    )
+    expect(getTimedOut({ files: {} })).toEqual([])
   })
 
   it("calls two mutants the same only when the mutator, replacement, line and column all agree", () => {
-    expect(same(mutant("Timeout"), mutant("Killed"))).toBe(true)
-    expect(same(mutant("Timeout"), mutant("Timeout", 11))).toBe(false)
-    expect(same(mutant("Timeout"), mutant("Timeout", 10, { mutatorName: "Regex" }))).toBe(false)
-    expect(same(mutant("Timeout"), mutant("Timeout", 10, { replacement: "x" }))).toBe(false)
-    const moved = mutant("Timeout")
+    expect(getSame(getMutant("Timeout"), getMutant("Killed"))).toBe(true)
+    expect(getSame(getMutant("Timeout"), getMutant("Timeout", 11))).toBe(false)
+    expect(getSame(getMutant("Timeout"), getMutant("Timeout", 10, { mutatorName: "Regex" }))).toBe(
+      false,
+    )
+    expect(getSame(getMutant("Timeout"), getMutant("Timeout", 10, { replacement: "x" }))).toBe(
+      false,
+    )
+    const moved = getMutant("Timeout")
     moved.location.start.column = 6
-    expect(same(mutant("Timeout"), moved)).toBe(false)
+    expect(getSame(getMutant("Timeout"), moved)).toBe(false)
   })
 })
 
 describe("confirmTimeouts", () => {
   it("changes a timeout that is caught when run alone, saying why, and runs only the lines it needs", () => {
-    const report = reportOf(mutant("Killed", 1), mutant("Timeout", 10))
+    const report = reportOf(getMutant("Killed", 1), getMutant("Timeout", 10))
     const asked: unknown[] = []
     const result = confirmTimeouts(report, (file, from, to) => {
       asked.push([file, from, to])
-      return reportOf(mutant("Killed", 10))
+      return reportOf(getMutant("Killed", 10))
     })
     expect(asked).toEqual([["a.ts", 10, 11]])
     expect(result).toEqual({ confirmed: 1, caught: 1 })
@@ -73,18 +79,18 @@ describe("confirmTimeouts", () => {
 
   it("keeps a timeout that times out again, or that the re-run does not report, or that it cannot run", () => {
     for (const again of [
-      reportOf(mutant("Timeout", 10)),
-      reportOf(mutant("Killed", 99)),
+      reportOf(getMutant("Timeout", 10)),
+      reportOf(getMutant("Killed", 99)),
       reportOf(),
       { files: {} },
       undefined,
     ]) {
-      const report = reportOf(mutant("Timeout", 10))
+      const report = reportOf(getMutant("Timeout", 10))
       expect(confirmTimeouts(report, () => again)).toEqual({ confirmed: 1, caught: 0 })
       expect(report.files["a.ts"]?.mutants[0]).toMatchObject({ status: "Timeout" })
     }
-    const noStatus = reportOf(mutant("Timeout", 10))
-    const unknown = mutant("Timeout", 10)
+    const noStatus = reportOf(getMutant("Timeout", 10))
+    const unknown = getMutant("Timeout", 10)
     delete unknown.status
     expect(confirmTimeouts(noStatus, () => reportOf(unknown))).toEqual({ confirmed: 1, caught: 0 })
   })
@@ -93,18 +99,21 @@ describe("confirmTimeouts", () => {
     const calls: number[] = []
     const rerun = (_file: string, from: number): Report => {
       calls.push(from)
-      return reportOf(mutant("Killed", from))
+      return reportOf(getMutant("Killed", from))
     }
-    expect(confirmTimeouts(reportOf(mutant("Killed")), rerun)).toEqual({ confirmed: 0, caught: 0 })
-    const two = reportOf(mutant("Timeout", 1), mutant("Timeout", 5))
+    expect(confirmTimeouts(reportOf(getMutant("Killed")), rerun)).toEqual({
+      confirmed: 0,
+      caught: 0,
+    })
+    const two = reportOf(getMutant("Timeout", 1), getMutant("Timeout", 5))
     expect(confirmTimeouts(two, rerun)).toEqual({ confirmed: 2, caught: 2 })
     expect(calls).toEqual([1, 5])
     const limit = reportOf(
-      ...Array.from({ length: MAXIMUM_CONFIRMED }, (_, i) => mutant("Timeout", i + 1)),
+      ...Array.from({ length: MAXIMUM_CONFIRMED }, (_, i) => getMutant("Timeout", i + 1)),
     )
     expect(confirmTimeouts(limit, rerun).confirmed).toBe(MAXIMUM_CONFIRMED)
     const tooMany = reportOf(
-      ...Array.from({ length: MAXIMUM_CONFIRMED + 1 }, (_, i) => mutant("Timeout", i + 1)),
+      ...Array.from({ length: MAXIMUM_CONFIRMED + 1 }, (_, i) => getMutant("Timeout", i + 1)),
     )
     calls.length = 0
     expect(confirmTimeouts(tooMany, rerun)).toEqual({ confirmed: 0, caught: 0 })
@@ -113,16 +122,16 @@ describe("confirmTimeouts", () => {
   })
 })
 
-describe("strykerRerun", () => {
-  const evidence = () => path.join(dir, "mutation.json")
+describe("getStrykerRerun", () => {
+  const getEvidence = () => path.join(dir, "mutation.json")
 
   it("runs stryker on those lines alone, cold, and reads the report it wrote where the full run's was", () => {
     const seen: { command: string; args: string[]; options: unknown }[] = []
-    writeFileSync(evidence(), "the full run's report")
-    const rerun = strykerRerun(dir, ["run", "--x"], evidence(), (command, args, options) => {
+    writeFileSync(getEvidence(), "the full run's report")
+    const rerun = getStrykerRerun(dir, ["run", "--x"], getEvidence(), (command, args, options) => {
       seen.push({ command, args, options })
-      expect(existsSync(evidence())).toBe(false)
-      writeFileSync(evidence(), JSON.stringify(reportOf(mutant("Killed"))))
+      expect(existsSync(getEvidence())).toBe(false)
+      writeFileSync(getEvidence(), JSON.stringify(reportOf(getMutant("Killed"))))
     })
     expect(rerun("src/a.ts", 7, 9)?.files["a.ts"]?.mutants[0]?.status).toBe("Killed")
     expect(seen).toHaveLength(1)
@@ -137,18 +146,18 @@ describe("strykerRerun", () => {
 
   it("runs when the full run left no report to clear", () => {
     let ran = false
-    const rerun = strykerRerun(dir, [], evidence(), () => {
+    const rerun = getStrykerRerun(dir, [], getEvidence(), () => {
       ran = true
-      writeFileSync(evidence(), JSON.stringify(reportOf(mutant("Killed"))))
+      writeFileSync(getEvidence(), JSON.stringify(reportOf(getMutant("Killed"))))
     })
     expect(rerun("a.ts", 1, 2)?.files["a.ts"]?.mutants).toHaveLength(1)
     expect(ran).toBe(true)
   })
 
   it("is nothing when the run wrote no report, or one that is not JSON", () => {
-    expect(strykerRerun(dir, [], evidence(), () => undefined)("a.ts", 1, 2)).toBeUndefined()
-    const bad = strykerRerun(dir, [], evidence(), () => {
-      writeFileSync(evidence(), "not json")
+    expect(getStrykerRerun(dir, [], getEvidence(), () => undefined)("a.ts", 1, 2)).toBeUndefined()
+    const bad = getStrykerRerun(dir, [], getEvidence(), () => {
+      writeFileSync(getEvidence(), "not json")
     })
     expect(bad("a.ts", 1, 2)).toBeUndefined()
   })
@@ -157,15 +166,18 @@ describe("strykerRerun", () => {
 describe("confirmEvidence", () => {
   it("puts the full run's report back after the re-runs overwrote it, with what they found", () => {
     const file = path.join(dir, "mutation.json")
-    writeFileSync(file, JSON.stringify(reportOf(mutant("Timeout", 10), mutant("Survived", 20))))
-    const again = (status: string) => () => {
+    writeFileSync(
+      file,
+      JSON.stringify(reportOf(getMutant("Timeout", 10), getMutant("Survived", 20))),
+    )
+    const getAgain = (status: string) => () => {
       writeFileSync(file, "a re-run's own report")
-      return reportOf(mutant(status, 10))
+      return reportOf(getMutant(status, 10))
     }
-    expect(confirmEvidence(file, again("Timeout"))).toEqual({ confirmed: 1, caught: 0 })
+    expect(confirmEvidence(file, getAgain("Timeout"))).toEqual({ confirmed: 1, caught: 0 })
     const unchanged = JSON.parse(readFileSync(file).toString()) as Report
     expect(unchanged.files["a.ts"]?.mutants.map((m) => m.status)).toEqual(["Timeout", "Survived"])
-    expect(confirmEvidence(file, again("Killed"))).toEqual({ confirmed: 1, caught: 1 })
+    expect(confirmEvidence(file, getAgain("Killed"))).toEqual({ confirmed: 1, caught: 1 })
     const after = JSON.parse(readFileSync(file).toString()) as Report
     expect(after.files["a.ts"]?.mutants[0]).toMatchObject({
       status: "Killed",
@@ -176,7 +188,7 @@ describe("confirmEvidence", () => {
 
   it("leaves the file alone when there was no timeout to confirm", () => {
     const file = path.join(dir, "mutation.json")
-    const original = JSON.stringify(reportOf(mutant("Killed")), null, 2)
+    const original = JSON.stringify(reportOf(getMutant("Killed")), null, 2)
     writeFileSync(file, original)
     expect(confirmEvidence(file, () => undefined)).toEqual({ confirmed: 0, caught: 0 })
     expect(readFileSync(file).toString()).toBe(original)

@@ -1,0 +1,86 @@
+# Measures the goals table (docs/goals.md) once a week and records the result in benchmarks/history/metrics.jsonl, so a
+# decision about the standard reads from data. Run by hand with "Run workflow".
+#
+# The line reaches main as a pull request that CI runs on and that merges only when green, as in
+# benchmark-record.yml: a GITHUB_TOKEN push starts no CI run of its own.
+name: Metrics
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: metrics
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+
+      - run: npm ci --ignore-scripts
+
+      - name: Measure and append a line to benchmarks/history/metrics.jsonl
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: >
+          node benchmarks/metrics/run-metrics.mjs
+          --repos MaverickCER/internal-package-contract,MaverickCER/repo-contract,MaverickCER/env-cap,MaverickCER/data-cap
+          --workflow CI
+          --commit "$SHA"
+
+      - name: Open a pull request with the new line and merge it when CI is green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$(git status --porcelain -- benchmarks/history/metrics.jsonl)" ]; then
+            echo "Nothing changed, so there is nothing to record."
+            exit 0
+          fi
+          BRANCH="chore/metrics-$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git checkout -b "$BRANCH"
+          git add benchmarks/history/metrics.jsonl
+          git commit -m "chore(metrics): record the weekly metrics"
+          git push --force origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(metrics): record the weekly metrics" \
+            --body "Measured by benchmarks/metrics/run-metrics.mjs on ${SHA}. The method of each metric is in docs/goals.md."
+          HEAD_SHA=$(git rev-parse HEAD)
+          gh workflow run ci.yml --ref "$BRANCH"
+          RUN_ID=""
+          for _ in $(seq 1 30); do
+            RUN_ID=$(gh run list --workflow=ci.yml --branch "$BRANCH" --json databaseId,headSha \
+              --jq "[.[] | select(.headSha == \"$HEAD_SHA\")][0].databaseId")
+            [ -n "$RUN_ID" ] && break
+            sleep 10
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "CI never started for ${HEAD_SHA}; the pull request stays open for a person to merge."
+            exit 0
+          fi
+          if gh run watch "$RUN_ID" --exit-status; then
+            PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
+            gh pr merge "$PR_NUMBER" --squash --delete-branch
+          else
+            echo "CI failed on the metrics pull request; it stays open for a person to read."
+          fi

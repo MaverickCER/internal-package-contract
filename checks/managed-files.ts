@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `ManagedFiles`: the files this package owns in a consumer still mean what the standard's copies
  * mean.
@@ -45,12 +47,12 @@ import path from "node:path"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
-import { missingFields } from "../scripts/exception-fields.mjs"
-import { isValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
+import { getMissingFields } from "../scripts/exception-fields.mjs"
+import { getIsValidNonEmptyStringField, validateExceptionRegistry } from "./exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionV2Fields } from "./exception-record.js"
-import { packageRoot, parseToolEnvelope } from "./shared.js"
+import { PACKAGE_ROOT, parseToolEnvelope } from "./shared.js"
 
-const scriptPath = path.join(packageRoot, "scripts", "check-managed-files.mjs")
+const SCRIPT_PATH = path.join(PACKAGE_ROOT, "scripts", "check-managed-files.mjs")
 
 /** Where a repository records the managed files it deliberately differs on. */
 export const MANAGED_FILES_REGISTRY_PATH = ".repo-contract/exceptions/managed-files.json"
@@ -64,7 +66,7 @@ export interface ManagedFileRecord extends Partial<ExceptionV2Fields> {
 }
 
 /** @param file - a managed file's path in the consumer. @returns the id of the record that accepts it. */
-export function managedFileId(file: string): string {
+export function deriveManagedFileId(file: string): string {
   return `managed-file:${file}`
 }
 
@@ -75,11 +77,11 @@ export const MANAGED_FILE_SCHEMA: ExceptionRegistrySchema<ManagedFileRecord> = {
   validateRecord(core: ExceptionRecordCore, raw, index, errors) {
     const at = `exceptions[${String(index)}]`
     const file = raw["path"]
-    if (!isValidNonEmptyStringField(file, `${at}.path`, errors)) return undefined
-    const derived = managedFileId(file)
+    if (!getIsValidNonEmptyStringField(file, `${at}.path`, errors)) return undefined
+    const derived = deriveManagedFileId(file)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own path (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own path (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -87,7 +89,7 @@ export const MANAGED_FILE_SCHEMA: ExceptionRegistrySchema<ManagedFileRecord> = {
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly ManagedFileRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly ManagedFileRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -112,11 +114,11 @@ interface ManagedReport {
  * @param input.now - The clock `expires` is compared against; defaults to now.
  * @returns the `ManagedFiles` check.
  */
-export function managedFilesCheck(
+export function createManagedFilesCheck(
   input: { readonly cwd?: string; readonly now?: Date } = {},
 ): CheckDefinitionConfig {
   return {
-    run: ["node", scriptPath],
+    run: ["node", SCRIPT_PATH],
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
       const envelope = parseToolEnvelope<ManagedReport>(
@@ -140,13 +142,13 @@ export function managedFilesCheck(
       }
       const loaded = await loadExceptionRegistry({
         path: path.join(input.cwd ?? process.cwd(), MANAGED_FILES_REGISTRY_PATH),
-        schema: registrySchema,
+        schema: REGISTRY_SCHEMA,
       })
       if (!loaded.ok) {
         return {
           outcome: "fail",
           rationale: [
-            `ManagedFiles: ${MANAGED_FILES_REGISTRY_PATH} failed to load, so a drifted file cannot be judged:`,
+            `ManagedFiles: ${MANAGED_FILES_REGISTRY_PATH} failed to load, so a drifted file cannot be judged. Fix each error:`,
             ...loaded.errors.map((error) => `- ${error}`),
           ].join("\n"),
         }
@@ -156,13 +158,13 @@ export function managedFilesCheck(
       const accepted: string[] = []
       const unaccepted: string[] = []
       for (const { to, state: fileState } of files) {
-        const id = managedFileId(to)
+        const id = deriveManagedFileId(to)
         const record = byId.get(id)
         if (record === undefined) {
           unaccepted.push(`${to} is ${fileState}; add ${id} to accept it`)
           continue
         }
-        const missing = missingFields(record as unknown as Record<string, unknown>, now)
+        const missing = getMissingFields(record as unknown as Record<string, unknown>, now)
         if (missing.length === 0) accepted.push(`${to} is ${fileState}, accepted by ${id}`)
         else {
           unaccepted.push(

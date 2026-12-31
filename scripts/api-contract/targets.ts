@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 
@@ -17,19 +19,21 @@ import path from "node:path"
  * @param exportsField - The parsed `package.json` `exports`.
  * @returns The subpath keys (`"."`, `"./build"`, ...), in declaration order.
  */
-export function exportedApiSubpaths(exportsField: unknown): readonly string[] {
+export function getExportedApiSubpaths(exportsField: unknown): readonly string[] {
   if (typeof exportsField !== "object" || exportsField === null) return []
   // Only objects are searched, and only objects are recursed into, so a string value can never loop.
-  const isObject = (value: unknown): value is object => typeof value === "object" && value !== null
-  const hasTypes = (value: object): boolean =>
+  const getIsObject = (value: unknown): value is object =>
+    typeof value === "object" && value !== null
+  const getHasTypes = (value: object): boolean =>
     Object.entries(value).some(
       ([key, inner]) =>
-        (key === "types" && typeof inner === "string") || (isObject(inner) && hasTypes(inner)),
+        (key === "types" && typeof inner === "string") ||
+        (getIsObject(inner) && getHasTypes(inner)),
     )
   return Object.entries(exportsField)
     .filter(
       ([key, value]) =>
-        key.startsWith(".") && !key.includes("*") && isObject(value) && hasTypes(value),
+        key.startsWith(".") && !key.includes("*") && getIsObject(value) && getHasTypes(value),
     )
     .map(([key]) => key)
 }
@@ -40,8 +44,8 @@ export function exportedApiSubpaths(exportsField: unknown): readonly string[] {
  * @param entryPoint - One `typedoc.json` `entryPoints` entry.
  * @returns The subpath key it is exported as, by the default naming rule.
  */
-export function subpathForEntryPoint(entryPoint: string): string {
-  const name = targetNameFromEntryPoint(entryPoint)
+export function getSubpathForEntryPoint(entryPoint: string): string {
+  const name = getTargetNameFromEntryPoint(entryPoint)
   return name === "index" ? "." : `./${name}`
 }
 
@@ -50,24 +54,27 @@ export function subpathForEntryPoint(entryPoint: string): string {
  * covers could break in a patch release unnoticed. A documented entry point that is not exported
  * guards something users cannot import.
  * @param entryPoints - The `typedoc.json` `entryPoints`.
- * @param subpaths - The package's public subpaths ({@link exportedApiSubpaths}).
- * @param aliases - `package.json` `internal-package-contract.apiTargets`: a subpath whose entry point is not named after it, e.g. `{ ".": "src/runtime/index.ts" }`.
- * @returns The subpaths with no guarding entry point, and the entry points with no subpath.
+ * @param subpaths - The package's public subpaths ({@link getExportedApiSubpaths}).
+ * @param aliases - `package.json` `internal-package-contract.apiTargets`: a subpath whose entry point is not named after it, e.g. `{ ".": "src/runtime/index.ts" }`. Several subpaths may name one entry point; it guards each of them, and the subpath its own path gives as well.
+ * @returns The subpaths with no guarding entry point, and the entry points none of whose subpaths is exported.
  */
 export function compareExportsToEntryPoints(
   entryPoints: readonly string[],
   subpaths: readonly string[],
   aliases: Readonly<Record<string, string>> = {},
 ): { readonly unguarded: readonly string[]; readonly unexported: readonly string[] } {
-  const aliased = new Map(Object.entries(aliases).map(([subpath, entry]) => [entry, subpath]))
-  const guarded = new Set(
-    entryPoints.map((entry) => aliased.get(entry) ?? subpathForEntryPoint(entry)),
-  )
+  // Each entry point's subpaths: the one its path gives, and every alias that names it. An alias adds a subpath; it
+  // never takes away the one the path gives.
+  const getSubpathsOf = (entry: string): readonly string[] => [
+    getSubpathForEntryPoint(entry),
+    ...Object.keys(aliases).filter((subpath) => aliases[subpath] === entry),
+  ]
+  const guarded = new Set(entryPoints.flatMap(getSubpathsOf))
   const exported = new Set(subpaths)
   return {
     unguarded: subpaths.filter((subpath) => !guarded.has(subpath)),
     unexported: entryPoints.filter(
-      (entry) => !exported.has(aliased.get(entry) ?? subpathForEntryPoint(entry)),
+      (entry) => !getSubpathsOf(entry).some((subpath) => exported.has(subpath)),
     ),
   }
 }
@@ -83,7 +90,7 @@ export interface ApiContractTarget {
  * @param entryPoint - One `typedoc.json` `entryPoints` entry, e.g. "src/runtime/index.ts" or "src/index.ts".
  * @returns A short, filesystem-safe target name: "index" for the package root, or the entry point's containing directory name otherwise.
  */
-export function targetNameFromEntryPoint(entryPoint: string): string {
+export function getTargetNameFromEntryPoint(entryPoint: string): string {
   const withoutSrcPrefix = entryPoint.replace(/^\.?\/?src\//, "")
   const withoutIndexSuffix = withoutSrcPrefix.replace(/\/index\.tsx?$/, "").replace(/\.tsx?$/, "")
   return withoutIndexSuffix.length > 0 ? withoutIndexSuffix : "index"
@@ -93,7 +100,7 @@ export function targetNameFromEntryPoint(entryPoint: string): string {
  * @param entryPoint - One `typedoc.json` `entryPoints` entry, e.g. "src/runtime/index.ts".
  * @returns The built declaration file this source entry point maps to, per `scripts/emit-dts-shims.mjs`'s own convention: `dist/.dts/<same path>/index.d.ts`.
  */
-function mainEntryPointFilePathFor(entryPoint: string): string {
+function getMainEntryPointFilePathFor(entryPoint: string): string {
   return entryPoint.replace(/^\.?\/?src\//, "dist/.dts/").replace(/\.tsx?$/, ".d.ts")
 }
 
@@ -113,7 +120,7 @@ export async function readTargets(root: string): Promise<readonly ApiContractTar
     raw = (await readFile(typedocConfigPath)).toString()
   } catch (error) {
     throw new Error(
-      `Could not read ${typedocConfigPath}: the api-contract check derives its target entry points from typedoc.json's own "entryPoints".`,
+      `Could not read ${typedocConfigPath}: the api-contract check derives its target entry points from typedoc.json's own "entryPoints". Add typedoc.json with an "entryPoints" list.`,
       { cause: error },
     )
   }
@@ -122,7 +129,7 @@ export async function readTargets(root: string): Promise<readonly ApiContractTar
   try {
     parsed = JSON.parse(raw) as { entryPoints?: unknown }
   } catch (error) {
-    throw new Error(`${typedocConfigPath} is not valid JSON.`, { cause: error })
+    throw new Error(`${typedocConfigPath} is not valid JSON. Fix its syntax.`, { cause: error })
   }
 
   const entryPoints = parsed.entryPoints
@@ -131,14 +138,16 @@ export async function readTargets(root: string): Promise<readonly ApiContractTar
     entryPoints.length === 0 ||
     !entryPoints.every((e): e is string => typeof e === "string")
   ) {
-    throw new Error(`${typedocConfigPath} must declare a non-empty "entryPoints" array of strings.`)
+    throw new Error(
+      `${typedocConfigPath} must declare a non-empty "entryPoints" array of strings. Add the package's entry points to it.`,
+    )
   }
 
   await assertEveryExportIsGuarded(root, entryPoints, typedocConfigPath)
 
   return entryPoints.map((entryPoint) => ({
-    name: targetNameFromEntryPoint(entryPoint),
-    mainEntryPointFilePath: mainEntryPointFilePathFor(entryPoint),
+    name: getTargetNameFromEntryPoint(entryPoint),
+    mainEntryPointFilePath: getMainEntryPointFilePathFor(entryPoint),
   }))
 }
 
@@ -163,7 +172,7 @@ async function assertEveryExportIsGuarded(
   } catch {
     return
   }
-  const subpaths = exportedApiSubpaths(pkg.exports)
+  const subpaths = getExportedApiSubpaths(pkg.exports)
   if (subpaths.length === 0) return
   const { unguarded, unexported } = compareExportsToEntryPoints(
     entryPoints,
@@ -182,6 +191,6 @@ async function assertEveryExportIsGuarded(
     ),
   ]
   throw new Error(
-    `The package's public exports and the API contract's targets disagree:\n${problems.join("\n")}`,
+    `The package's public exports and the API contract's targets disagree:\n${problems.join("\n")}\nFix typedoc.json "entryPoints" or the package.json exports so they list the same entries.`,
   )
 }

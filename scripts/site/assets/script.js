@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 ;(function () {
   "use strict"
 
@@ -61,6 +63,75 @@
         },
       )
     })
+  })
+
+  // Install tabs: the WAI-ARIA Authoring Practices "Tabs" pattern with automatic activation. The page holds every
+  // package manager's panel as plain content, so with no script each command is visible; this turns the panels into
+  // tabs. Only the selected tab is in the Tab sequence (roving tabindex); Left and Right Arrow move between tabs and
+  // wrap, Home and End go to the first and last.
+  function nextTab(key, current, count) {
+    if (key === "ArrowRight") return (current + 1) % count
+    if (key === "ArrowLeft") return (current - 1 + count) % count
+    if (key === "Home") return 0
+    if (key === "End") return count - 1
+    return -1
+  }
+
+  document.querySelectorAll("[data-install-tabs]").forEach(function (group) {
+    var panels = Array.prototype.slice.call(group.querySelectorAll(".install-panel"))
+    if (panels.length === 0) {
+      return
+    }
+    var list = document.createElement("div")
+    list.className = "install-tablist"
+    list.setAttribute("role", "tablist")
+    list.setAttribute("aria-label", "Package manager")
+    var tabs = panels.map(function (panel) {
+      var tab = document.createElement("button")
+      tab.className = "install-tab"
+      tab.setAttribute("type", "button")
+      tab.setAttribute("role", "tab")
+      tab.setAttribute("id", panel.id + "-tab")
+      tab.setAttribute("aria-controls", panel.id)
+      tab.textContent = panel.getAttribute("data-install-label")
+      panel.setAttribute("role", "tabpanel")
+      panel.setAttribute("aria-labelledby", tab.getAttribute("id"))
+      list.appendChild(tab)
+      return tab
+    })
+
+    function select(index, moveFocus) {
+      tabs.forEach(function (tab, i) {
+        var selected = i === index
+        tab.setAttribute("aria-selected", String(selected))
+        tab.setAttribute("tabindex", selected ? "0" : "-1")
+        panels[i].hidden = !selected
+      })
+      if (moveFocus) {
+        tabs[index].focus()
+      }
+    }
+
+    list.addEventListener("keydown", function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return
+      }
+      var target = nextTab(event.key, tabs.indexOf(event.target), tabs.length)
+      if (target === -1 || tabs.indexOf(event.target) === -1) {
+        return
+      }
+      event.preventDefault()
+      select(target, true)
+    })
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener("click", function () {
+        select(i, false)
+      })
+    })
+
+    group.insertBefore(list, panels[0])
+    group.setAttribute("data-tabs-ready", "")
+    select(0, false)
   })
 
   // Theme toggle: persists an explicit choice in localStorage as

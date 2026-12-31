@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 export const LEGACY_JOIN: string
 export const VITEST_5_JOIN: string
 export const UPSTREAM_FIX_MARKER: string
 export const RUNNER_FILES: readonly string[]
 
-export function tempPathFor(file: string, pid: number): string
+export function getTempPathFor(file: string, pid: number): string
 
 export function writeFileAtomically(
   file: string,
@@ -11,13 +13,13 @@ export function writeFileAtomically(
   ops?: { write(file: string, text: string): void; rename(from: string, to: string): void },
 ): void
 
-export function majorOf(version: string): number | undefined
+export function getMajorOf(version: string): number | undefined
 
 export function classify(
   text: string,
 ): "patched" | "needs-patch" | "upstream-fixed" | "unrecognised"
 
-export function ancestorsOf(cwd: string): string[]
+export function getAncestorsOf(cwd: string): string[]
 
 export function findPackageDir(
   cwd: string,

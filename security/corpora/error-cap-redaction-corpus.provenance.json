@@ -1,0 +1,9 @@
+{
+  "package": "error-cap",
+  "version": "0.0.0",
+  "path": "redaction-corpus.json",
+  "sha256": "9db482eaf6ca3c52cce3bc5c3993665efa5328ad27a416a33fe06a7011431b2f",
+  "date": "2026-12-23",
+  "blob": "c818e2141ca21598bf3f17d6cf5575dcc9cdc23f",
+  "note": "version is error-cap's unreleased package.json value; blob is the git blob of redaction-corpus.json staged in error-cap for interim pack 6, every text a plain string"
+}

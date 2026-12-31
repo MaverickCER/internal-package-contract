@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `Commits`: every commit since `origin/main` is a Conventional Commit.
  *
@@ -20,8 +22,8 @@
  */
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import { commitlint as commitlintPreset } from "repo-contract/presets"
-import { degraded } from "./environment-exceptions.js"
-import { combinedOutput, resolveConfig } from "./shared.js"
+import { judgeDegradation } from "./environment-exceptions.js"
+import { combineOutput, resolveConfig } from "./shared.js"
 
 /** At or above this many consecutive non-conforming commits, treat the range as pre-adoption history (`warn`) rather than a regression (`fail`). */
 const PRE_ADOPTION_THRESHOLD = 8
@@ -44,7 +46,9 @@ const CONFIG_CANDIDATES = [
  * @param options.from - base ref (default `origin/main`).
  * @returns the `Commits` check.
  */
-export function commits(options: { readonly from?: string } = {}): CheckDefinitionConfig {
+export function createCommitsCheck(
+  options: { readonly from?: string } = {},
+): CheckDefinitionConfig {
   const from = options.from ?? "origin/main"
   const config = resolveConfig(CONFIG_CANDIDATES, "commitlint.config.mjs")
   const preset = commitlintPreset({ from })
@@ -58,12 +62,12 @@ export function commits(options: { readonly from?: string } = {}): CheckDefiniti
     ...preset,
     run,
     policy: (ctx): PolicyResult | Promise<PolicyResult> => {
-      const printed = combinedOutput(ctx.result)
+      const printed = combineOutput(ctx.result)
       if (
         ctx.result.exitCode !== 0 &&
         /unknown revision|ambiguous argument|bad revision|not a git repository/i.test(printed)
       ) {
-        return degraded({
+        return judgeDegradation({
           check: "Commits",
           code: "no-base",
           rationale: `Commits: could not resolve \`${from}..HEAD\`, so there is nothing to lint (fresh repo or missing base branch). Fetch \`${from}\` in CI to enable this check.`,
@@ -83,7 +87,7 @@ export function commits(options: { readonly from?: string } = {}): CheckDefiniti
       // test in commits.test.ts passing unchanged.
       const failingCommits = (printed.match(/⧗\s+--- input ---/g) ?? []).length
       if (ctx.result.exitCode !== 0 && failingCommits >= PRE_ADOPTION_THRESHOLD) {
-        return degraded({
+        return judgeDegradation({
           check: "Commits",
           code: "pre-adoption",
           rationale: [

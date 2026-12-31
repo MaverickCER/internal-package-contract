@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * The record shape of `.repo-contract/exceptions/coderabbit.json`, how a record's id is derived, and the blank
  * stub review.ts writes for a finding with no record yet.
@@ -11,11 +13,12 @@ import { createHash } from "node:crypto"
 import {
   EXCEPTION_TYPES,
   SECURITY_EXCEPTION_FIELD_KEYS,
-  emptyV2Fields,
-  isValidNonEmptyStringField,
+  createEmptyV2Fields,
+  getIsValidNonEmptyStringField,
   validateSecurityExceptionFields,
 } from "../../checks/exception-record.js"
 import type { ExceptionRegistrySchema, ExceptionType } from "../../checks/exception-record.js"
+import { getIsLegacyIdOf } from "../../checks/exception-record.js"
 import type { CoderabbitExceptionRecord, NormalizedFinding } from "./evidence-types.js"
 
 /** Every value a stored record's `severity` may hold: `"unknown"` included, since a record mirrors whatever `normalizeFinding` assigned. */
@@ -33,7 +36,7 @@ export const CODERABBIT_EXCEPTION_TYPES: readonly ExceptionType[] = EXCEPTION_TY
 
 /**
  * The check-namespaced semantic identity of one CodeRabbit finding:
- * `coderabbit:<file>:<severity>:<12-hex-char sha256 of the trimmed summary>`. Injective over a run
+ * `coderabbit:<file>:<severity>:<sha256 of the trimmed summary, all 64 hex characters>`. Injective over a run
  * (two findings with identical file+severity+summary are true duplicates); churns across a
  * re-review whose summary prose changed.
  * @param finding - The finding's (or record's) identity fields.
@@ -47,7 +50,7 @@ export function deriveCoderabbitExceptionId(finding: {
   readonly severity: string
   readonly summary: string
 }): string {
-  const hash = createHash("sha256").update(finding.summary.trim()).digest("hex").slice(0, 12)
+  const hash = createHash("sha256").update(finding.summary.trim()).digest("hex")
   return `coderabbit:${finding.file}:${finding.severity}:${hash}`
 }
 
@@ -70,7 +73,7 @@ export function createCoderabbitStub(
     remediation: "",
     method: "",
     exceptionType: "",
-    ...emptyV2Fields(),
+    ...createEmptyV2Fields(),
     file: finding.file,
     severity: finding.severity,
     summary: finding.summary,
@@ -85,19 +88,19 @@ export const CODERABBIT_EXCEPTION_SCHEMA: ExceptionRegistrySchema<CoderabbitExce
     const at = `exceptions[${String(index)}]`
     const { file, severity, summary } = raw
 
-    const fileValid = isValidNonEmptyStringField(file, `${at}.file`, errors)
+    const fileValid = getIsValidNonEmptyStringField(file, `${at}.file`, errors)
     const severityValid = SEVERITY_VALUES.has(severity)
     if (!severityValid) {
       errors.push(
-        `${at}.severity must be one of ${[...SEVERITY_VALUES].map((s) => JSON.stringify(s)).join(", ")} (got ${JSON.stringify(severity)}).`,
+        `${at}.severity must be one of ${[...SEVERITY_VALUES].map((s) => JSON.stringify(s)).join(", ")} (got ${JSON.stringify(severity)}). Set it to one of those.`,
       )
     }
-    const summaryValid = isValidNonEmptyStringField(summary, `${at}.summary`, errors)
+    const summaryValid = getIsValidNonEmptyStringField(summary, `${at}.summary`, errors)
 
     const security = validateSecurityExceptionFields(raw, index, CODERABBIT_EXCEPTION_TYPES, errors)
     if (security?.method === "mechanical-reverification") {
       errors.push(
-        `${at}.method must be "independent-human-review" for a CodeRabbit waiver: there is no tool this check can mechanically re-run to substantiate dismissing an AI-generated finding (repo-contract ADR 0014).`,
+        `${at}.method must be "independent-human-review" for a CodeRabbit waiver: there is no tool this check can mechanically re-run to substantiate dismissing an AI-generated finding (repo-contract ADR 0014). Set method to "independent-human-review".`,
       )
       return undefined
     }
@@ -107,15 +110,17 @@ export const CODERABBIT_EXCEPTION_SCHEMA: ExceptionRegistrySchema<CoderabbitExce
 
     const identity = { file, severity: severity as string, summary }
     const derived = deriveCoderabbitExceptionId(identity)
-    if (derived !== core.id) {
+    // A legacy 12-hex id of this same record is accepted and carried forward as the full id, so the next write
+    // stores it (accept-and-rewrite).
+    if (derived !== core.id && !getIsLegacyIdOf(core.id, derived)) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file/severity/summary (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own file/severity/summary (${JSON.stringify(derived)}). Set the id to that value.`,
       )
       return undefined
     }
 
     return {
-      id: core.id,
+      id: derived,
       version: 1,
       justification: core.justification,
       ...security,

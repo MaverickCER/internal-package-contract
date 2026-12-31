@@ -11,7 +11,7 @@
  */
 import baseline from "./config/stryker.config.mjs"
 
-import { ENTRY_SHELLS, NON_RUNTIME, SCOPE_DIRS } from "./scope.mjs"
+import { ENTRY_SHELLS, NON_RUNTIME, SCOPE_DIRS, SCOPE_FILES } from "./scope.mjs"
 
 export default {
   ...baseline,
@@ -19,9 +19,10 @@ export default {
   // (see scope.mjs), whose logic lives in modules this does cover.
   mutate: [
     ...SCOPE_DIRS.map((dir) => `${dir}/**/*.{ts,mjs}`),
+    ...SCOPE_FILES,
     ...[...NON_RUNTIME, ...ENTRY_SHELLS].map((glob) => `!${glob}`),
   ],
-  disableTypeChecks: "{checks,scripts,bin,runtime,test}/**/*.{ts,mjs}",
+  disableTypeChecks: "{checks,scripts,bin,runtime,test,config}/**/*.{ts,mjs}",
   // Several suites run the real TypeScript compiler and API Extractor; a mutant that slows them must
   // not be mistaken for a hang on a runner slower than a developer's machine, or on a laptop that is swapping:
   // a different mutant timed out in each of five full runs and none did alone, so 2 minutes was a stall, not a loop.
@@ -30,4 +31,8 @@ export default {
   // full run, never alone or with its folder, which points at a runner worn down late in a run (the cause is
   // not proven). A fresh runner every so often is the cheap guard, and the run stays cold and exact.
   maxTestRunnerReuse: 1500,
+  // The initial run is this repository's whole suite in one runner with per-test coverage. On a laptop under load
+  // it takes longer than Stryker's 5-minute default. This limit judges no mutant: it only ends a run whose initial
+  // test run hangs.
+  dryRunTimeoutMinutes: 30,
 }

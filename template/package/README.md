@@ -52,6 +52,11 @@ npm install {{name}}
 
 <!-- ipc:prompt: current status, the versioning and breaking-change policy ([VERSIONING.md](VERSIONING.md)), how to upgrade, where the changelog is, and how to report bugs ([SUPPORT.md](SUPPORT.md)). -->
 
+## Works with
+
+<!-- ipc:begin works-with -->
+<!-- ipc:end works-with -->
+
 ## Documentation
 
 <!-- ipc:prompt: link the guide, API reference, examples, and architecture notes. Keep detail there, not here. -->

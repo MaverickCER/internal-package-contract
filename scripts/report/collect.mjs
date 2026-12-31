@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // The facts a change report is made of, read from what the repository and the contract already
 // hold. The sources are git, the pending changesets, the exception registries, the decision
 // records, the manifest, and the last contract run's report (`reports/contract/report.json`).
@@ -7,6 +9,12 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
+import {
+  getBenchmarkMovement,
+  bundleSizes,
+  getContractDiffs,
+  getManagedChanges,
+} from "./sections.mjs"
 
 /** Where the contract's last run wrote what each check found. */
 export const REPORT_PATH = "reports/contract/report.json"
@@ -16,20 +24,20 @@ export const REPORT_PATH = "reports/contract/report.json"
  * @param {string[]} args - what to ask git.
  * @returns {string} what git printed; nothing when it failed, so a ref or a file that is not there reads as empty.
  */
-function git(cwd, args) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 }).stdout
+function getGit(cwd, args) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: Infinity }).stdout
 }
 
 /** @param {string} cwd @param {string} ref @returns {boolean} whether git knows the ref. */
-const refExists = (cwd, ref) =>
+const getRefExists = (cwd, ref) =>
   spawnSync("git", ["rev-parse", "--verify", "-q", ref], { cwd }).status === 0
 
 /**
  * @param {string} cwd - the repository.
  * @returns {string | undefined} the branch changes are measured against: `origin/main`, else `main`.
  */
-export function defaultBase(cwd) {
-  return ["origin/main", "main"].find((ref) => refExists(cwd, ref))
+export function getDefaultBase(cwd) {
+  return ["origin/main", "main"].find((ref) => getRefExists(cwd, ref))
 }
 
 /**
@@ -53,10 +61,10 @@ export const AREAS = [
 ]
 
 /** @param {string} file @returns {string} the area of it; anything else is configuration. */
-export const areaOf = (file) => AREAS.find(({ test }) => test(file))?.area ?? "Configuration"
+export const getAreaOf = (file) => AREAS.find(({ test }) => test(file))?.area ?? "Configuration"
 
 /** @param {string} text @returns {number} how many lines it has, a final newline not starting another. */
-const lineCount = (text) =>
+const getLineCount = (text) =>
   text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
 
 /**
@@ -65,13 +73,13 @@ const lineCount = (text) =>
  * @returns {{ path: string, status: string, added: number, removed: number }[]} each file that differs from the base,
  *   with how it changed, for committed changes and the working tree alike, in path order.
  */
-export function changedFiles(cwd, base) {
+export function getChangedFiles(cwd, base) {
   // Both listings are of the same files in the same order, so a file's line counts are the row at its position. A
   // binary file has no line counts, which git prints as "-".
-  const counts = git(cwd, ["diff", "--numstat", "--no-renames", base])
+  const counts = getGit(cwd, ["diff", "--numstat", "--no-renames", base])
     .split("\n")
     .map((row) => row.split("\t"))
-  const tracked = git(cwd, ["diff", "--name-status", "--no-renames", base])
+  const tracked = getGit(cwd, ["diff", "--name-status", "--no-renames", base])
     .split("\n")
     .filter(Boolean)
     .map((row, index) => {
@@ -85,13 +93,13 @@ export function changedFiles(cwd, base) {
         removed: Number(counts[index]?.[1]) || 0,
       }
     })
-  const untracked = git(cwd, ["ls-files", "--others", "--exclude-standard"])
+  const untracked = getGit(cwd, ["ls-files", "--others", "--exclude-standard"])
     .split("\n")
     .filter(Boolean)
     .map((file) => ({
       path: file,
       status: "A",
-      added: lineCount(readFileSync(path.join(cwd, file)).toString()),
+      added: getLineCount(readFileSync(path.join(cwd, file)).toString()),
       removed: 0,
     }))
   return [...tracked, ...untracked].sort((a, b) => a.path.localeCompare(b.path))
@@ -106,7 +114,7 @@ const ENTRY = /^"([^"]+)": (\w+)$/
  * @param {string} cwd - the repository.
  * @returns {{ package: string, bump: string, summary: string, file: string }[]} each pending changeset.
  */
-export function changesets(cwd) {
+export function getChangesets(cwd) {
   const directory = path.join(cwd, ".changeset")
   if (!existsSync(directory)) return []
   const pending = readdirSync(directory).filter(
@@ -132,7 +140,7 @@ export function changesets(cwd) {
  * @param {() => string} read - how to read a registry's text; it may throw, or give nothing, when there is none.
  * @returns {Map<string, string>} each record's id and its reason; nothing for text that is not a registry.
  */
-function recordsOf(read) {
+function getRecordsOf(read) {
   try {
     return new Map(
       JSON.parse(read()).exceptions.map(
@@ -154,18 +162,20 @@ function recordsOf(read) {
  * @returns {{ registry: string, id: string, justification: string, change: "added" | "removed" }[]} the exceptions the
  *   change records or retires, with the reason given for each, registry by registry.
  */
-export function exceptionChanges(cwd, base) {
+export function getExceptionChanges(cwd, base) {
   const directory = path.join(cwd, ".repo-contract", "exceptions")
   const names = new Set([
     // Stryker disable next-line ArrayDeclaration: equivalent -- a placeholder name is not a registry anywhere, so it reads as none.
     ...(existsSync(directory) ? readdirSync(directory) : []),
-    ...git(cwd, ["ls-tree", "--name-only", base, ".repo-contract/exceptions/"])
+    ...getGit(cwd, ["ls-tree", "--name-only", base, ".repo-contract/exceptions/"])
       .split("\n")
       .map((name) => path.basename(name)),
   ])
   return [...names].sort().flatMap((name) => {
-    const now = recordsOf(() => readFileSync(path.join(directory, name)).toString())
-    const before = recordsOf(() => git(cwd, ["show", `${base}:.repo-contract/exceptions/${name}`]))
+    const now = getRecordsOf(() => readFileSync(path.join(directory, name)).toString())
+    const before = getRecordsOf(() =>
+      getGit(cwd, ["show", `${base}:.repo-contract/exceptions/${name}`]),
+    )
     const registry = path.basename(name, ".json")
     return [
       ...[...now]
@@ -193,8 +203,8 @@ export function exceptionChanges(cwd, base) {
  * @param {string} base - the ref to measure against.
  * @returns {{ file: string, title: string }[]} the decision records the change adds, by their first heading.
  */
-export function newDecisions(cwd, base) {
-  const added = git(cwd, [
+export function getNewDecisions(cwd, base) {
+  const added = getGit(cwd, [
     "diff",
     "--name-only",
     "--diff-filter=A",
@@ -203,7 +213,7 @@ export function newDecisions(cwd, base) {
     "--",
     "specs/decisions/",
   ])
-  const untracked = git(cwd, [
+  const untracked = getGit(cwd, [
     "ls-files",
     "--others",
     "--exclude-standard",
@@ -232,7 +242,7 @@ const DEPENDENCY_FIELDS = [
  * @param {() => string} read - how to read a manifest's text; it may throw, or give nothing, when there is none.
  * @returns {Map<string, { field: string, name: string, range: string }>} each dependency, by its field and name.
  */
-function dependenciesOf(read) {
+function getDependenciesOf(read) {
   try {
     const manifest = JSON.parse(read())
     return new Map(
@@ -255,9 +265,9 @@ function dependenciesOf(read) {
  * @returns {{ name: string, field: string, from: string | undefined, to: string | undefined }[]} each dependency added,
  *   removed or moved to another range, by field and name.
  */
-export function dependencyChanges(cwd, base) {
-  const now = dependenciesOf(() => readFileSync(path.join(cwd, "package.json")).toString())
-  const before = dependenciesOf(() => git(cwd, ["show", `${base}:package.json`]))
+export function getDependencyChanges(cwd, base) {
+  const now = getDependenciesOf(() => readFileSync(path.join(cwd, "package.json")).toString())
+  const before = getDependenciesOf(() => getGit(cwd, ["show", `${base}:package.json`]))
   return [...new Set([...now.keys(), ...before.keys()])]
     .sort()
     .filter((key) => now.get(key)?.range !== before.get(key)?.range)
@@ -275,7 +285,7 @@ export function dependencyChanges(cwd, base) {
  *   undefined when the contract has not been run here, or its report cannot be read.
  */
 // Stryker disable BlockStatement: equivalent -- leaving the catch without a return also gives undefined.
-export function contractChecks(cwd) {
+export function getContractChecks(cwd) {
   try {
     return JSON.parse(readFileSync(path.join(cwd, REPORT_PATH)).toString()).checks.map(
       (/** @type {{ id: string, outcome: string, rationale?: string }} */ check) => ({
@@ -301,21 +311,26 @@ export function collect(cwd, base) {
   const { name, version } = existsSync(manifest)
     ? JSON.parse(readFileSync(manifest).toString())
     : {}
-  const files = changedFiles(cwd, base)
+  const files = getChangedFiles(cwd, base)
+  const checks = getContractChecks(cwd)
   return {
     package: name ?? path.basename(cwd),
     version,
     base,
-    head: git(cwd, ["rev-parse", "--short", "HEAD"]).trim(),
+    head: getGit(cwd, ["rev-parse", "--short", "HEAD"]).trim(),
     files,
     // Only the changesets this change adds or edits; one it removes is no longer listed. The ones
     // already waiting on the base are not part of it.
-    changesets: changesets(cwd).filter(({ file }) =>
+    changesets: getChangesets(cwd).filter(({ file }) =>
       files.some((changed) => changed.path === `.changeset/${file}`),
     ),
-    exceptions: exceptionChanges(cwd, base),
-    decisions: newDecisions(cwd, base),
-    dependencies: dependencyChanges(cwd, base),
-    checks: contractChecks(cwd),
+    exceptions: getExceptionChanges(cwd, base),
+    decisions: getNewDecisions(cwd, base),
+    dependencies: getDependencyChanges(cwd, base),
+    checks,
+    contracts: getContractDiffs(checks),
+    benchmarks: getBenchmarkMovement(cwd, base),
+    sizes: bundleSizes(cwd, base),
+    managed: getManagedChanges(files),
   }
 }

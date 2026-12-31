@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // What a published benchmark page or warning shows of a failure's message: its first line, with every
 // absolute path cut to its file name. The stack trace and the paths of the machine that ran the benchmark
 // stay in results.json.
@@ -24,6 +26,6 @@ function redact(token) {
  * @param {string} message - an error message, possibly with a stack trace.
  * @returns {string} its first line, with absolute paths reduced to their file name.
  */
-export function publicMessage(message) {
+export function getPublicMessage(message) {
   return message.split("\n")[0].split(DELIMITER).map(redact).join("")
 }

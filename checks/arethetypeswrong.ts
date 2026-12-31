@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `TypeResolution`: the published types resolve under every module resolution a consumer may use.
  *
@@ -19,20 +21,24 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { CheckDefinitionConfig, PolicyContext, PolicyResult } from "repo-contract"
 import { arethetypeswrong as arethetypeswrongPreset } from "repo-contract/presets"
-import { abnormalTermination, combinedOutput } from "./shared.js"
+import { describeAbnormalTermination, combineOutput } from "./shared.js"
 
-const scriptPath = path.join(
+const SCRIPT_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "scripts",
   "run-attw.mjs",
 )
 
-export const arethetypeswrong: CheckDefinitionConfig = {
-  run: ["node", scriptPath, "--exclude=schema"],
+export const ARETHETYPESWRONG_CHECK: CheckDefinitionConfig = {
+  run: ["node", SCRIPT_PATH, "--exclude=schema"],
   policy: async (ctx): Promise<PolicyResult> => {
-    const terminated = abnormalTermination(ctx.result, "@arethetypeswrong/cli")
-    if (terminated) return { outcome: "fail", rationale: `TypeResolution: ${terminated}` }
+    const terminated = describeAbnormalTermination(ctx.result, "@arethetypeswrong/cli")
+    if (terminated)
+      return {
+        outcome: "fail",
+        rationale: `TypeResolution: ${terminated} Install it with \`npm install\`, then run the check again.`,
+      }
 
     let value: unknown
     try {
@@ -46,10 +52,10 @@ export const arethetypeswrong: CheckDefinitionConfig = {
       )
       // Stryker restore StringLiteral
     } catch {
-      const printed = combinedOutput(ctx.result).slice(-3000)
+      const printed = combineOutput(ctx.result).slice(-3000)
       return {
         outcome: "fail",
-        rationale: `TypeResolution: @arethetypeswrong/cli did not produce a readable JSON report.${printed ? `\n${printed}` : ""}`,
+        rationale: `TypeResolution: @arethetypeswrong/cli did not produce a readable JSON report. Run \`npm run build\`, then run the check again.${printed ? `\n${printed}` : ""}`,
       }
     }
 
@@ -69,7 +75,7 @@ export const arethetypeswrong: CheckDefinitionConfig = {
     if (value !== null && typeof value === "object") {
       const raw = (value as { problems?: Record<string, unknown[]> }).problems
       if (raw && typeof raw === "object") {
-        const kept: Record<string, unknown[]> = {}
+        const kept = Object.create(null) as Record<string, unknown[]>
         for (const [kind, group] of Object.entries(raw)) {
           const filtered = (Array.isArray(group) ? group : []).filter(
             (p) =>
@@ -102,6 +108,7 @@ export const arethetypeswrong: CheckDefinitionConfig = {
     }
     // Stryker restore StringLiteral
 
-    return arethetypeswrongPreset.policy(synthetic)
+    // repo-contract's preset is a factory from 0.16.0; its defaults are the options this check runs with.
+    return arethetypeswrongPreset().policy(synthetic)
   },
 }

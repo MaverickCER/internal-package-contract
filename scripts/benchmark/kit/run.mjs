@@ -1,14 +1,16 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Runs a defined suite and produces the results object. It holds raw per-tier measurements for every group,
 // plus an `analysis` section that turns those measurements into what the checks and reports read:
 //   1. endToEnd: what adopting the package adds to one operation, at every size
-//   2. complexity: how each group scales, and whether that matches its documented big-O (`agreement`)
+//   2. complexity: how each group scales, and whether that matches its documented big-O (`judgeAgreement`)
 //   3. contribution: which functions make up the end-to-end operation, and how much time each is
 //                      responsible for (nested calls counted once, against the operation's total)
 //   4. cost: the estimated price at the typical and the largest size
 //   5. coverage: what each benchmark covers of the public functions, which `BenchmarkCoverage` reads
 //
 // Every group varies one variable: the suite's unit, or one other variable with the rest held at base values.
-// So each group has one growth class. `agreement` calls neighbouring classes "close" and two or more apart
+// So each group has one growth class. `judgeAgreement` calls neighbouring classes "close" and two or more apart
 // "differs"; only "differs" fails the complexity gate (gates.mjs). `--quick` swaps in `QUICK_TIERS` and short
 // sampling, for a smoke test and not for results that are committed.
 
@@ -16,9 +18,25 @@ import { classifyGroup, MIN_R_SQUARED } from "../classify-complexity.mjs"
 import { estimateCost, DEFAULT_RATES } from "./cost-model.mjs"
 import { collectBundleSizes, collectEnvironment, collectGit } from "./environment.mjs"
 import { computeDurationStats, computePairedStats, sample, samplePaired } from "./measure.mjs"
-import { COMPLEXITY_NOTATION, expectationOf, groupName, parseGroup } from "./define.mjs"
-import { QUICK_TIERS, tierName } from "./tiers.mjs"
+import { COMPLEXITY_NOTATION, getExpectation, formatGroupName, parseGroup } from "./define.mjs"
+import { QUICK_TIERS, formatTierName } from "./tiers.mjs"
 
+/**
+ * The version of the results file shape, currently 4.
+ *
+ * @remarks
+ * {@link runSuite} writes it to `metadata.schemaVersion`, and {@link validateResults} refuses a results
+ * file whose value differs.
+ *
+ * @example
+ * ```ts
+ * import { RESULTS_SCHEMA_VERSION } from "@maverickcer/internal-package-contract/benchmark"
+ *
+ * console.log(RESULTS_SCHEMA_VERSION) // 4
+ * ```
+ *
+ * @see {@link validateResults}
+ */
 export const RESULTS_SCHEMA_VERSION = 4
 
 const CLASS_ORDER = Object.keys(COMPLEXITY_NOTATION)
@@ -29,27 +47,45 @@ const CLASS_ORDER = Object.keys(COMPLEXITY_NOTATION)
  * @param {Record<string, string | undefined>} env
  * @returns {string}
  */
-export function generatedBy(env) {
+export function getGeneratedBy(env) {
   if (!env["CI"]) return "npm run benchmark"
   const workflow = env["GITHUB_WORKFLOW"]
   const run = env["GITHUB_RUN_ID"]
   return workflow && run ? `ci: ${workflow} (run ${run})` : "ci"
 }
 
-function median(values) {
+function getMedian(values) {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.floor(sorted.length / 2)] ?? 0
 }
 
 /**
- * How closely a measured class agrees with the documented expectation. Neighbouring classes are
- * "close": a bounded ladder cannot reliably tell constant from logarithmic, or linear from
- * linearithmic (see classify-complexity.mjs). Two or more classes apart is a real difference.
+ * Says how closely a measured growth class agrees with the documented one.
+ *
+ * @remarks
+ * Classes are compared by their distance in the order of {@link COMPLEXITY_NOTATION}. The same class is
+ * `matches`. Neighbouring classes are `close`, since a bounded ladder cannot reliably tell constant from
+ * logarithmic or linear from linearithmic. Two or more apart is `differs`. A measurement of `null` (no
+ * class could be fitted) is `unknown`. Only `differs` fails the complexity gate. A class name outside
+ * {@link ComplexityClass} gives a meaningless distance, so pass only valid names.
+ *
  * @param {string | null} measured - the measured class.
  * @param {string} expected - the documented class.
  * @returns {"matches" | "close" | "differs" | "unknown"} the agreement.
+ * @example
+ * ```ts
+ * import { judgeAgreement } from "@maverickcer/internal-package-contract/benchmark"
+ *
+ * console.log(judgeAgreement("linear", "linear")) // "matches"
+ * console.log(judgeAgreement("linearithmic", "linear")) // "close"
+ * console.log(judgeAgreement("quadratic", "linear")) // "differs"
+ * console.log(judgeAgreement(null, "linear")) // "unknown"
+ * ```
+ *
+ * @see {@link ComplexityClass}
+ * @see {@link analyze}
  */
-export function agreement(measured, expected) {
+export function judgeAgreement(measured, expected) {
   if (measured === null) return "unknown"
   const distance = Math.abs(CLASS_ORDER.indexOf(measured) - CLASS_ORDER.indexOf(expected))
   if (distance === 0) return "matches"
@@ -72,13 +108,13 @@ async function measureTier({ n, unit, held, setup, run, teardown, fresh, samplin
     const raw = await sample(() => run(ctx), options)
     const durationMs = computeDurationStats(raw.wallMs, raw.configuration.warmupIterations)
     return {
-      id: `${group}@${tierName(n)}`,
+      id: `${group}@${formatTierName(n)}`,
       status: "completed",
       inputs: { [unit]: n },
-      ...heldField(held),
+      ...getHeldField(held),
       durationMs,
       cpuMs: computeDurationStats(raw.cpuMs, raw.configuration.warmupIterations),
-      heapDeltaBytes: median(raw.heapDeltaBytes),
+      heapDeltaBytes: getMedian(raw.heapDeltaBytes),
       opsPerSecond: durationMs.medianMs > 0 ? 1000 / durationMs.medianMs : null,
       configuration: raw.configuration,
     }
@@ -107,8 +143,8 @@ async function measureEndToEndPair({ tiers, unit, suite, sampling, onProgress })
   for (const n of tiers) {
     onProgress?.(`${names.baseline} n=${String(n)}`)
     onProgress?.(`${names.withPackage} n=${String(n)}`)
-    const ctx = {}
-    const sides = {}
+    const ctx = Object.create(null)
+    const sides = Object.create(null)
     try {
       for (const key of ["baseline", "withPackage"]) {
         const side = suite.endToEnd[key]
@@ -137,28 +173,28 @@ async function measureEndToEndPair({ tiers, unit, suite, sampling, onProgress })
         options.minIterations = Math.max(options.minIterations ?? 0, TYPICAL_MIN_PAIRS)
       }
       const raw = await samplePaired({ a: sides.baseline, b: sides.withPackage }, options)
-      const entry = (group, data, extra) => {
+      const getEntry = (group, data, extra) => {
         const durationMs = computeDurationStats(data.wallMs, raw.configuration.warmupIterations)
         return {
-          id: `${group}@${tierName(n)}`,
+          id: `${group}@${formatTierName(n)}`,
           status: "completed",
           inputs: { [unit]: n },
           durationMs,
           cpuMs: computeDurationStats(data.cpuMs, raw.configuration.warmupIterations),
-          heapDeltaBytes: median(data.heapDeltaBytes),
+          heapDeltaBytes: getMedian(data.heapDeltaBytes),
           opsPerSecond: durationMs.medianMs > 0 ? 1000 / durationMs.medianMs : null,
           configuration: raw.configuration,
           ...extra,
         }
       }
-      groups.baseline[tierName(n)] = entry(names.baseline, raw.a, {})
-      groups.withPackage[tierName(n)] = entry(names.withPackage, raw.b, {
+      groups.baseline[formatTierName(n)] = getEntry(names.baseline, raw.a, {})
+      groups.withPackage[formatTierName(n)] = getEntry(names.withPackage, raw.b, {
         paired: computePairedStats(raw.differenceMs),
       })
     } catch (error) {
       for (const key of ["baseline", "withPackage"]) {
-        groups[key][tierName(n)] = {
-          id: `${names[key]}@${tierName(n)}`,
+        groups[key][formatTierName(n)] = {
+          id: `${names[key]}@${formatTierName(n)}`,
           status: "failed",
           inputs: { [unit]: n },
           error: { name: error?.name ?? "Error", message: String(error?.message ?? error) },
@@ -177,7 +213,7 @@ async function measureEndToEndPair({ tiers, unit, suite, sampling, onProgress })
 }
 
 /** @param {Record<string, number>} held @returns {{ held?: Record<string, number> }} the field, only when another variable was held. */
-function heldField(held) {
+function getHeldField(held) {
   return Object.keys(held).length > 0 ? { held } : {}
 }
 
@@ -188,7 +224,7 @@ function heldField(held) {
  * @param {number} n - the size of the variable being swept.
  * @returns {Record<string, number>} every variable's value.
  */
-export function valuesAt({ suiteUnit, variable, primaryValue, benchmark }, n) {
+export function getValuesAt({ suiteUnit, variable, primaryValue, benchmark }, n) {
   const values = { [suiteUnit]: primaryValue }
   for (const sweep of benchmark.sweeps ?? []) values[sweep.variable] = sweep.baseValue
   values[variable] = n
@@ -196,14 +232,14 @@ export function valuesAt({ suiteUnit, variable, primaryValue, benchmark }, n) {
 }
 
 /**
- * @param {object | undefined} context - see {@link valuesAt}; `undefined` for a group with one variable.
+ * @param {object | undefined} context - see {@link getValuesAt}; `undefined` for a group with one variable.
  * @param {string} variable - the variable being swept.
  * @param {number} n
  * @returns {Record<string, number>} the values of every other variable at this size.
  */
-function heldAt(context, variable, n) {
+function getHeldAt(context, variable, n) {
   return Object.fromEntries(
-    Object.entries(valuesAt(context, n)).filter(([name]) => name !== variable),
+    Object.entries(getValuesAt(context, n)).filter(([name]) => name !== variable),
   )
 }
 
@@ -218,20 +254,20 @@ async function measureGroup({
   onProgress,
   context,
 }) {
-  const entries = {}
+  const entries = Object.create(null)
   for (const n of tiers) {
     onProgress?.(`${group} n=${String(n)}`)
     try {
-      entries[tierName(n)] = await measureTier({
+      entries[formatTierName(n)] = await measureTier({
         n,
         unit,
-        held: heldAt(context, unit, n),
+        held: getHeldAt(context, unit, n),
         group,
         setup: benchmark.setup
           ? (size) =>
               benchmark.setup(size, variant?.options, {
                 variable: unit,
-                values: valuesAt(context, size),
+                values: getValuesAt(context, size),
               })
           : undefined,
         run: (ctx) => benchmark.run(ctx),
@@ -240,11 +276,11 @@ async function measureGroup({
         sampling: { ...sampling, ...(benchmark.sampling ?? {}) },
       })
     } catch (error) {
-      entries[tierName(n)] = {
-        id: `${group}@${tierName(n)}`,
+      entries[formatTierName(n)] = {
+        id: `${group}@${formatTierName(n)}`,
         status: "failed",
         inputs: { [unit]: n },
-        ...heldField(heldAt(context, unit, n)),
+        ...getHeldField(getHeldAt(context, unit, n)),
         error: { name: error?.name ?? "Error", message: String(error?.message ?? error) },
       }
     }
@@ -253,7 +289,7 @@ async function measureGroup({
 }
 
 /** Compact `{ tier: { medianMs, inputs } }` view of one group, the shape classify-complexity reads. */
-function measurementsOf(group) {
+function getMeasurementsOf(group) {
   return Object.fromEntries(
     Object.entries(group.tiers)
       .filter(([, entry]) => entry.status === "completed")
@@ -264,15 +300,72 @@ function measurementsOf(group) {
   )
 }
 
-function completedAt(group, n) {
-  const entry = group?.tiers[tierName(n)]
+function getCompletedAt(group, n) {
+  const entry = group?.tiers[formatTierName(n)]
   return entry?.status === "completed" ? entry : undefined
 }
 
 /**
+ * Runs a defined suite and returns the results object.
+ *
+ * @remarks
+ * The results hold raw per-tier measurements for every group (the end-to-end baseline and with-package
+ * pair, then each function, variant and swept variable), plus an `analysis` section from {@link analyze}.
+ * The end-to-end pair is sampled interleaved. A tier whose operation throws is recorded with
+ * `status: "failed"` and its error; the run goes on and the promise does not reject for it.
+ *
+ * Options: `quick` swaps in {@link QUICK_TIERS} and short sampling (`targetDurationMs` 80, `maxIterations`
+ * 20); `tiers` and `sampling`, when given, take precedence over that; `only` limits the run to the listed
+ * function ids, and `"end-to-end"` names the pair (an empty list runs everything); `rates` overrides
+ * {@link DEFAULT_RATES}; `root` (default the working directory) is where the git state and the
+ * `bundleFiles` are read from; `onProgress` is told each group and size as it starts; `now` (default a new
+ * `Date`) supplies the clock for the timing metadata.
+ *
+ * Reads and runs: it executes the suite's own `setup`, `run` and `teardown` in this process, so run only a
+ * suite you trust. It collects the machine description (including the physical core count, read with
+ * `sysctl` on macOS and from `/proc/cpuinfo` on Linux), runs `git` in `root` to record the commit, branch
+ * and dirty state, and reads and gzips the `bundleFiles` under `root`. It writes no file: the caller writes
+ * the returned object.
+ *
  * @param {object} suite - a suite returned by defineSuite.
  * @param {{ quick?: boolean, only?: readonly string[], sampling?: object, rates?: object, root?: string, bundleFiles?: readonly string[], onProgress?: (message: string) => void, now?: () => Date }} [options] - run controls.
  * @returns {Promise<object>} the complete results object (schema version 4).
+ * @throws TypeError when `suite` is not a suite from {@link defineSuite}. Failures inside benchmarked
+ *   functions are recorded in the results, not thrown.
+ * @example
+ * ```ts
+ * import { QUICK_TIERS, defineSuite, runSuite, validateResults } from "@maverickcer/internal-package-contract/benchmark"
+ *
+ * const suite = defineSuite({
+ *   package: { name: "my-package" },
+ *   workload: { unit: "record", description: "One record in the input list." },
+ *   endToEnd: {
+ *     purpose: "Shows what routing records through the package adds to a plain loop over them.",
+ *     baseline: { description: "Loops over the records without the package.", run: () => 0 },
+ *     withPackage: { description: "Handles the same records through the package.", run: () => 0 },
+ *     variables: [{ name: "record", description: "The number of records.", how: "swept" }],
+ *   },
+ *   functions: [
+ *     {
+ *       id: "count",
+ *       name: "count",
+ *       why: "Counting is the one operation the package performs on every record.",
+ *       poorPerformanceMeans: "A slow count delays every request that reads records.",
+ *       expectedComplexity: "constant",
+ *       complexityReason: "It returns a length and never looks at the records themselves.",
+ *       variables: [{ name: "record", description: "The number of records.", how: "swept" }],
+ *       run: () => 0,
+ *     },
+ *   ],
+ * })
+ * const results = await runSuite(suite, { quick: true, tiers: QUICK_TIERS.slice(0, 4), sampling: { targetDurationMs: 10 } })
+ * console.log(validateResults(results)) // []
+ * ```
+ *
+ * @see {@link defineSuite}
+ * @see {@link analyze}
+ * @see {@link validateResults}
+ * @see {@link renderReport}
  */
 export async function runSuite(suite, options = {}) {
   const now = options.now ?? (() => new Date())
@@ -281,10 +374,11 @@ export async function runSuite(suite, options = {}) {
   const unit = suite.workload.unit
   const sampling =
     options.sampling ?? (options.quick ? { targetDurationMs: 80, maxIterations: 20 } : {})
-  const selected = (id) => !options.only || options.only.length === 0 || options.only.includes(id)
-  const results = {}
+  const getSelected = (id) =>
+    !options.only || options.only.length === 0 || options.only.includes(id)
+  const results = Object.create(null)
 
-  if (selected("end-to-end")) {
+  if (getSelected("end-to-end")) {
     const pair = await measureEndToEndPair({
       tiers,
       unit,
@@ -297,7 +391,7 @@ export async function runSuite(suite, options = {}) {
   }
 
   for (const benchmark of suite.functions) {
-    if (!selected(benchmark.id)) continue
+    if (!getSelected(benchmark.id)) continue
     const variants = benchmark.variants?.length ? benchmark.variants : [undefined]
     const benchmarkTiers = benchmark.tiers ?? tiers
     for (const variant of variants) {
@@ -312,7 +406,7 @@ export async function runSuite(suite, options = {}) {
         })),
       ]
       for (const { variable, tiers: ladder, primaryValue } of sweeps) {
-        const group = groupName(
+        const group = formatGroupName(
           benchmark.id,
           variant?.name,
           variable === unit ? undefined : variable,
@@ -343,9 +437,9 @@ export async function runSuite(suite, options = {}) {
         analysis.endToEnd
           .filter((row) => row.overheadMs > 0)
           .map((row) => [
-            tierName(row.n),
+            formatTierName(row.n),
             {
-              id: `end-to-end:overhead@${tierName(row.n)}`,
+              id: `end-to-end:overhead@${formatTierName(row.n)}`,
               status: "completed",
               derived: true,
               inputs: { [unit]: row.n },
@@ -373,7 +467,7 @@ export async function runSuite(suite, options = {}) {
         finishedAtUtc: finishedAt.toISOString(),
         totalSuiteDurationMs: finishedAt.getTime() - startedAt.getTime(),
       },
-      generatedBy: generatedBy(process.env),
+      generatedBy: getGeneratedBy(process.env),
       versions: {
         ...(suite.package.version ? { [suite.package.name]: suite.package.version } : {}),
       },
@@ -384,20 +478,43 @@ export async function runSuite(suite, options = {}) {
 }
 
 /**
- * Derives the three analyses from raw measurements. Pure; exported for direct testing.
+ * Derives the analyses from raw measurements: growth class per group, end-to-end overhead, each function's
+ * contribution, cost, and coverage.
+ *
+ * @remarks
+ * Pure; exported so it can be tested directly. {@link runSuite} calls it and stores the result under
+ * `analysis`. Each group is classified from its completed tiers. The overhead at a size is the median
+ * per-pair difference when the with-package side was measured paired, and otherwise the difference of the
+ * two medians, never below zero. A function's contribution multiplies its own time by how often one
+ * operation calls it, subtracts the time of the functions it names in `inEndToEnd.includes`, and takes its
+ * share of the operation's total. The `cost` section reports the tier nearest the suite's typical size and
+ * the largest tier.
+ *
  * @param {{ suite: object, results: object, tiers: readonly number[], rates?: object }} input - the suite, its raw `results`, the tiers measured.
  * @returns {{ complexity: object, endToEnd: object[], contribution: object[], cost: object, coverage: object }} the analyses.
+ * @throws TypeError when `suite` or `results` is not the shape {@link runSuite} produces. Pass a suite from
+ *   {@link defineSuite} and results from {@link runSuite}.
+ * @example
+ * ```ts
+ * import { analyze } from "@maverickcer/internal-package-contract/benchmark"
+ *
+ * const suite = { workload: { unit: "record", typicalN: 20 }, functions: [] }
+ * const analysis = analyze({ suite, results: {}, tiers: [20, 40, 80, 160] })
+ * console.log(analysis.endToEnd.length) // 0
+ * ```
+ *
+ * @see {@link runSuite}
  */
 export function analyze({ suite, results, tiers, rates }) {
-  const complexity = {}
+  const complexity = Object.create(null)
   for (const [group, value] of Object.entries(results)) {
     if (value.derived) continue
-    const classification = classifyGroup(measurementsOf(value))
+    const classification = classifyGroup(getMeasurementsOf(value))
     const parts = parseGroup(group)
     const documented = parts && suite.functions.find((fn) => fn.id === parts.id)
     const variant = documented?.variants?.find((candidate) => candidate.name === parts.variant)
     const expected = documented
-      ? expectationOf(documented, variant, parts.variable).expectedComplexity
+      ? getExpectation(documented, variant, parts.variable).expectedComplexity
       : undefined
     const unmeasured = Object.entries(value.tiers)
       .filter(([, entry]) => entry.status !== "completed")
@@ -428,7 +545,7 @@ export function analyze({ suite, results, tiers, rates }) {
         ? {
             expected,
             expectedNotation: COMPLEXITY_NOTATION[expected],
-            agreement: agreement(classification.complexityClass, expected),
+            agreement: judgeAgreement(classification.complexityClass, expected),
           }
         : {}),
     }
@@ -447,8 +564,8 @@ export function analyze({ suite, results, tiers, rates }) {
   const withPackage = results["end-to-end:with-package"]
   const endToEnd = []
   for (const n of tiers) {
-    const base = completedAt(baseline, n)
-    const full = completedAt(withPackage, n)
+    const base = getCompletedAt(baseline, n)
+    const full = getCompletedAt(withPackage, n)
     if (!base || !full) continue
     // Paired samples give the overhead directly: the median per-pair difference, with its interval.
     // A results file measured before pairing falls back to the difference of two medians.
@@ -489,7 +606,7 @@ export function analyze({ suite, results, tiers, rates }) {
     const group = variant ? `fn:${fn.id}@${variant}` : `fn:${fn.id}`
     const rows = new Map()
     for (const row of endToEnd) {
-      const entry = completedAt(results[group], row.n)
+      const entry = getCompletedAt(results[group], row.n)
       if (!entry) continue
       const calls =
         typeof fn.inEndToEnd.callsPerOperation === "function"

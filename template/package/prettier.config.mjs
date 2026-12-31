@@ -1,4 +1,4 @@
 // Extends internal-package-contract's org-wide baseline.
-import baseline from "internal-package-contract/prettier"
+import baseline from "@maverickcer/internal-package-contract/prettier"
 
 export default { ...baseline }

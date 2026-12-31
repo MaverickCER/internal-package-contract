@@ -11,6 +11,10 @@
 # `.changeset/config.json`. In an existing package it does not write the `version` script, and it never
 # registers the publisher.
 #
+# The reusable workflow refuses to publish a version of 1.0.0 or later. Only the package owner passes
+# `owner-approves-major-1: true` in the `with:` block below, when the package is ready to promise a stable
+# interface.
+#
 # Read the reusable workflow's `roll-floating-major-tag` input (linked above) before your first
 # release. It defaults to true. Then every successful publish moves the floating `v<major>` git tag
 # (`v0` while the package is 0.x). A plain npm package with no action.yml does not want that tag.
@@ -36,6 +40,8 @@ jobs:
       # permissions at the intersection of what this caller grants and what it
       # itself declares.
       id-token: write
+      # Lets the called workflow store the build-provenance attestation it signs for the tarball.
+      attestations: write
       # The shared workflow dispatches this repo's CI on the release PR's branch and watches it,
       # which needs `actions: write`. A caller granting less than the called workflow declares makes
       # GitHub refuse to start the run at all (`startup_failure`), so no release ever runs.

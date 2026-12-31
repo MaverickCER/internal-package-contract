@@ -5,7 +5,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 let dir: string
-const scriptPath = path.resolve(import.meta.dirname, "../scripts/benchmark/append-history.mjs")
+const SCRIPT_PATH = path.resolve(import.meta.dirname, "../scripts/benchmark/append-history.mjs")
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "ipc-benchmark-append-history-"))
@@ -47,7 +47,7 @@ function writeResults(overrides: Record<string, unknown> = {}): string {
 }
 
 function run(resultsPath: string, historyPath: string): void {
-  execFileSync("node", [scriptPath, resultsPath, historyPath], { encoding: "utf8" })
+  execFileSync("node", [SCRIPT_PATH, resultsPath, historyPath], { encoding: "utf8" })
 }
 
 describe("append-history.mjs", () => {
@@ -76,7 +76,7 @@ describe("append-history.mjs", () => {
     const measurement = history.entries[0].measurements["cold-start"].baseline
     expect(measurement.medianMs).toBe(5)
     expect(measurement.inputs).toEqual({ capabilities: 10 })
-    // unitsPerSecond: inputTotal(10) / (5ms / 1000) = 10 / 0.005 = 2000
+    // unitsPerSecond: getInputTotal(10) / (5ms / 1000) = 10 / 0.005 = 2000
     expect(measurement.unitsPerSecond).toBeCloseTo(2000, 5)
   })
 
@@ -132,6 +132,6 @@ describe("append-history.mjs", () => {
   })
 
   it("prints usage and exits non-zero when called without both arguments", () => {
-    expect(() => execFileSync("node", [scriptPath], { encoding: "utf8" })).toThrow()
+    expect(() => execFileSync("node", [SCRIPT_PATH], { encoding: "utf8" })).toThrow()
   })
 })

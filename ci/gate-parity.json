@@ -1,0 +1,60 @@
+{
+  "$comment": "Read by test/ci-gate-parity.test.ts (ci/gate-parity.ts). required: the main ruleset's required status checks, as CONTRIBUTING.md lists them. ciOnly: each required job the local gate (the pre-commit hook's npm run contract, on .nvmrc's Node.js) does not run, or does not run all of, why, and every command of it the gate does not run.",
+  "required": ["contract", "self-check", "windows-smoke"],
+  "ciOnly": [
+    {
+      "job": "contract",
+      "reason": "It installs ShellCheck 0.12.0, checked against its pinned sha256, because the runner's 0.9.0 misses findings such as SC2337, then runs actionlint with it over every workflow a consumer gets (npm run test:tools). The local gate runs the rest of the job and does not need ShellCheck installed.",
+      "commands": [
+        "curl --fail --silent --show-error --location --output \"$RUNNER_TEMP/shellcheck.tar.gz\" \"$SHELLCHECK_URL\"",
+        "if ! echo \"$SHELLCHECK_SHA256  $RUNNER_TEMP/shellcheck.tar.gz\" | sha256sum --strict --check --quiet; then",
+        "echo \"::error::The ShellCheck download does not match its pinned sha256. Do not use it; check the release asset's digest on GitHub and update SHELLCHECK_SHA256 only if the release itself changed.\"",
+        "exit 1",
+        "fi",
+        "tar --extract --gzip --file \"$RUNNER_TEMP/shellcheck.tar.gz\" --directory \"$RUNNER_TEMP\"",
+        "echo \"$RUNNER_TEMP/shellcheck-v0.12.0\" >> \"$GITHUB_PATH\"",
+        "npm run test:tools"
+      ]
+    },
+    {
+      "job": "node-floor",
+      "reason": "It installs the packed package and runs it on exactly the lowest Node.js engines.node allows, which it reads at run time; the gate runs on the newest Node.js 24.",
+      "commands": [
+        "node bin/contract.mjs node-floor --output \"$GITHUB_OUTPUT\"",
+        "node exports.mjs",
+        "node scripts/smoke-floor.mjs \"${{ steps.floor.outputs.consumer }}\""
+      ]
+    },
+    {
+      "job": "node-26",
+      "reason": "It runs the gate's typecheck and tests on Node.js 26, the newest line engines.node allows, and judges that run's skips; the gate runs on Node.js 24.",
+      "commands": ["node ci/platform-skips.ts reports/vitest-report.json"]
+    },
+    {
+      "job": "mutation-plan",
+      "reason": "It counts how many jobs CI splits the mutation run into. The local gate runs the same mutants in one process, so it has nothing to split.",
+      "commands": ["node ci/mutation-slices.ts --scope auto"]
+    },
+    {
+      "job": "service-mongodb",
+      "reason": "It starts the MongoDB service container template/contract.yml pins, which needs Docker.",
+      "commands": [
+        "eval \"$(node .github/scripts/template-mongodb-step.mjs)\"",
+        "docker exec contract-mongodb mongosh --quiet \"$CONTRACT_TEST_MONGODB_URL\" --eval \"const session = db.getMongo().startSession(); session.startTransaction(); session.getDatabase('contract').probe.insertOne({ ok: 1 }); session.commitTransaction(); if (db.getSiblingDB('contract').probe.countDocuments() !== 1) throw new Error('the committed document is missing')\""
+      ]
+    },
+    {
+      "job": "windows-smoke",
+      "reason": "It runs on a Windows runner: paths, file modes and the scaffold's git hooks behave differently there.",
+      "commands": [
+        "node ci/platform-skips.ts reports/vitest-report.json",
+        "mkdir -p \"$RUNNER_TEMP/scratch-consumer\"",
+        "cd \"$RUNNER_TEMP/scratch-consumer\"",
+        "git init -q",
+        "git remote add origin https://github.com/MaverickCER/scratch.git",
+        "printf '{\"name\":\"scratch\",\"version\":\"0.0.0\"}' > package.json",
+        "node \"$GITHUB_WORKSPACE/bin/scaffold.mjs\""
+      ]
+    }
+  ]
+}

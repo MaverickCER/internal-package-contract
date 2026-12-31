@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Prompts a person has not answered yet, which `PromptBlocks` reports.
 //
 // A scaffolded document asks for the one thing only its author knows with a single-line comment:
@@ -48,7 +50,7 @@ export function findSurfaceTodos(text) {
  * @param {string} cwd - the package root.
  * @returns {string | undefined} the folder its decision records live in, relative to the root.
  */
-export function adrDirectory(cwd) {
+export function getAdrDirectory(cwd) {
   return ADR_DIRECTORIES.find((directory) => existsSync(path.join(cwd, directory)))
 }
 
@@ -57,7 +59,7 @@ export function adrDirectory(cwd) {
  * @returns {{ file: string, line: number, text: string }[]} the prompts left in its documents and decision records.
  */
 export function scanPackage(cwd) {
-  const directory = adrDirectory(cwd)
+  const directory = getAdrDirectory(cwd)
   const records =
     directory === undefined
       ? []

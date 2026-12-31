@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { filesOf } from "../scripts/checkout-files.mjs"
+import { getFilesOf } from "../scripts/checkout-files.mjs"
+import { getEmptyHooksPath } from "./support.js"
 
 let root: string
 beforeEach(() => {
@@ -16,15 +17,15 @@ const put = (file: string, text: string): void => {
   writeFileSync(path.join(root, file), text)
 }
 
-describe("filesOf", () => {
+describe("getFilesOf", () => {
   it("lists what git would not ignore, including a file not yet added, when the checkout is a repository", () => {
     put("a.txt", "a")
     put("sub/b.txt", "b")
     put("ignored.log", "x")
     put(".gitignore", "*.log\n")
-    spawnSync("git", ["init", "-q"], { cwd: root })
+    spawnSync("git", ["-c", `core.hooksPath=${getEmptyHooksPath()}`, "init", "-q"], { cwd: root })
     spawnSync("git", ["add", "a.txt", ".gitignore"], { cwd: root })
-    expect(filesOf(root).sort()).toEqual([".gitignore", "a.txt", "sub/b.txt"])
+    expect(getFilesOf(root).sort()).toEqual([".gitignore", "a.txt", "sub/b.txt"])
   })
 
   it("lists everything but node_modules and .git when it is not a repository", () => {
@@ -41,7 +42,7 @@ describe("filesOf", () => {
       writeFileSync(path.join(dir, "node_modules", "x", "c.txt"), "c")
       mkdirSync(path.join(dir, ".git"))
       writeFileSync(path.join(dir, ".git", "config"), "d")
-      expect(filesOf(dir).sort()).toEqual(["a.txt", path.join("sub", "deep", "b.txt")])
+      expect(getFilesOf(dir).sort()).toEqual(["a.txt", path.join("sub", "deep", "b.txt")])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

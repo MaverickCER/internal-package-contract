@@ -1,0 +1,5 @@
+{
+  "$comment": "Patterns that take exponential time on hostile text. Data for the tests of listPatternCases, which must report them. Nothing else may run them.",
+  "digits": "^(\\d+)+$",
+  "letters": "^(a+)+$"
+}

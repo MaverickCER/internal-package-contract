@@ -19,8 +19,8 @@ default), measures it, checks the big-O and prices it**. It then writes a **repo
 
 The history page on the project website and the pull-request summaries link back here.
 
-Only CI's figures are committed. A run on your own machine writes to `.benchmark-local/<suite>/`, which is
-never committed. While that directory exists, it is what the contract checks read. The benchmarks therefore
+Only CI's figures are committed. A run on your own machine writes to `.benchmark-local/` at the repository root,
+which `.gitignore` keeps out of git. While that directory exists, it is what the contract checks read. The benchmarks therefore
 gate a change locally without publishing a number from a laptop. Delete `.benchmark-local/` to fall back to
 the committed figures.
 
@@ -39,7 +39,7 @@ A suite is plain data plus the functions to run. Import the package's real funct
 the arguments to give them at size `n`; the contract does the rest.
 
 ```js
-import { defineSuite } from "internal-package-contract/benchmark"
+import { defineSuite } from "@maverickcer/internal-package-contract/benchmark"
 import { parse, validate } from "../dist/index.js"
 
 export default defineSuite({
@@ -48,11 +48,15 @@ export default defineSuite({
 
   endToEnd: {
     purpose: "What routing one operation through the package adds over a bare function.",
-    baseline: { description: "Empty function, no package.", call: (n) => n, input: (n) => [n] },
+    baseline: {
+      description: "Empty function, no package.",
+      call: (n) => n,
+      createInput: (n) => [n],
+    },
     withPackage: {
       description: "The same work through the package.",
       call: parse,
-      input: (n) => [makeInput(n)],
+      createInput: (n) => [makeInput(n)],
     },
     variables: [{ name: "records", how: "swept", description: "The tier axis." }],
   },
@@ -67,7 +71,7 @@ export default defineSuite({
       complexityReason: "...",
       variables: [{ name: "records", how: "swept", description: "The tier axis." }],
       call: validate, // the imported function under test
-      input: (n) => [makeInput(n)], // its arguments at size n  ->  validate(...input(n))
+      createInput: (n) => [makeInput(n)], // its arguments at size n  ->  validate(...createInput(n))
       inEndToEnd: { callsPerOperation: 1, description: "Once per operation." },
     },
   ],
@@ -81,7 +85,7 @@ export default defineSuite({
 | `tiers`                                                                 | no       | The size ladder; defaults to `20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10240`.            |
 | `endToEnd.purpose`, `.baseline`, `.withPackage`, `.variables`           | yes      | The total-impact comparison with empty or minimal functions on both sides.                    |
 | `functions[]`                                                           | yes      | One entry per function. Each is documented (below) and runnable.                              |
-| `call` + `input(n, variantOptions)`                                     | one form | The function and its arguments at size `n`. Or use `setup(n)` + `run(ctx)` for stateful work. |
+| `call` + `createInput(n, variantOptions)`                               | one form | The function and its arguments at size `n`. Or use `setup(n)` + `run(ctx)` for stateful work. |
 | `fresh`                                                                 | no       | Build new state for every sample (for work that consumes its own input).                      |
 | `variants[]`                                                            | no       | Named alternatives (cache hit/miss, input shapes), each measured over the whole ladder.       |
 | `tiers` + `tiersReason` (per function)                                  | no       | A shorter ladder for a function that cannot take the largest sizes, with the reason.          |
@@ -92,12 +96,12 @@ export default defineSuite({
 
 `expectedComplexity` is one of `constant`, `logarithmic`, `linear`, `linearithmic`, `quadratic`,
 `cubic-or-worse`. Return a value that depends on the work: the contract keeps it alive so nothing is
-optimized away. Return `timed(ms)` only when an operation is timed elsewhere, such as a child process.
+optimized away. Return `measureTimed(ms)` only when an operation is timed elsewhere, such as a child process.
 
 ## The output: `results.json`
 
-`results.json` has three parts. The shape is fixed (`schemaVersion` 3) and checked on every run by
-`validateResults`, which `internal-package-contract/benchmark` also exports.
+`results.json` has three parts. The shape is fixed (`schemaVersion` 4) and checked on every run by
+`validateResults`, which `@maverickcer/internal-package-contract/benchmark` also exports.
 
 ```text
 metadata   package, workload, tiers, environment (CPU, cores, memory, Node), git, bundleSizes,

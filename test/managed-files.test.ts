@@ -12,25 +12,29 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { MANAGED_FILE_SCHEMA, managedFileId, managedFilesCheck } from "../checks/managed-files.js"
+import {
+  MANAGED_FILE_SCHEMA,
+  deriveManagedFileId,
+  createManagedFilesCheck,
+} from "../checks/managed-files.js"
 import {
   COPIES,
   copyHeader,
-  docHeader,
-  docVars,
-  enrolledCopies,
+  getDocHeader,
+  getDocVars,
+  getEnrolledCopies,
   inspectManaged,
   MANAGED,
-  meaning,
+  getMeaning,
   pinOf,
   renderManaged,
-  withRequired,
+  wrapWithRequired,
 } from "../scripts/managed-files/inspect.mjs"
-import { run, unifiedDiff } from "../scripts/managed-files/sync.mjs"
+import { run, getUnifiedDiff } from "../scripts/managed-files/sync.mjs"
 import { REQUIRED_FIELDS } from "../scripts/exception-fields.mjs"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
-const packageRoot = path.resolve(import.meta.dirname, "..")
+const PACKAGE_ROOT = path.resolve(import.meta.dirname, "..")
 const SHA = "a".repeat(40)
 const SHA2 = "b".repeat(40)
 const PINS = { ipcRef: "v1.2.3", ipcSha: SHA }
@@ -42,17 +46,18 @@ describe("MANAGED", () => {
       ".github/workflows/sync-internal-package-contract.yml",
       ".github/workflows/env-rotation.yml",
       ".github/workflows/scorecard.yml",
+      ".github/workflows/dependency-advisories.yml",
       ".changeset/config.json",
     ])
-    for (const file of MANAGED) expect(existsSync(path.join(packageRoot, file.from))).toBe(true)
+    for (const file of MANAGED) expect(existsSync(path.join(PACKAGE_ROOT, file.from))).toBe(true)
   })
 })
 
 describe("meaning -- a copy and a document are compared as they are", () => {
   it("returns the text unchanged for a copy and for a document, whatever it looks like", () => {
     const text = "not json\n# a comment\nuses: x@" + SHA + "\n"
-    expect(meaning("copy", text)).toBe(text)
-    expect(meaning("doc", text)).toBe(text)
+    expect(getMeaning("copy", text)).toBe(text)
+    expect(getMeaning("doc", text)).toBe(text)
   })
 })
 
@@ -60,25 +65,27 @@ describe("meaning", () => {
   it("ignores comments, blank lines, trailing comments and the pinned commit of a workflow", () => {
     const a = `# header\nname: Release\n\non:\n  push: # when\n    branches: [main]\nuses: x/y/z.yml@${SHA} # v1.0.0\n`
     const b = `name: Release\non:\n  push:\n    branches: [main]\n    # a note\nuses: x/y/z.yml@${SHA2} # v2.0.0\n`
-    expect(meaning("workflow", a)).toBe(meaning("workflow", b))
-    expect(meaning("workflow", a)).toBe(
+    expect(getMeaning("workflow", a)).toBe(getMeaning("workflow", b))
+    expect(getMeaning("workflow", a)).toBe(
       "name: Release\non:\n  push:\n    branches: [main]\nuses: x/y/z.yml@PIN",
     )
   })
   it("treats an unfilled pin placeholder as a pin", () => {
-    expect(meaning("workflow", "uses: x@{{ipcSha}} # {{ipcRef}}\n")).toBe("uses: x@PIN")
+    expect(getMeaning("workflow", "uses: x@{{ipcSha}} # {{ipcRef}}\n")).toBe("uses: x@PIN")
   })
   it("sees a change to what a workflow does", () => {
-    expect(meaning("workflow", "permissions:\n  id-token: write\n")).not.toBe(
-      meaning("workflow", "permissions:\n  id-token: read\n"),
+    expect(getMeaning("workflow", "permissions:\n  id-token: write\n")).not.toBe(
+      getMeaning("workflow", "permissions:\n  id-token: read\n"),
     )
-    expect(meaning("workflow", "uses: a/b@" + SHA)).not.toBe(
-      meaning("workflow", "uses: a/c@" + SHA),
+    expect(getMeaning("workflow", "uses: a/b@" + SHA)).not.toBe(
+      getMeaning("workflow", "uses: a/c@" + SHA),
     )
   })
   it("compares JSON by value, not by formatting or key spacing", () => {
-    expect(meaning("json", '{ "a": 1,\n "b": [1, 2] }')).toBe(meaning("json", '{"a":1,"b":[1,2]}'))
-    expect(meaning("json", '{"a":1}')).not.toBe(meaning("json", '{"a":2}'))
+    expect(getMeaning("json", '{ "a": 1,\n "b": [1, 2] }')).toBe(
+      getMeaning("json", '{"a":1,"b":[1,2]}'),
+    )
+    expect(getMeaning("json", '{"a":1}')).not.toBe(getMeaning("json", '{"a":2}'))
   })
 })
 
@@ -106,18 +113,22 @@ describe("inspectManaged", () => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     writeFileSync(path.join(dir, file), text)
   }
-  const states = () =>
+  const getStates = () =>
     Object.fromEntries(
-      inspectManaged({ cwd: dir, packageRoot, pins: PINS }).map((entry) => [entry.to, entry.state]),
+      inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).map((entry) => [
+        entry.to,
+        entry.state,
+      ]),
     )
   const writeCurrent = () => {
-    for (const entry of inspectManaged({ cwd: dir, packageRoot, pins: PINS }))
+    for (const entry of inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }))
       put(entry.to, entry.wanted)
   }
 
   it("reports every file missing in an empty repository, with the text it would write", () => {
-    const entries = inspectManaged({ cwd: dir, packageRoot, pins: PINS })
+    const entries = inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS })
     expect(entries.map((entry) => entry.state)).toEqual([
+      "missing",
       "missing",
       "missing",
       "missing",
@@ -129,11 +140,12 @@ describe("inspectManaged", () => {
   })
   it("reports current once the files are written, even with different comments and a newer pin", () => {
     writeCurrent()
-    expect(states()).toEqual({
+    expect(getStates()).toEqual({
       ".github/workflows/release.yml": "current",
       ".github/workflows/sync-internal-package-contract.yml": "current",
       ".github/workflows/env-rotation.yml": "current",
       ".github/workflows/scorecard.yml": "current",
+      ".github/workflows/dependency-advisories.yml": "current",
       ".changeset/config.json": "current",
     })
     const release = readFileSync(path.join(dir, ".github/workflows/release.yml"), "utf8")
@@ -141,7 +153,7 @@ describe("inspectManaged", () => {
       ".github/workflows/release.yml",
       `# my own header\n${release.replaceAll(SHA, SHA2).replaceAll("v1.2.3", "v9.9.9")}\n\n`,
     )
-    expect(states()[".github/workflows/release.yml"]).toBe("current")
+    expect(getStates()[".github/workflows/release.yml"]).toBe("current")
   })
   it("reports drift when a file's meaning changes, and shows the template for the consumer's own pin", () => {
     writeCurrent()
@@ -150,7 +162,7 @@ describe("inspectManaged", () => {
       ".github/workflows/release.yml",
       release.replace("id-token: write", "id-token: none").replaceAll(SHA, SHA2),
     )
-    const entry = inspectManaged({ cwd: dir, packageRoot, pins: PINS }).find((e) =>
+    const entry = inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).find((e) =>
       e.to.endsWith("release.yml"),
     )
     expect(entry?.state).toBe("drifted")
@@ -159,16 +171,16 @@ describe("inspectManaged", () => {
   })
 })
 
-describe("unifiedDiff", () => {
+describe("getUnifiedDiff", () => {
   it("shows what changes to get from the consumer's file to the standard's", () => {
-    const diff = unifiedDiff("a\nb\n", "a\nc\n")
+    const diff = getUnifiedDiff("a\nb\n", "a\nc\n")
     expect(diff).toContain("@@")
     expect(diff).toContain("-c")
     expect(diff).toContain("+b")
     expect(diff).not.toContain("diff --git")
   })
   it("says so when the files do not differ", () => {
-    expect(unifiedDiff("same\n", "same\n")).toBe("(the files differ)\n")
+    expect(getUnifiedDiff("same\n", "same\n")).toBe("(the files differ)\n")
   })
 })
 
@@ -181,7 +193,7 @@ describe("sync (run)", () => {
       path.join(dir, "package-lock.json"),
       JSON.stringify({
         packages: {
-          "node_modules/internal-package-contract": {
+          "node_modules/@maverickcer/internal-package-contract": {
             resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
           },
         },
@@ -189,14 +201,22 @@ describe("sync (run)", () => {
     )
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
-  const sink = () => {
+  const getSink = () => {
     const out: string[] = []
     const err: string[] = []
-    return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+    return {
+      out,
+      err,
+      io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+    }
   }
   const sync = (...args: string[]) => {
-    const s = sink()
-    return { code: run(args, dir, packageRoot, s.io), out: s.out.join(""), err: s.err.join("") }
+    const s = getSink()
+    return {
+      code: run({ argv: args, cwd: dir, packageRoot: PACKAGE_ROOT, io: s.io }),
+      out: s.out.join(""),
+      err: s.err.join(""),
+    }
   }
 
   it("says where to run it, and writes nothing, when there is no package.json here", () => {
@@ -225,7 +245,7 @@ describe("sync (run)", () => {
     const second = sync("--apply")
     expect(second.code).toBe(0)
     expect(second.out).toBe(
-      "current  .github/workflows/release.yml\ncurrent  .github/workflows/sync-internal-package-contract.yml\ncurrent  .github/workflows/env-rotation.yml\ncurrent  .github/workflows/scorecard.yml\ncurrent  .changeset/config.json\n",
+      "current  .github/workflows/release.yml\ncurrent  .github/workflows/sync-internal-package-contract.yml\ncurrent  .github/workflows/env-rotation.yml\ncurrent  .github/workflows/scorecard.yml\ncurrent  .github/workflows/dependency-advisories.yml\ncurrent  .changeset/config.json\n",
     )
     expect(readFileSync(path.join(dir, ".changeset/config.json"), "utf8")).toBe(before)
     expect(sync().code).toBe(0)
@@ -235,7 +255,7 @@ describe("sync (run)", () => {
     const result = sync("--apply")
     expect(result.code).toBe(1)
     expect(result.out).toContain(
-      "missing  .github/workflows/release.yml (no commit of internal-package-contract to pin it to: run npm install, then sync again)",
+      "missing  .github/workflows/release.yml (no commit of internal-package-contract to pin it to: run npm install, and for an install from npm check that git can reach github.com, then sync again)",
     )
     expect(existsSync(path.join(dir, ".github/workflows/release.yml"))).toBe(false)
     expect(existsSync(path.join(dir, ".changeset/config.json"))).toBe(true)
@@ -270,7 +290,7 @@ describe("sync (run)", () => {
     )
   })
   it("is reachable as `internal-package-contract sync`", () => {
-    const bin = path.join(packageRoot, "bin", "contract.mjs")
+    const bin = path.join(PACKAGE_ROOT, "bin", "contract.mjs")
     const result = spawnSync(process.execPath, [bin, "sync"], { cwd: dir, encoding: "utf8" })
     expect(result.status).toBe(1)
     expect(result.stdout).toContain("missing  .github/workflows/release.yml")
@@ -292,13 +312,13 @@ const DRIFT = {
   files: [{ to: ".github/workflows/release.yml", state: "drifted" }],
 }
 
-describe("managedFilesCheck (policy)", () => {
+describe("createManagedFilesCheck (policy)", () => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "ipc-managed-check-"))
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
-  const registry = (records: unknown[]) => {
+  const getRegistry = (records: unknown[]) => {
     mkdirSync(path.join(dir, ".repo-contract", "exceptions"), { recursive: true })
     writeFileSync(
       path.join(dir, ".repo-contract", "exceptions", "managed-files.json"),
@@ -306,10 +326,10 @@ describe("managedFilesCheck (policy)", () => {
     )
   }
   const judge = (value: unknown) =>
-    managedFilesCheck({ cwd: dir, now: NOW }).policy(makeContext(makeJsonResult(value)))
+    createManagedFilesCheck({ cwd: dir, now: NOW }).policy(makeContext(makeJsonResult(value)))
 
   it("runs the bundled script and asks for JSON", () => {
-    const check = managedFilesCheck()
+    const check = createManagedFilesCheck()
     const command = check.run as readonly string[]
     expect(command[0]).toBe("node")
     expect(command[1]).toMatch(/scripts[\\/]check-managed-files\.mjs$/)
@@ -343,15 +363,15 @@ describe("managedFilesCheck (policy)", () => {
     expect(missing.rationale).toContain(
       "- .changeset/config.json is missing; add managed-file:.changeset/config.json to accept it",
     )
-    registry([complete({ constraint: "" })])
+    getRegistry([complete({ constraint: "" })])
     expect((await judge(DRIFT)).rationale).toContain(
       "complete managed-file:.github/workflows/release.yml (missing: constraint) to accept it",
     )
-    registry([complete({ expires: "2026-01-01" })])
+    getRegistry([complete({ expires: "2026-01-01" })])
     expect((await judge(DRIFT)).rationale).toContain("expires (2026-01-01 has passed)")
   })
   it("passes drift a complete record accepts, listing it", async () => {
-    registry([complete()])
+    getRegistry([complete()])
     expect(await judge(DRIFT)).toEqual({
       outcome: "pass",
       rationale: [
@@ -361,29 +381,35 @@ describe("managedFilesCheck (policy)", () => {
     })
   })
   it("judges the supplied clock, not the real one", async () => {
-    registry([complete({ expires: "2099-10-12" })])
-    const result = await managedFilesCheck({
+    getRegistry([complete({ expires: "2099-10-12" })])
+    const result = await createManagedFilesCheck({
       cwd: dir,
       now: new Date("2100-10-13T00:00:00Z"),
     }).policy(makeContext(makeJsonResult(DRIFT)))
     expect(result.outcome).toBe("fail")
   })
   it("fails with every problem when the registry is malformed", async () => {
-    registry([
+    getRegistry([
       complete({ path: "other", id: "managed-file:.github/workflows/release.yml" }),
       complete({ path: "" }),
     ])
     const result = await judge(DRIFT)
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toContain(
-      "ManagedFiles: .repo-contract/exceptions/managed-files.json failed to load, so a drifted file cannot be judged:",
+      "ManagedFiles: .repo-contract/exceptions/managed-files.json failed to load, so a drifted file cannot be judged. Fix each error:",
     )
-    expect(result.rationale).toContain("- exceptions[1].path must be a non-empty string.")
+    expect(result.rationale).toContain(
+      "- exceptions[1].path must be a non-empty string. Write one.",
+    )
   })
   it("fails closed on output that is not the envelope or a run that did not finish", async () => {
-    const bad = await managedFilesCheck().policy(makeContext(makeResult({ stdout: "oops" })))
-    expect(bad.rationale).toBe("ManagedFiles: output could not be parsed as JSON.\noops")
-    const stuck = await managedFilesCheck().policy(makeContext(makeResult({ status: "timed_out" })))
+    const bad = await createManagedFilesCheck().policy(makeContext(makeResult({ stdout: "oops" })))
+    expect(bad.rationale).toBe(
+      "ManagedFiles: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.\noops",
+    )
+    const stuck = await createManagedFilesCheck().policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(stuck.rationale).toBe(
       "check-managed-files did not run to completion (status: timed_out).",
     )
@@ -395,7 +421,7 @@ describe("MANAGED_FILE_SCHEMA", () => {
   it("declares its namespace and key, derives the id from the path", () => {
     expect(MANAGED_FILE_SCHEMA.namespace).toBe("managed-file:")
     expect(MANAGED_FILE_SCHEMA.metadataKeys).toEqual(["path"])
-    expect(managedFileId("a.yml")).toBe("managed-file:a.yml")
+    expect(deriveManagedFileId("a.yml")).toBe("managed-file:a.yml")
     expect(MANAGED_FILE_SCHEMA.validateRecord(core, { path: "a.yml" }, 0, [])).toEqual({
       id: core.id,
       version: 1,
@@ -408,8 +434,8 @@ describe("MANAGED_FILE_SCHEMA", () => {
     expect(MANAGED_FILE_SCHEMA.validateRecord(core, {}, 2, errors)).toBeUndefined()
     expect(MANAGED_FILE_SCHEMA.validateRecord(core, { path: "b.yml" }, 3, errors)).toBeUndefined()
     expect(errors).toEqual([
-      "exceptions[2].path must be a non-empty string.",
-      'exceptions[3].id "managed-file:a.yml" does not match the id derived from its own path ("managed-file:b.yml").',
+      "exceptions[2].path must be a non-empty string. Write one.",
+      'exceptions[3].id "managed-file:a.yml" does not match the id derived from its own path ("managed-file:b.yml"). Set the id to the derived one.',
     ])
   })
 })
@@ -421,14 +447,14 @@ describe("check-managed-files (script)", () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   const script = path.resolve(import.meta.dirname, "../scripts/check-managed-files.mjs")
-  const envelope = () =>
+  const getEnvelope = () =>
     JSON.parse(spawnSync(process.execPath, [script], { cwd: dir, encoding: "utf8" }).stdout)
   it("exempts a private package", () => {
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ private: true }))
-    expect(envelope()).toEqual({ ok: true, state: "exempt", files: [] })
+    expect(getEnvelope()).toEqual({ ok: true, state: "exempt", files: [] })
   })
   it("lists the missing files of a public package, with no package.json needed", () => {
-    expect(envelope()).toEqual({
+    expect(getEnvelope()).toEqual({
       ok: true,
       state: "problem",
       files: [
@@ -436,46 +462,47 @@ describe("check-managed-files (script)", () => {
         { to: ".github/workflows/sync-internal-package-contract.yml", state: "missing" },
         { to: ".github/workflows/env-rotation.yml", state: "missing" },
         { to: ".github/workflows/scorecard.yml", state: "missing" },
+        { to: ".github/workflows/dependency-advisories.yml", state: "missing" },
         { to: ".changeset/config.json", state: "missing" },
       ],
     })
   })
   it("reports current once the files exist as the standard has them", () => {
-    for (const entry of inspectManaged({ cwd: dir, packageRoot, pins: PINS })) {
+    for (const entry of inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS })) {
       mkdirSync(path.dirname(path.join(dir, entry.to)), { recursive: true })
       writeFileSync(path.join(dir, entry.to), entry.wanted)
     }
-    expect(envelope()).toEqual({ ok: true, state: "current", files: [] })
+    expect(getEnvelope()).toEqual({ ok: true, state: "current", files: [] })
   })
 })
 
 describe("meaning -- comment handling", () => {
   it("drops a comment-only line at any indentation and a trailing comment", () => {
-    expect(meaning("workflow", "# top\n  # indented\n\tkey: v # trailing\nnext: 1\n")).toBe(
+    expect(getMeaning("workflow", "# top\n  # indented\n\tkey: v # trailing\nnext: 1\n")).toBe(
       "\tkey: v\nnext: 1",
     )
   })
   it("keeps a hash that is part of a value", () => {
-    expect(meaning("workflow", "url: https://x.test/a#frag\nname: a#b\n")).toBe(
+    expect(getMeaning("workflow", "url: https://x.test/a#frag\nname: a#b\n")).toBe(
       "url: https://x.test/a#frag\nname: a#b",
     )
   })
   it("drops blank lines and trailing spaces", () => {
-    expect(meaning("workflow", "a: 1   \n\n   \nb: 2\n")).toBe("a: 1\nb: 2")
+    expect(getMeaning("workflow", "a: 1   \n\n   \nb: 2\n")).toBe("a: 1\nb: 2")
   })
 })
 
-describe("unifiedDiff -- exact output and cleanup", () => {
+describe("getUnifiedDiff -- exact output and cleanup", () => {
   it("returns the hunk from the consumer's file to the standard's, exactly", () => {
-    expect(unifiedDiff("a\nb\n", "a\nc\n")).toBe("@@ -1,2 +1,2 @@\n a\n-c\n+b\n")
+    expect(getUnifiedDiff("a\nb\n", "a\nc\n")).toBe("@@ -1,2 +1,2 @@\n a\n-c\n+b\n")
   })
   it("leaves no temporary directory behind", () => {
-    const leftovers = () =>
+    const getLeftovers = () =>
       readdirSync(tmpdir()).filter((name) => name.startsWith("ipc-sync-diff-")).length
-    const before = leftovers()
-    unifiedDiff("x\n", "y\n")
-    unifiedDiff("same\n", "same\n")
-    expect(leftovers()).toBe(before)
+    const before = getLeftovers()
+    getUnifiedDiff("x\n", "y\n")
+    getUnifiedDiff("same\n", "same\n")
+    expect(getLeftovers()).toBe(before)
   })
 })
 
@@ -488,31 +515,37 @@ describe("sync -- exact lines", () => {
         path.join(dir2, "package-lock.json"),
         JSON.stringify({
           packages: {
-            "node_modules/internal-package-contract": {
+            "node_modules/@maverickcer/internal-package-contract": {
               resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
             },
           },
         }),
       )
       const out: string[] = []
-      run([], dir2, packageRoot, { out: (t) => out.push(t), err: () => {} })
+      run({
+        argv: [],
+        cwd: dir2,
+        packageRoot: PACKAGE_ROOT,
+        io: { writeOut: (t) => out.push(t), writeError: () => {} },
+      })
       expect(out[0]).toBe("missing  .github/workflows/release.yml\n")
       expect(out[2]).toBe("missing  .github/workflows/env-rotation.yml\n")
       expect(out[3]).toBe("missing  .github/workflows/scorecard.yml\n")
-      expect(out[4]).toBe("missing  .changeset/config.json\n")
+      expect(out[4]).toBe("missing  .github/workflows/dependency-advisories.yml\n")
+      expect(out[5]).toBe("missing  .changeset/config.json\n")
     } finally {
       rmSync(dir2, { recursive: true, force: true })
     }
   })
 })
 
-describe("managedFilesCheck (policy) -- exact results", () => {
+describe("createManagedFilesCheck (policy) -- exact results", () => {
   let dir3: string
   beforeEach(() => {
     dir3 = mkdtempSync(path.join(tmpdir(), "ipc-managed-exact-"))
   })
   afterEach(() => rmSync(dir3, { recursive: true, force: true }))
-  const at = (records: unknown[]) => {
+  const getAt = (records: unknown[]) => {
     mkdirSync(path.join(dir3, ".repo-contract", "exceptions"), { recursive: true })
     writeFileSync(
       path.join(dir3, ".repo-contract", "exceptions", "managed-files.json"),
@@ -520,7 +553,7 @@ describe("managedFilesCheck (policy) -- exact results", () => {
     )
   }
   const judge3 = (value: unknown) =>
-    managedFilesCheck({ cwd: dir3, now: NOW }).policy(makeContext(makeJsonResult(value)))
+    createManagedFilesCheck({ cwd: dir3, now: NOW }).policy(makeContext(makeJsonResult(value)))
 
   it("passes a private package with a pass outcome", async () => {
     expect(await judge3({ ok: true, state: "exempt", files: [] })).toEqual({
@@ -529,17 +562,17 @@ describe("managedFilesCheck (policy) -- exact results", () => {
     })
   })
   it("lists every registry error on its own line, in order", async () => {
-    at([complete({ path: "" }), complete({ path: "" })])
+    getAt([complete({ path: "" }), complete({ path: "" })])
     expect((await judge3(DRIFT)).rationale).toBe(
       [
-        "ManagedFiles: .repo-contract/exceptions/managed-files.json failed to load, so a drifted file cannot be judged:",
-        "- exceptions[0].path must be a non-empty string.",
-        "- exceptions[1].path must be a non-empty string.",
+        "ManagedFiles: .repo-contract/exceptions/managed-files.json failed to load, so a drifted file cannot be judged. Fix each error:",
+        "- exceptions[0].path must be a non-empty string. Write one.",
+        "- exceptions[1].path must be a non-empty string. Write one.",
       ].join("\n"),
     )
   })
   it("lists several missing fields in one record, comma separated", async () => {
-    at([complete({ constraint: "", residualRisk: "" })])
+    getAt([complete({ constraint: "", residualRisk: "" })])
     expect((await judge3(DRIFT)).rationale).toContain(
       "complete managed-file:.github/workflows/release.yml (missing: constraint, residualRisk) to accept it",
     )
@@ -555,7 +588,7 @@ describe("managed copies of shared code", () => {
       path.join(dir, "package-lock.json"),
       JSON.stringify({
         packages: {
-          "node_modules/internal-package-contract": {
+          "node_modules/@maverickcer/internal-package-contract": {
             resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
           },
         },
@@ -563,67 +596,80 @@ describe("managed copies of shared code", () => {
     )
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
-  const sink = () => {
+  const getSink = () => {
     const out: string[] = []
     const err: string[] = []
-    return { out, err, io: { out: (t: string) => out.push(t), err: (t: string) => err.push(t) } }
+    return {
+      out,
+      err,
+      io: { writeOut: (t: string) => out.push(t), writeError: (t: string) => err.push(t) },
+    }
   }
   const sync = (...args: string[]) => {
-    const s = sink()
-    return { code: run(args, dir, packageRoot, s.io), out: s.out.join(""), err: s.err.join("") }
+    const s = getSink()
+    return {
+      code: run({ argv: args, cwd: dir, packageRoot: PACKAGE_ROOT, io: s.io }),
+      out: s.out.join(""),
+      err: s.err.join(""),
+    }
   }
   const copyPath = path.join("src", "_ipc", "generated-banner.ts")
-  const canonical = () =>
-    readFileSync(path.join(packageRoot, "runtime", "generated-banner.ts"), "utf8")
+  const getCanonical = () =>
+    readFileSync(path.join(PACKAGE_ROOT, "runtime", "generated-banner.ts"), "utf8")
 
   it("lists the copies this package offers, and a header that says where to change them", () => {
-    const doc = (name: string, file: string) => [name, `template/package/${file}`, file]
-    const file = (name: string, from: string, to: string) => [name, `template/${from}`, to]
-    const code = (name: string) => [name, `runtime/${name}.ts`, `src/_ipc/${name}.ts`]
-    const schema = (name: string, file: string) => [
+    const getDoc = (name: string, file: string) => [name, `template/package/${file}`, file]
+    const getFile = (name: string, from: string, to: string) => [name, `template/${from}`, to]
+    const getCode = (name: string) => [name, `runtime/${name}.ts`, `src/_ipc/${name}.ts`]
+    const getSchema = (name: string, file: string) => [
       name,
       `template/standards/${file}`,
       `test/fixtures/standards/${file}`,
     ]
     expect(COPIES.map(({ name, from, to }) => [name, from, to])).toEqual([
-      code("generated-banner"),
-      code("display-path"),
-      code("glob"),
-      code("typescript"),
-      code("compiler-api"),
-      code("build-fs"),
-      code("resolve-tsconfig-paths"),
+      getCode("generated-banner"),
+      getCode("display-path"),
+      getCode("glob"),
+      getCode("typescript"),
+      getCode("compiler-api"),
+      getCode("build-fs"),
+      getCode("resolve-tsconfig-paths"),
       ["ci-jobs", "runtime/ci-jobs.ts", "test/_ipc/ci-jobs.ts"],
       ["ci-jobs-test", "template/test/ci-jobs.test.ts", "test/ci-jobs.test.ts"],
       ["vm-bundle", "runtime/vm-bundle.ts", "test/_ipc/vm-bundle.ts"],
-      doc("code-of-conduct", "CODE_OF_CONDUCT.md"),
-      doc("support", "SUPPORT.md"),
-      doc("releasing", "RELEASING.md"),
-      file("editorconfig", "editorconfig", ".editorconfig"),
-      file("benchmark-budgets", "package/benchmarks/budgets.mjs", "benchmarks/budgets.mjs"),
-      file(
+      getDoc("code-of-conduct", "CODE_OF_CONDUCT.md"),
+      getDoc("support", "SUPPORT.md"),
+      getDoc("releasing", "RELEASING.md"),
+      getFile("editorconfig", "editorconfig", ".editorconfig"),
+      getFile("benchmark-budgets", "package/benchmarks/budgets.mjs", "benchmarks/budgets.mjs"),
+      getFile(
         "writing-benchmarks",
         "benchmarks/WRITING-BENCHMARKS.md",
         "benchmarks/WRITING-BENCHMARKS.md",
       ),
-      file(
+      getFile(
         "reading-benchmarks",
         "benchmarks/READING-BENCHMARKS.md",
         "benchmarks/READING-BENCHMARKS.md",
       ),
-      file("typedoc-markdown", "package/typedoc.markdown.json", "typedoc.markdown.json"),
-      code("no-node-fs"),
-      schema("standards-readme", "README.md"),
-      schema("schema-sarif-2.1.0", "sarif-schema-2.1.0.json"),
-      schema("schema-oscal-assessment-results-1.1.2", "oscal_assessment-results_schema-1.1.2.json"),
-      schema("schema-cyclonedx-1.6", "bom-1.6.schema.json"),
-      schema("schema-cyclonedx-spdx", "spdx.schema.json"),
-      schema("schema-cyclonedx-jsf-0.82", "jsf-0.82.schema.json"),
+      getFile("typedoc-markdown", "package/typedoc.markdown.json", "typedoc.markdown.json"),
+      getCode("no-node-fs"),
+      getSchema("standards-readme", "README.md"),
+      getSchema("schema-sarif-2.1.0", "sarif-schema-2.1.0.json"),
+      getSchema(
+        "schema-oscal-assessment-results-1.1.2",
+        "oscal_assessment-results_schema-1.1.2.json",
+      ),
+      getSchema("schema-cyclonedx-1.6", "bom-1.6.schema.json"),
+      getSchema("schema-cyclonedx-spdx", "spdx.schema.json"),
+      getSchema("schema-cyclonedx-jsf-0.82", "jsf-0.82.schema.json"),
     ])
     expect(COPIES.filter((c) => c.kind === "doc").map((c) => c.name)).toEqual([
       "code-of-conduct",
       "support",
       "releasing",
+      "writing-benchmarks",
+      "reading-benchmarks",
     ])
     expect(copyHeader("runtime/x.ts")).toBe(
       "// Managed by internal-package-contract. Do not edit this file: change runtime/x.ts in the standard and run `internal-package-contract sync`.\n\n",
@@ -632,7 +678,7 @@ describe("managed copies of shared code", () => {
   it("carries a shared file's text exactly, never filling in anything that looks like a placeholder", () => {
     const root = mkdtempSync(path.join(tmpdir(), "ipc-file-root-"))
     try {
-      cpSync(path.join(packageRoot, "template"), path.join(root, "template"), { recursive: true })
+      cpSync(path.join(PACKAGE_ROOT, "template"), path.join(root, "template"), { recursive: true })
       writeFileSync(path.join(root, "template", "editorconfig"), "a {{ipcSha}} {{name}} b\n")
       writeFileSync(
         path.join(dir, "package.json"),
@@ -651,33 +697,37 @@ describe("managed copies of shared code", () => {
       path.join(dir, "package.json"),
       JSON.stringify({ "internal-package-contract": { copies: ["editorconfig"] } }),
     )
-    const wanted = readFileSync(path.join(packageRoot, "template", "editorconfig"), "utf8")
-    const state = () =>
-      inspectManaged({ cwd: dir, packageRoot, pins: PINS }).find((e) => e.to === ".editorconfig")
-    expect(state()).toMatchObject({ state: "missing", wanted })
+    const wanted = readFileSync(path.join(PACKAGE_ROOT, "template", "editorconfig"), "utf8")
+    const getState = () =>
+      inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).find(
+        (e) => e.to === ".editorconfig",
+      )
+    expect(getState()).toMatchObject({ state: "missing", wanted })
     writeFileSync(path.join(dir, ".editorconfig"), wanted)
-    expect(state()?.state).toBe("current")
+    expect(getState()?.state).toBe("current")
     writeFileSync(path.join(dir, ".editorconfig"), `# note\n${wanted}`)
-    expect(state()?.state).toBe("drifted")
-    expect(meaning("file", " a \n# b")).toBe(" a \n# b")
+    expect(getState()?.state).toBe("drifted")
+    expect(getMeaning("file", " a \n# b")).toBe(" a \n# b")
   })
   it("reads the enrolled copies from package.json, and nothing from a missing or odd one", () => {
-    expect(enrolledCopies(dir)).toEqual([])
+    expect(getEnrolledCopies(dir)).toEqual([])
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ "internal-package-contract": { copies: ["a", 5, "b"] } }),
     )
-    expect(enrolledCopies(dir)).toEqual(["a", "b"])
+    expect(getEnrolledCopies(dir)).toEqual(["a", "b"])
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ "internal-package-contract": { copies: "a" } }),
     )
-    expect(enrolledCopies(dir)).toEqual([])
+    expect(getEnrolledCopies(dir)).toEqual([])
     rmSync(path.join(dir, "package.json"))
-    expect(enrolledCopies(dir)).toEqual([])
+    expect(getEnrolledCopies(dir)).toEqual([])
   })
   it("does not inspect a copy the package has not enrolled in", () => {
-    const targets = inspectManaged({ cwd: dir, packageRoot, pins: PINS }).map((entry) => entry.to)
+    const targets = inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).map(
+      (entry) => entry.to,
+    )
     expect(targets).not.toContain("src/_ipc/generated-banner.ts")
   })
   it("compares an enrolled copy byte for byte, with the header and the canonical text", () => {
@@ -685,12 +735,12 @@ describe("managed copies of shared code", () => {
       path.join(dir, "package.json"),
       JSON.stringify({ "internal-package-contract": { copies: ["generated-banner"] } }),
     )
-    const entry = inspectManaged({ cwd: dir, packageRoot, pins: PINS }).find(
+    const entry = inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).find(
       (e) => e.to === "src/_ipc/generated-banner.ts",
     )
     expect(entry?.state).toBe("missing")
-    expect(entry?.wanted).toBe(`${copyHeader("runtime/generated-banner.ts")}${canonical()}`)
-    expect(meaning("copy", "a  b\n")).toBe("a  b\n")
+    expect(entry?.wanted).toBe(`${copyHeader("runtime/generated-banner.ts")}${getCanonical()}`)
+    expect(getMeaning("copy", "a  b\n")).toBe("a  b\n")
   })
   it("enrolls, writes the copy, and is then a no-op", () => {
     const first = sync("--add", "generated-banner")
@@ -703,7 +753,7 @@ describe("managed copies of shared code", () => {
       copies: ["generated-banner"],
     })
     expect(readFileSync(path.join(dir, copyPath), "utf8")).toBe(
-      `${copyHeader("runtime/generated-banner.ts")}${canonical()}`,
+      `${copyHeader("runtime/generated-banner.ts")}${getCanonical()}`,
     )
     const again = sync("--add", "generated-banner")
     expect(again.out).toContain("current  src/_ipc/generated-banner.ts")
@@ -752,7 +802,7 @@ describe("sync --add with several managed copies", () => {
       path.join(dir, "package-lock.json"),
       JSON.stringify({
         packages: {
-          "node_modules/internal-package-contract": {
+          "node_modules/@maverickcer/internal-package-contract": {
             resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
           },
         },
@@ -764,16 +814,16 @@ describe("sync --add with several managed copies", () => {
   const sync = (...args: string[]) => {
     const out: string[] = []
     const err: string[] = []
-    const code = run(
-      args,
-      dir,
-      packageRoot,
-      { out: (t) => out.push(t), err: (t) => err.push(t) },
-      offered,
-    )
+    const code = run({
+      argv: args,
+      cwd: dir,
+      packageRoot: PACKAGE_ROOT,
+      io: { writeOut: (t) => out.push(t), writeError: (t) => err.push(t) },
+      copies: offered,
+    })
     return { code, out: out.join(""), err: err.join("") }
   }
-  const enrolled = () =>
+  const getEnrolled = () =>
     JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"))["internal-package-contract"]
       ?.copies
   it("lists every copy on offer, comma separated, when the name is unknown", () => {
@@ -783,7 +833,7 @@ describe("sync --add with several managed copies", () => {
   })
   it("accepts any of the copies on offer", () => {
     expect(sync("--add", "generated-banner").code).toBe(0)
-    expect(enrolled()).toEqual(["generated-banner"])
+    expect(getEnrolled()).toEqual(["generated-banner"])
   })
   it("keeps the enrolled copies sorted and without duplicates", () => {
     writeFileSync(
@@ -793,12 +843,12 @@ describe("sync --add with several managed copies", () => {
       }),
     )
     sync("--add", "generated-banner")
-    expect(enrolled()).toEqual(["generated-banner", "other-copy"])
+    expect(getEnrolled()).toEqual(["generated-banner", "other-copy"])
     const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"))
     manifest["internal-package-contract"].copies = ["z-copy"]
     writeFileSync(path.join(dir, "package.json"), JSON.stringify(manifest))
     sync("--add", "generated-banner")
-    expect(enrolled()).toEqual(["generated-banner", "z-copy"])
+    expect(getEnrolled()).toEqual(["generated-banner", "z-copy"])
   })
   it("lets --update accompany --add without --apply, since adding writes", () => {
     sync("--add", "generated-banner")
@@ -812,7 +862,7 @@ describe("sync --add with several managed copies", () => {
   })
 })
 
-describe("withRequired", () => {
+describe("wrapWithRequired", () => {
   const offered = [
     { name: "a", requires: ["b"] },
     { name: "b", requires: ["c"] },
@@ -820,20 +870,20 @@ describe("withRequired", () => {
     { name: "d" },
   ]
   it("returns the copy alone when it imports nothing", () => {
-    expect(withRequired("d", offered)).toEqual(["d"])
-    expect(withRequired("c", offered)).toEqual(["c"])
+    expect(wrapWithRequired("d", offered)).toEqual(["d"])
+    expect(wrapWithRequired("c", offered)).toEqual(["c"])
   })
   it("follows imports of imports, once each", () => {
-    expect(withRequired("a", offered)).toEqual(["a", "b", "c"])
+    expect(wrapWithRequired("a", offered)).toEqual(["a", "b", "c"])
   })
   it("tolerates a name that is not on offer", () => {
-    expect(withRequired("zzz", offered)).toEqual(["zzz"])
+    expect(wrapWithRequired("zzz", offered)).toEqual(["zzz"])
   })
   it("knows what the real rule imports", () => {
-    expect(withRequired("no-node-fs")).toEqual(["no-node-fs", "glob"])
+    expect(wrapWithRequired("no-node-fs")).toEqual(["no-node-fs", "glob"])
   })
   it("knows what the real resolver imports", () => {
-    expect(withRequired("resolve-tsconfig-paths").sort()).toEqual([
+    expect(wrapWithRequired("resolve-tsconfig-paths").sort()).toEqual([
       "build-fs",
       "compiler-api",
       "resolve-tsconfig-paths",
@@ -851,16 +901,21 @@ describe("sync --add of a copy that imports other copies", () => {
         path.join(dir, "package-lock.json"),
         JSON.stringify({
           packages: {
-            "node_modules/internal-package-contract": {
+            "node_modules/@maverickcer/internal-package-contract": {
               resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
             },
           },
         }),
       )
       const out: string[] = []
-      const code = run(["--add", "resolve-tsconfig-paths"], dir, packageRoot, {
-        out: (t) => out.push(t),
-        err: () => undefined,
+      const code = run({
+        argv: ["--add", "resolve-tsconfig-paths"],
+        cwd: dir,
+        packageRoot: PACKAGE_ROOT,
+        io: {
+          writeOut: (t) => out.push(t),
+          writeError: () => undefined,
+        },
       })
       expect(code).toBe(0)
       expect(
@@ -896,17 +951,17 @@ describe("managed documents", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   it("renders a document with the package's own name and the owner of its repository", () => {
-    expect(docVars(dir)).toEqual({
+    expect(getDocVars(dir)).toEqual({
       name: "@Acme/widgets",
       repo: "widgets",
       owner: "Acme",
       ownerLower: "acme",
     })
-    const releasing = inspectManaged({ cwd: dir, packageRoot, pins: PINS }).find(
+    const releasing = inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS }).find(
       (entry) => entry.to === "RELEASING.md",
     )
     expect(releasing?.state).toBe("missing")
-    expect(releasing?.wanted.startsWith(docHeader("template/package/RELEASING.md"))).toBe(true)
+    expect(releasing?.wanted.startsWith(getDocHeader("template/package/RELEASING.md"))).toBe(true)
     expect(releasing?.wanted).toContain("# Releasing @Acme/widgets")
     expect(releasing?.wanted).toContain("npm view @Acme/widgets")
     expect(releasing?.wanted).toContain(
@@ -920,47 +975,47 @@ describe("managed documents", () => {
       path.join(dir, "package.json"),
       JSON.stringify({ name: "widgets", repository: "github:Acme/widgets" }),
     )
-    expect(docVars(dir).owner).toBe("Acme")
+    expect(getDocVars(dir).owner).toBe("Acme")
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ name: "widgets", repository: "somewhere else entirely" }),
     )
-    expect(docVars(dir).owner).toBe("")
+    expect(getDocVars(dir).owner).toBe("")
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ name: "widgets", repository: "git@github.com:Acme/widgets.git" }),
     )
-    expect(docVars(dir).owner).toBe("Acme")
+    expect(getDocVars(dir).owner).toBe("Acme")
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "widgets" }))
-    expect(docVars(dir)).toEqual({ name: "widgets", repo: "widgets", owner: "", ownerLower: "" })
+    expect(getDocVars(dir)).toEqual({ name: "widgets", repo: "widgets", owner: "", ownerLower: "" })
   })
   it("compares a document byte for byte, so a hand edit is drift and sync restores it", () => {
     const out: string[] = []
-    const io = { out: (t: string) => out.push(t), err: () => undefined }
+    const io = { writeOut: (t: string) => out.push(t), writeError: () => undefined }
     writeFileSync(
       path.join(dir, "package-lock.json"),
       JSON.stringify({
         packages: {
-          "node_modules/internal-package-contract": {
+          "node_modules/@maverickcer/internal-package-contract": {
             resolved: `git+ssh://git@github.com/MaverickCER/internal-package-contract.git#${SHA}`,
           },
         },
       }),
     )
-    expect(run(["--apply"], dir, packageRoot, io)).toBe(0)
-    const states = () =>
-      inspectManaged({ cwd: dir, packageRoot, pins: PINS })
+    expect(run({ argv: ["--apply"], cwd: dir, packageRoot: PACKAGE_ROOT, io })).toBe(0)
+    const getStates = () =>
+      inspectManaged({ cwd: dir, packageRoot: PACKAGE_ROOT, pins: PINS })
         .filter((entry) => entry.to.endsWith(".md"))
         .map((entry) => [entry.to, entry.state])
-    expect(states()).toEqual([
+    expect(getStates()).toEqual([
       ["CODE_OF_CONDUCT.md", "current"],
       ["SUPPORT.md", "current"],
       ["RELEASING.md", "current"],
     ])
     const file = path.join(dir, "SUPPORT.md")
     writeFileSync(file, `${readFileSync(file, "utf8")}\nan edit\n`)
-    expect(states()[1]).toEqual(["SUPPORT.md", "drifted"])
-    expect(run(["--apply", "--update"], dir, packageRoot, io)).toBe(0)
-    expect(states()[1]).toEqual(["SUPPORT.md", "current"])
+    expect(getStates()[1]).toEqual(["SUPPORT.md", "drifted"])
+    expect(run({ argv: ["--apply", "--update"], cwd: dir, packageRoot: PACKAGE_ROOT, io })).toBe(0)
+    expect(getStates()[1]).toEqual(["SUPPORT.md", "current"])
   })
 })

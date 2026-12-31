@@ -1,0 +1,23 @@
+{
+  "exceptions": [
+    {
+      "id": "coderabbit:src/a.ts:minor:489cc6521b0d4cdd212855caee2b35a0e356846349e996c4a8dca7c733dada73",
+      "version": 2,
+      "justification": "Reviewed.",
+      "alternatives": "None fit.",
+      "remediation": "Remove it when upstream fixes it.",
+      "method": "independent-human-review",
+      "exceptionType": "accepted-risk",
+      "ruleBroken": "The rule this record breaks.",
+      "attempted": "What was tried first.",
+      "constraint": "The constraint that forced it.",
+      "whyPreferable": "Why this beats the alternatives.",
+      "residualRisk": "The risk that remains.",
+      "revisitWhen": "The condition that reopens it.",
+      "expires": "2099-01-01",
+      "file": "src/a.ts",
+      "severity": "minor",
+      "summary": "A summary."
+    }
+  ]
+}

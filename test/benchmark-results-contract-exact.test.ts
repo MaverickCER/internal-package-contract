@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { RESULTS_SCHEMA_VERSION, validateResults } from "../scripts/benchmark/kit/index.mjs"
 
-const stats = (extra: Record<string, unknown> = {}) => ({
+const getStats = (extra: Record<string, unknown> = {}) => ({
   minMs: 1,
   medianMs: 2,
   p95Ms: 3,
@@ -11,19 +11,19 @@ const stats = (extra: Record<string, unknown> = {}) => ({
   warmupIterations: 2,
   ...extra,
 })
-const completed = (extra: Record<string, unknown> = {}) => ({
+const getCompleted = (extra: Record<string, unknown> = {}) => ({
   id: "fn:sum",
   status: "completed",
   inputs: { items: 20 },
-  durationMs: stats(),
-  cpuMs: stats(),
+  durationMs: getStats(),
+  cpuMs: getStats(),
   heapDeltaBytes: 10,
   ...extra,
 })
 type Loose = Record<string, unknown>
 
 /** A valid results object, as plain data; each test breaks one piece. */
-function results(overrides: { metadata?: Loose; groups?: Loose; analysis?: Loose } = {}): Loose {
+function getResults(overrides: { metadata?: Loose; groups?: Loose; analysis?: Loose } = {}): Loose {
   return {
     metadata: {
       schemaVersion: RESULTS_SCHEMA_VERSION,
@@ -37,77 +37,79 @@ function results(overrides: { metadata?: Loose; groups?: Loose; analysis?: Loose
       timing: {},
       ...overrides.metadata,
     },
-    results: overrides.groups ?? { "fn:sum": { area: "function", tiers: { n20: completed() } } },
+    results: overrides.groups ?? { "fn:sum": { area: "function", tiers: { n20: getCompleted() } } },
     analysis: { complexity: {}, endToEnd: [], contribution: [], cost: {}, ...overrides.analysis },
   }
 }
 const group = (tiers: Loose, area: unknown = "function") => ({ "fn:sum": { area, tiers } })
-const at = 'results["fn:sum"].tiers.n20'
+const AT = 'results["fn:sum"].tiers.n20'
 
 describe("validateResults() on the whole file", () => {
   it("accepts a valid file, and nothing that is not an object", () => {
-    expect(validateResults(results())).toEqual([])
-    for (const value of [null, undefined, 3, "x", [], [results()]]) {
-      expect(validateResults(value), String(value)).toEqual(["results must be an object."])
+    expect(validateResults(getResults())).toEqual([])
+    for (const value of [null, undefined, 3, "x", [], [getResults()]]) {
+      expect(validateResults(value), String(value)).toEqual([
+        "results must be an object. Add the object.",
+      ])
     }
   })
 
   it("reports each missing top-level section", () => {
     expect(validateResults({})).toEqual([
-      "metadata must be an object.",
-      "results must map each group to its tiers.",
-      "analysis must be an object.",
+      "metadata must be an object. Add the object.",
+      "results must map each group to its tiers. Add the groups map.",
+      "analysis must be an object. Add the object.",
     ])
     for (const value of [null, [], "x", 1]) {
       expect(validateResults({ metadata: value, results: value, analysis: value })).toEqual([
-        "metadata must be an object.",
-        "results must map each group to its tiers.",
-        "analysis must be an object.",
+        "metadata must be an object. Add the object.",
+        "results must map each group to its tiers. Add the groups map.",
+        "analysis must be an object. Add the object.",
       ])
     }
   })
 })
 
 describe("metadata", () => {
-  const metadataProblems = (metadata: Loose) => validateResults(results({ metadata }))
+  const getMetadataProblems = (metadata: Loose) => validateResults(getResults({ metadata }))
 
   it("needs the current schema version", () => {
-    expect(metadataProblems({ schemaVersion: RESULTS_SCHEMA_VERSION - 1 })).toEqual([
-      `metadata.schemaVersion must be ${String(RESULTS_SCHEMA_VERSION)}.`,
+    expect(getMetadataProblems({ schemaVersion: RESULTS_SCHEMA_VERSION - 1 })).toEqual([
+      `metadata.schemaVersion must be ${String(RESULTS_SCHEMA_VERSION)}. Set it to that version.`,
     ])
-    expect(metadataProblems({ schemaVersion: undefined })).toHaveLength(1)
+    expect(getMetadataProblems({ schemaVersion: undefined })).toHaveLength(1)
   })
 
   it("needs a package name and a workload unit that are strings", () => {
     for (const bad of [undefined, null, 3, {}]) {
-      expect(metadataProblems({ package: { name: bad } }), String(bad)).toEqual([
-        "metadata.package.name must be a string.",
+      expect(getMetadataProblems({ package: { name: bad } }), String(bad)).toEqual([
+        "metadata.package.name must be a string. Set it to a string.",
       ])
-      expect(metadataProblems({ workload: { unit: bad } }), String(bad)).toEqual([
-        "metadata.workload.unit must be a string.",
+      expect(getMetadataProblems({ workload: { unit: bad } }), String(bad)).toEqual([
+        "metadata.workload.unit must be a string. Set it to a string.",
       ])
     }
-    expect(metadataProblems({ package: undefined })).toEqual([
-      "metadata.package.name must be a string.",
+    expect(getMetadataProblems({ package: undefined })).toEqual([
+      "metadata.package.name must be a string. Set it to a string.",
     ])
-    expect(metadataProblems({ workload: null })).toEqual([
-      "metadata.workload.unit must be a string.",
+    expect(getMetadataProblems({ workload: null })).toEqual([
+      "metadata.workload.unit must be a string. Set it to a string.",
     ])
-    expect(metadataProblems({ package: { name: "" }, workload: { unit: "" } })).toEqual([])
+    expect(getMetadataProblems({ package: { name: "" }, workload: { unit: "" } })).toEqual([])
   })
 
   it("needs a non-empty list of tiers", () => {
-    const message = "metadata.tiers must list the measured sizes."
+    const message = "metadata.tiers must list the measured sizes. Add the sizes."
     for (const bad of [undefined, [], "20", { length: 1 }])
-      expect(metadataProblems({ tiers: bad }), String(bad)).toEqual([message])
-    expect(metadataProblems({ tiers: [1] })).toEqual([])
+      expect(getMetadataProblems({ tiers: bad }), String(bad)).toEqual([message])
+    expect(getMetadataProblems({ tiers: [1] })).toEqual([])
   })
 
   it("needs each descriptive section to be an object", () => {
     for (const key of ["environment", "git", "bundleSizes", "costRates", "timing"]) {
       for (const bad of [undefined, null, [], "x", 1]) {
-        expect(metadataProblems({ [key]: bad }), `${key} ${String(bad)}`).toEqual([
-          `metadata.${key} must be an object.`,
+        expect(getMetadataProblems({ [key]: bad }), `${key} ${String(bad)}`).toEqual([
+          `metadata.${key} must be an object. Add the object.`,
         ])
       }
     }
@@ -115,73 +117,77 @@ describe("metadata", () => {
 })
 
 describe("groups", () => {
-  const groupProblems = (groups: Loose) => validateResults(results({ groups }))
+  const groupProblems = (groups: Loose) => validateResults(getResults({ groups }))
 
   it("needs an area of end-to-end or function, and tiers that are an object", () => {
-    const area = 'results["fn:sum"].area must be "end-to-end" or "function".'
+    const area =
+      'results["fn:sum"].area must be "end-to-end" or "function". Set the area to one of them.'
     for (const bad of ["other", "", undefined, 3])
       expect(
-        groupProblems({ "fn:sum": { area: bad, tiers: { n20: completed() } } }),
+        groupProblems({ "fn:sum": { area: bad, tiers: { n20: getCompleted() } } }),
         String(bad),
       ).toEqual([area])
-    expect(groupProblems(group({ n20: completed() }, "end-to-end"))).toEqual([])
-    const tiers = 'results["fn:sum"].tiers must be an object.'
+    expect(groupProblems(group({ n20: getCompleted() }, "end-to-end"))).toEqual([])
+    const tiers = 'results["fn:sum"].tiers must be an object. Add the object.'
     for (const bad of [undefined, null, [], 3, "x"])
-      expect(groupProblems(group(bad as never)), String(bad)).toEqual([tiers])
+      // @ts-expect-error: data read from disk can hold any value, and this is the guard that reports it
+      expect(groupProblems(group(bad)), String(bad)).toEqual([tiers])
     expect(groupProblems({ "fn:sum": null })).toEqual([area, tiers])
     expect(groupProblems({ "fn:sum": undefined })).toEqual([area, tiers])
   })
 
   it("names every group it reports", () => {
     expect(groupProblems({ a: { area: "x", tiers: {} }, b: { area: "y", tiers: {} } })).toEqual([
-      'results["a"].area must be "end-to-end" or "function".',
-      'results["b"].area must be "end-to-end" or "function".',
+      'results["a"].area must be "end-to-end" or "function". Set the area to one of them.',
+      'results["b"].area must be "end-to-end" or "function". Set the area to one of them.',
     ])
   })
 })
 
 describe("tiers", () => {
-  const tierProblems = (tiers: Loose) => validateResults(results({ groups: group(tiers) }))
+  const getTierProblems = (tiers: Loose) => validateResults(getResults({ groups: group(tiers) }))
 
   it("are named n followed by digits, nothing more", () => {
     for (const ok of ["n1", "n640", "n0"])
-      expect(tierProblems({ [ok]: completed() }), ok).toEqual([])
+      expect(getTierProblems({ [ok]: getCompleted() }), ok).toEqual([])
     for (const bad of ["xn640", "n640x", "640", "n", "n6.4", "N640", "n-1", " n640", "n640 "]) {
-      expect(tierProblems({ [bad]: completed() }), bad).toEqual([
-        `results["fn:sum"].tiers.${bad}: tier names look like "n640".`,
+      expect(getTierProblems({ [bad]: getCompleted() }), bad).toEqual([
+        `results["fn:sum"].tiers.${bad}: tier names look like "n640". Rename the tier.`,
       ])
     }
   })
 
   it("need an id string and an inputs object, and survive a null entry", () => {
-    expect(tierProblems({ n20: completed({ id: 5 }) })).toEqual([`${at}.id must be a string.`])
-    expect(tierProblems({ n20: completed({ id: undefined }) })).toEqual([
-      `${at}.id must be a string.`,
+    expect(getTierProblems({ n20: getCompleted({ id: 5 }) })).toEqual([
+      `${AT}.id must be a string. Set it to a string.`,
+    ])
+    expect(getTierProblems({ n20: getCompleted({ id: undefined }) })).toEqual([
+      `${AT}.id must be a string. Set it to a string.`,
     ])
     for (const bad of [undefined, null, [], "x"])
-      expect(tierProblems({ n20: completed({ inputs: bad }) }), String(bad)).toEqual([
-        `${at}.inputs must be an object.`,
+      expect(getTierProblems({ n20: getCompleted({ inputs: bad }) }), String(bad)).toEqual([
+        `${AT}.inputs must be an object. Add the object.`,
       ])
-    expect(tierProblems({ n20: null })).toEqual([
-      `${at}.id must be a string.`,
-      `${at}.inputs must be an object.`,
-      `${at}.status must be "completed" or "failed".`,
+    expect(getTierProblems({ n20: null })).toEqual([
+      `${AT}.id must be a string. Set it to a string.`,
+      `${AT}.inputs must be an object. Add the object.`,
+      `${AT}.status must be "completed" or "failed". Set the status to one of them.`,
     ])
-    expect(tierProblems({ n20: undefined })).toHaveLength(3)
+    expect(getTierProblems({ n20: undefined })).toHaveLength(3)
   })
 
   it("need a status of completed or failed", () => {
     for (const status of ["weird", "", undefined, null, 1]) {
-      expect(tierProblems({ n20: completed({ status }) }), String(status)).toEqual([
-        `${at}.status must be "completed" or "failed".`,
+      expect(getTierProblems({ n20: getCompleted({ status }) }), String(status)).toEqual([
+        `${AT}.status must be "completed" or "failed". Set the status to one of them.`,
       ])
     }
   })
 })
 
 describe("a completed tier", () => {
-  const completedProblems = (extra: Loose) =>
-    validateResults(results({ groups: group({ n20: completed(extra) }) }))
+  const getCompletedProblems = (extra: Loose) =>
+    validateResults(getResults({ groups: group({ n20: getCompleted(extra) }) }))
   const keys = ["minMs", "medianMs", "p95Ms", "maxMs", "stdDevMs", "iterations", "warmupIterations"]
 
   it("needs finite numbers for every duration and CPU statistic", () => {
@@ -195,69 +201,71 @@ describe("a completed tier", () => {
         Number.NEGATIVE_INFINITY,
       ]) {
         expect(
-          completedProblems({ durationMs: stats({ [key]: bad }) }),
+          getCompletedProblems({ durationMs: getStats({ [key]: bad }) }),
           `${key} ${String(bad)}`,
-        ).toEqual([`${at}.durationMs.${key} must be a finite number.`])
-        expect(completedProblems({ cpuMs: stats({ [key]: bad }) })).toEqual([
-          `${at}.cpuMs.${key} must be a finite number.`,
+        ).toEqual([`${AT}.durationMs.${key} must be a finite number. Write the number.`])
+        expect(getCompletedProblems({ cpuMs: getStats({ [key]: bad }) })).toEqual([
+          `${AT}.cpuMs.${key} must be a finite number. Write the number.`,
         ])
       }
     }
-    expect(completedProblems({ durationMs: stats({ minMs: 0, medianMs: -1 }) })).toEqual([])
+    expect(getCompletedProblems({ durationMs: getStats({ minMs: 0, medianMs: -1 }) })).toEqual([])
   })
 
   it("needs the statistics to be objects", () => {
     for (const bad of [undefined, null, [], "x", 3]) {
-      expect(completedProblems({ durationMs: bad }), String(bad)).toEqual([
-        `${at}.durationMs must be a duration-statistics object.`,
+      expect(getCompletedProblems({ durationMs: bad }), String(bad)).toEqual([
+        `${AT}.durationMs must be a duration-statistics object. Write the statistics object.`,
       ])
-      expect(completedProblems({ cpuMs: bad })).toEqual([
-        `${at}.cpuMs must be a duration-statistics object.`,
+      expect(getCompletedProblems({ cpuMs: bad })).toEqual([
+        `${AT}.cpuMs must be a duration-statistics object. Write the statistics object.`,
       ])
     }
   })
 
   it("needs a numeric heap delta", () => {
     for (const bad of ["1", undefined, null])
-      expect(completedProblems({ heapDeltaBytes: bad }), String(bad)).toEqual([
-        `${at}.heapDeltaBytes must be a number.`,
+      expect(getCompletedProblems({ heapDeltaBytes: bad }), String(bad)).toEqual([
+        `${AT}.heapDeltaBytes must be a number. Write the number.`,
       ])
-    expect(completedProblems({ heapDeltaBytes: -5 })).toEqual([])
+    expect(getCompletedProblems({ heapDeltaBytes: -5 })).toEqual([])
   })
 
   it("is held to a lighter shape when it is derived, needing only a median", () => {
     const derived = { derived: true, cpuMs: undefined, heapDeltaBytes: undefined }
-    expect(completedProblems({ ...derived, durationMs: { medianMs: 5 } })).toEqual([])
+    expect(getCompletedProblems({ ...derived, durationMs: { medianMs: 5 } })).toEqual([])
     for (const bad of [undefined, null, {}, { medianMs: "5" }]) {
-      expect(completedProblems({ ...derived, durationMs: bad }), String(bad)).toEqual([
-        `${at}.durationMs.medianMs must be a number.`,
+      expect(getCompletedProblems({ ...derived, durationMs: bad }), String(bad)).toEqual([
+        `${AT}.durationMs.medianMs must be a number. Write the number.`,
       ])
     }
-    expect(completedProblems({ derived: false, durationMs: { medianMs: 5 } })).not.toEqual([])
-    expect(completedProblems({ derived: 0, cpuMs: undefined })).toContain(
-      `${at}.cpuMs must be a duration-statistics object.`,
+    expect(getCompletedProblems({ derived: false, durationMs: { medianMs: 5 } })).not.toEqual([])
+    expect(getCompletedProblems({ derived: 0, cpuMs: undefined })).toContain(
+      `${AT}.cpuMs must be a duration-statistics object. Write the statistics object.`,
     )
   })
 })
 
 describe("a failed tier", () => {
-  const failedProblems = (extra: Loose) =>
+  const getFailedProblems = (extra: Loose) =>
     validateResults(
-      results({ groups: group({ n20: { id: "fn:sum", status: "failed", inputs: {}, ...extra } }) }),
+      getResults({
+        groups: group({ n20: { id: "fn:sum", status: "failed", inputs: {}, ...extra } }),
+      }),
     )
 
   it("needs the error's message", () => {
-    expect(failedProblems({ error: { message: "boom" } })).toEqual([])
+    expect(getFailedProblems({ error: { message: "boom" } })).toEqual([])
     for (const error of [undefined, null, {}, { message: 3 }, "boom"]) {
-      expect(failedProblems({ error }), String(error)).toEqual([
-        `${at}.error.message must be a string.`,
+      expect(getFailedProblems({ error }), String(error)).toEqual([
+        `${AT}.error.message must be a string. Set it to a string.`,
       ])
     }
   })
 })
 
 describe("analysis", () => {
-  const analysisProblems = (analysis: Loose) => validateResults(results({ analysis }))
+  const getAnalysisProblems = (analysis: Loose) => validateResults(getResults({ analysis }))
 
   it("needs complexity and cost as objects, and endToEnd and contribution as arrays", () => {
     const wanted: [string, string, unknown[]][] = [
@@ -268,8 +276,8 @@ describe("analysis", () => {
     ]
     for (const [key, kind, bads] of wanted) {
       for (const bad of bads)
-        expect(analysisProblems({ [key]: bad }), `${key} ${String(bad)}`).toEqual([
-          `analysis.${key} must be ${kind}.`,
+        expect(getAnalysisProblems({ [key]: bad }), `${key} ${String(bad)}`).toEqual([
+          `analysis.${key} must be ${kind}. Add the ${kind.split(" ")[1] ?? ""}.`,
         ])
     }
   })

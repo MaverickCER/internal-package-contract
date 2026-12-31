@@ -3,24 +3,24 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { noMinify } from "../checks/no-minify.js"
+import { createNoMinifyCheck } from "../checks/no-minify.js"
 import { makeContext, makeJsonResult, makeResult } from "./support.js"
 
-describe("noMinify (policy)", () => {
+describe("createNoMinifyCheck (policy)", () => {
   it("runs the bundled script against dist by default and a custom dir when given", () => {
-    const run = noMinify().run as readonly string[]
+    const run = createNoMinifyCheck().run as readonly string[]
     expect(run[0]).toBe("node")
     expect(run[1]).toMatch(/scripts[\\/]check-no-minify\.mjs$/)
     expect(run[2]).toBe("dist")
-    expect((noMinify("out").run as readonly string[])[2]).toBe("out")
+    expect((createNoMinifyCheck("out").run as readonly string[])[2]).toBe("out")
   })
 
   it("asks for the script's output as JSON", () => {
-    expect(noMinify().output).toEqual({ format: "json" })
+    expect(createNoMinifyCheck().output).toEqual({ format: "json" })
   })
 
   it("fails on a config finding alone", async () => {
-    const result = await noMinify().policy(
+    const result = await createNoMinifyCheck().policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -35,7 +35,7 @@ describe("noMinify (policy)", () => {
   })
 
   it("fails on an output finding alone", async () => {
-    const result = await noMinify().policy(
+    const result = await createNoMinifyCheck().policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -50,7 +50,7 @@ describe("noMinify (policy)", () => {
   })
 
   it("passes when nothing was found in an existing build directory", async () => {
-    const result = await noMinify().policy(
+    const result = await createNoMinifyCheck().policy(
       makeContext(makeJsonResult({ ok: true, dirExists: true, config: [], output: [] })),
     )
     expect(result).toEqual({
@@ -60,7 +60,7 @@ describe("noMinify (policy)", () => {
   })
 
   it("passes vacuously when there is no build directory", async () => {
-    const result = await noMinify().policy(
+    const result = await createNoMinifyCheck().policy(
       makeContext(makeJsonResult({ ok: true, dirExists: false })),
     )
     expect(result).toEqual({
@@ -70,7 +70,7 @@ describe("noMinify (policy)", () => {
   })
 
   it("fails listing config and output findings", async () => {
-    const result = await noMinify().policy(
+    const result = await createNoMinifyCheck().policy(
       makeContext(
         makeJsonResult({
           ok: true,
@@ -95,15 +95,19 @@ describe("noMinify (policy)", () => {
   })
 
   it("fails closed on abnormal termination and unparseable output", async () => {
-    const terminated = await noMinify().policy(makeContext(makeResult({ status: "timed_out" })))
+    const terminated = await createNoMinifyCheck().policy(
+      makeContext(makeResult({ status: "timed_out" })),
+    )
     expect(terminated.rationale).toBe(
       "check-no-minify did not run to completion (status: timed_out).",
     )
-    const garbage = await noMinify().policy(
+    const garbage = await createNoMinifyCheck().policy(
       makeContext(makeResult({ output: { format: "json", success: false, error: "x" } })),
     )
     expect(garbage.outcome).toBe("fail")
-    expect(garbage.rationale).toContain("No minify: output could not be parsed as JSON.")
+    expect(garbage.rationale).toContain(
+      "No minify: output could not be parsed as JSON. Fix what the tool printed, shown below or in its log under reports/contract/logs/, then run the check again.",
+    )
   })
 })
 
@@ -114,7 +118,7 @@ describe("check-no-minify.mjs (real script)", () => {
   })
   afterEach(() => rmSync(cwd, { recursive: true, force: true }))
 
-  const script = (dir?: string): Record<string, unknown> => {
+  const getScript = (dir?: string): Record<string, unknown> => {
     const args = [path.resolve(__dirname, "../scripts/check-no-minify.mjs"), ...(dir ? [dir] : [])]
     const run = spawnSync("node", args, { cwd, encoding: "utf8" })
     expect(run.status).toBe(0)
@@ -126,7 +130,7 @@ describe("check-no-minify.mjs (real script)", () => {
   ).join("\n")
 
   it("reports a missing build directory", () => {
-    expect(script()).toEqual({ ok: true, dirExists: false, config: [], output: [] })
+    expect(getScript()).toEqual({ ok: true, dirExists: false, config: [], output: [] })
   })
 
   it("accepts readable code, ignores maps/declarations, and supports a custom dir", () => {
@@ -135,7 +139,7 @@ describe("check-no-minify.mjs (real script)", () => {
     writeFileSync(path.join(cwd, "out", "sub", "b.mjs"), readable)
     writeFileSync(path.join(cwd, "out", "a.js.map"), "x".repeat(50_000))
     writeFileSync(path.join(cwd, "out", "a.d.ts"), "y".repeat(50_000))
-    expect(script("out")).toEqual({ ok: true, dirExists: true, config: [], output: [] })
+    expect(getScript("out")).toEqual({ ok: true, dirExists: true, config: [], output: [] })
   })
 
   it("flags an extremely long line and a high mean line length, but not a small file", () => {
@@ -147,7 +151,7 @@ describe("check-no-minify.mjs (real script)", () => {
     )
     writeFileSync(path.join(cwd, "dist", "tiny.js"), "z".repeat(900))
     writeFileSync(path.join(cwd, "dist", "edge.js"), `${"e".repeat(5000)}`)
-    const report = script()
+    const report = getScript()
     expect(report["output"]).toEqual([
       { file: "dense.cjs", reason: "average line length is 400 characters (limit 120)" },
       { file: "edge.js", reason: "average line length is 5000 characters (limit 120)" },
@@ -182,7 +186,7 @@ describe("check-no-minify.mjs (real script)", () => {
         },
       }),
     )
-    expect(script()["config"]).toEqual([
+    expect(getScript()["config"]).toEqual([
       { file: "tsup.config.ts", line: 4, text: "minifyWhitespace: true," },
       { file: "tsup.config.ts", line: 5, text: "minifyIdentifiers = 1," },
       { file: "package.json", line: 0, text: "scripts.a: tsup --minify" },
@@ -193,6 +197,6 @@ describe("check-no-minify.mjs (real script)", () => {
 
   it("tolerates a package.json with no scripts", () => {
     writeFileSync(path.join(cwd, "package.json"), "{}")
-    expect(script()["config"]).toEqual([])
+    expect(getScript()["config"]).toEqual([])
   })
 })

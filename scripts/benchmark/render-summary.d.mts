@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 // Hand-authored type declarations for render-summary.mjs: see
 // ./classify-complexity.d.mts's own doc comment for why these exist.
 
@@ -29,9 +31,11 @@ export interface ParsedArgs {
   exceptionsPath?: string
   gate?: boolean
   help?: boolean
+  /** The first flag given without the value it needs. */
+  missing?: string
 }
 export function parseArgs(argv: readonly string[]): ParsedArgs
 export function run(
   argv: readonly string[],
-  io: { out: (text: string) => void; error: (text: string) => void },
+  io: { log: (text: string) => void; error: (text: string) => void },
 ): Promise<number>

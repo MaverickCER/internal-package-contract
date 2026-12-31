@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 MaverickCER
 /**
  * `DistNoUrls`: every URL in the build output is explained by a committed record.
  *
@@ -56,9 +58,9 @@ import {
   EXCEPTION_TYPES,
   EXCEPTION_V2_FIELD_KEYS,
   SECURITY_EXCEPTION_FIELD_KEYS,
-  emptyV2Fields,
+  createEmptyV2Fields,
   evaluateFindingVerdict,
-  isValidNonEmptyStringField,
+  getIsValidNonEmptyStringField,
   loadAndReconcileExceptionRegistry,
   validateExceptionRegistry,
   validateSecurityExceptionFields,
@@ -70,11 +72,9 @@ import type {
   ExceptionType,
   PersistedExceptionRegistry,
 } from "./exception-record.js"
-import { abnormalTermination } from "./shared.js"
+import { describeAbnormalTermination } from "./shared.js"
 
 const REGISTRY_RELATIVE_PATH = ".repo-contract/exceptions/dist-urls.json"
-const MAX_LISTED = 20
-
 /** One shipped URL, with where it was first seen. */
 interface ShippedUrl {
   readonly id: string
@@ -136,7 +136,7 @@ export function createDistUrlStub(shipped: ShippedUrl, id: string): DistUrlRecor
     remediation: "",
     method: "",
     exceptionType: "",
-    ...emptyV2Fields(),
+    ...createEmptyV2Fields(),
     url: shipped.url,
   }
 }
@@ -149,13 +149,13 @@ export const DIST_URL_SCHEMA: ExceptionRegistrySchema<DistUrlRecord> = {
     const at = `exceptions[${String(index)}]`
     const security = validateSecurityExceptionFields(raw, index, EXCEPTION_TYPES, errors)
     const url = raw["url"]
-    const urlValid = isValidNonEmptyStringField(url, `${at}.url`, errors)
+    const urlValid = getIsValidNonEmptyStringField(url, `${at}.url`, errors)
     if (security === undefined || !urlValid) return undefined
 
     const derived = deriveDistUrlId(url)
     if (derived !== core.id) {
       errors.push(
-        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own url (${JSON.stringify(derived)}).`,
+        `${at}.id ${JSON.stringify(core.id)} does not match the id derived from its own url (${JSON.stringify(derived)}). Set the id to the derived one.`,
       )
       return undefined
     }
@@ -163,7 +163,7 @@ export const DIST_URL_SCHEMA: ExceptionRegistrySchema<DistUrlRecord> = {
   },
 }
 
-const registrySchema: StandardSchemaV1<unknown, readonly DistUrlRecord[]> = {
+const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly DistUrlRecord[]> = {
   "~standard": {
     version: 1,
     vendor: "internal-package-contract",
@@ -176,7 +176,7 @@ const registrySchema: StandardSchemaV1<unknown, readonly DistUrlRecord[]> = {
   },
 }
 
-function isScanReport(value: unknown): value is ScanReport {
+function getIsScanReport(value: unknown): value is ScanReport {
   if (typeof value !== "object" || value === null) return false
   const report = value as Partial<ScanReport>
   return (
@@ -190,7 +190,7 @@ function isScanReport(value: unknown): value is ScanReport {
  * Collapses raw scan findings to one entry per distinct URL, remembering the first place seen.
  * @internal Exported for direct unit coverage.
  */
-export function distinctUrls(findings: readonly ScanFinding[]): readonly ShippedUrl[] {
+export function listDistinctUrls(findings: readonly ScanFinding[]): readonly ShippedUrl[] {
   const seen = new Map<string, ShippedUrl>()
   for (const finding of findings) {
     if (!seen.has(finding.url)) {
@@ -245,43 +245,42 @@ export function evaluateDistUrls(
     }
   }
 
-  const offenderLines = offenders
-    .slice(0, MAX_LISTED)
-    .map(
-      (d) =>
-        `- ${d.shipped.url} (first at ${d.shipped.where}): ${
-          d.verdict === "unmatched"
-            ? "no reconciled exception record (registry integrity failure)"
-            : `exception incomplete (missing: ${d.missing.join(", ")})`
-        }`,
-    )
-  const more =
-    offenders.length > MAX_LISTED ? [`- ...and ${String(offenders.length - MAX_LISTED)} more`] : []
+  const offenderLines = offenders.map(
+    (d) =>
+      `- ${d.shipped.url} (first at ${d.shipped.where}): ${
+        d.verdict === "unmatched"
+          ? "no reconciled exception record (registry integrity failure)"
+          : `exception incomplete (missing: ${d.missing.join(", ")})`
+      }`,
+  )
   return {
     outcome: "fail",
     rationale: [
       `${String(offenders.length + registry.staleRecords.length)} shipped URL(s) or stale record(s) need attention: Socket.dev flags every URL in a published package; remove it from the source (comments, JSDoc, string literals, sourcemap content) or explain it in ${REGISTRY_RELATIVE_PATH}:`,
       ...offenderLines,
-      ...more,
       ...staleLines,
     ].join("\n"),
   }
 }
 
 /** @returns the `DistNoUrls` check for `dir` (default `dist`). */
-export function distNoUrlsCheck(dir = "dist"): CheckDefinitionConfig {
+export function createDistNoUrlsCheck(dir = "dist"): CheckDefinitionConfig {
   const scanner = distNoUrls({ dir })
   return {
     run: scanner.run,
     // The scanner prints one JSON report to stdout.
     output: { format: "json" },
     policy: async ({ result }): Promise<PolicyResult> => {
-      const terminated = abnormalTermination(result, "the dist URL scan")
+      const terminated = describeAbnormalTermination(result, "the dist URL scan")
       if (terminated) return { outcome: "fail", rationale: terminated }
 
       const value: unknown = result.output?.success ? result.output.value : undefined
-      if (!isScanReport(value)) {
-        return { outcome: "fail", rationale: "The dist URL scan output could not be parsed." }
+      if (!getIsScanReport(value)) {
+        return {
+          outcome: "fail",
+          rationale:
+            "The dist URL scan output could not be parsed. Run `node scripts/check-dist-no-urls.mjs` by hand and fix what it prints.",
+        }
       }
       if (!value.dirExists) {
         return {
@@ -290,11 +289,11 @@ export function distNoUrlsCheck(dir = "dist"): CheckDefinitionConfig {
         }
       }
 
-      const urls = distinctUrls(value.findings)
+      const urls = listDistinctUrls(value.findings)
       const persisted = await loadAndReconcileExceptionRegistry(
         path.join(process.cwd(), REGISTRY_RELATIVE_PATH),
         REGISTRY_RELATIVE_PATH,
-        registrySchema,
+        REGISTRY_SCHEMA,
         urls,
         createDistUrlStub,
       )
