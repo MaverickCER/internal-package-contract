@@ -33,7 +33,7 @@ const NEGATION = /\b(?:not|no|never|nothing|without|nor)\b[^.;:]*$/iu
 
 /** Comments that carry their own syntax for another tool. */
 const DIRECTIVE =
-  /eslint-(?:disable|enable)|^\/\*\s*(?:eslint|global)\s|oxlint-|Stryker (?:disable|restore)|@ts-(?:expect-error|ignore|nocheck)|(?:v8|c8|istanbul) ignore|prettier-ignore|biome-ignore|knip-ignore|markdownlint-|jscpd:|@vitest-environment/
+  /eslint-(?:disable|enable)|^\/\*\s*(?:eslint|global)\s|oxlint-|Stryker (?:disable|restore)|@ts-(?:expect-error|ignore|nocheck)|(?:v8|c8|istanbul) ignore|prettier-ignore|biome-ignore|knip-ignore|markdownlint-|jscpd:|secretlint-(?:disable|enable)|@vitest-environment/
 
 const EXCLUDED =
   /(^|\/)(node_modules|fixtures?|__snapshots__)\/|(^|\/)(decisions|adr)\/|^docs\/api-report\/|^docs\/api\/|(^|\/)CHANGELOG\.md$|(^|\/)CODE_OF_CONDUCT\.md$|(^|\/)BENCHMARKS\.md$|\.d\.[cm]?ts$/
@@ -77,6 +77,10 @@ export function getIsProseFile(file) {
  */
 const getBlankSpans = (text) =>
   text.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, (m) => m.replace(/[^\n]/g, " "))
+
+/** Blanks web addresses, each to its own length: the words in one are its owner's, not this document's. */
+const getBlankAddresses = (line) =>
+  line.replace(/https?:\/\/[^\s)>\]]+/giu, (address) => " ".repeat(address.length))
 
 /**
  * @param {string} text - a Markdown document.
@@ -214,14 +218,14 @@ const getDashHit = (line) => DASH.test(line)
  * @param {string} line - a line of prose with its code spans blanked.
  * @returns {boolean} whether it uses a word that tells what the package used to do, or does now.
  */
-const getHistoryHit = (line) => HISTORY.test(line)
+const getHistoryHit = (line) => HISTORY.test(getBlankAddresses(line))
 
 /**
  * @param {string} line - a line of prose with its code spans blanked.
  * @returns {boolean} whether it claims a legal or audit standing outside a negation or quotes.
  */
 const getLegalHit = (line) => {
-  for (const match of line.matchAll(new RegExp(LEGAL.source, "giu"))) {
+  for (const match of getBlankAddresses(line).matchAll(new RegExp(LEGAL.source, "giu"))) {
     const before = line.charAt(match.index - 1)
     const after = line.charAt(match.index + match[0].length)
     if (QUOTE_MARKS.has(before) && QUOTE_MARKS.has(after)) continue

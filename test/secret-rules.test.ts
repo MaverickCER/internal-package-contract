@@ -91,6 +91,45 @@ describe("withBundledPatterns()", () => {
     ])
   })
 
+  it("keeps what the bundled preset allows when the package lists the preset itself", () => {
+    const shipped = {
+      rules: [
+        { id: PATTERN_RULE, options: { patterns: ["bundled"] } },
+        {
+          id: PRESET_RULE,
+          rules: [{ id: AWS, options: { allows: ["/^sample$/"] } }, { id: "no-options" }],
+        },
+      ],
+    }
+    const pattern = { id: PATTERN_RULE, options: { allows: [], patterns: ["bundled"] } }
+    expect(withBundledPatterns({ rules: [{ id: PRESET_RULE }] }, shipped).rules).toEqual([
+      { id: PRESET_RULE, rules: [{ id: AWS, options: { allows: ["/^sample$/"] } }] },
+      pattern,
+    ])
+    expect(
+      withBundledPatterns({ rules: [{ id: PRESET_RULE, rules: [{ id: AWS }] }] }, shipped).rules,
+    ).toEqual([
+      { id: PRESET_RULE, rules: [{ id: AWS, options: { allows: ["/^sample$/"] } }] },
+      pattern,
+    ])
+    const other = { id: "other", options: { allows: ["/^z$/"] } }
+    const own = { id: AWS, disabled: false, options: { allows: ["/^x$/"], strict: true } }
+    expect(
+      withBundledPatterns({ rules: [{ id: PRESET_RULE, rules: [other, own] }, other] }, shipped)
+        .rules,
+    ).toEqual([
+      {
+        id: PRESET_RULE,
+        rules: [
+          other,
+          { id: AWS, disabled: false, options: { allows: ["/^x$/", "/^sample$/"], strict: true } },
+        ],
+      },
+      other,
+      pattern,
+    ])
+  })
+
   it("gives a config that lists no rules the bundled formats alone", () => {
     expect(withBundledPatterns({}, bundled)).toEqual({
       rules: [{ id: PATTERN_RULE, options: { allows: [], patterns: ["bundled"] } }],

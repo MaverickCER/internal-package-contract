@@ -18,7 +18,8 @@
 // - a reference to a network global (`fetch`, `WebSocket` and the others in NETWORK_GLOBALS), bare or through
 //   `globalThis`, `window`, `self` or `global`: as a member (`globalThis["fetch"]` too), through a cast, taken out by
 //   destructuring, or by way of a variable that holds the global object. A local binding of the same name is not the
-//   global and is not reported, nor is a type (`typeof fetch`).
+//   global and is not reported, nor is a type (`typeof fetch`). `navigator` is reported unless every use of it, there
+//   or through a variable, reads a member in QUIET_NAVIGATOR_MEMBERS, such as `navigator.clipboard`.
 //
 // What it cannot see: a connection a dependency opens, a child process that opens one, `eval`, and a name worked out
 // at run time. `BundledDependencies`, `SecuritySocket` and `AmbientCapabilities` cover part of that.
@@ -72,6 +73,25 @@ export const NETWORK_GLOBALS = Object.freeze([
   "RTCPeerConnection",
   "importScripts",
   "navigator",
+])
+
+/** What `navigator` holds that opens no connection. Any other member counts as one that may. */
+export const QUIET_NAVIGATOR_MEMBERS = Object.freeze([
+  "clipboard",
+  "cookieEnabled",
+  "deviceMemory",
+  "doNotTrack",
+  "globalPrivacyControl",
+  "hardwareConcurrency",
+  "language",
+  "languages",
+  "maxTouchPoints",
+  "onLine",
+  "platform",
+  "userAgent",
+  "userAgentData",
+  "vendor",
+  "webdriver",
 ])
 
 /** The objects a global can be reached through without naming it bare. */
@@ -129,6 +149,29 @@ export const NO_NETWORK = {
      */
     const holders = new Map()
     /**
+     * @param {any} node - an expression that holds `navigator`, or the destructured property that takes it.
+     * @returns {boolean} whether all it is used for is reading members that open no connection. Never for a property.
+     */
+    const getIsQuiet = (node) => {
+      // The walk visits an expression added on the way too, and each one once, so a variable that names itself ends it.
+      const held = new Set([node])
+      for (const expression of held) {
+        const { parent } = expression
+        if (WRAPPERS.has(parent.type)) held.add(parent)
+        else if (parent.object === expression) {
+          if (!QUIET_NAVIGATOR_MEMBERS.includes(getKey(parent))) return false
+        } else if (parent.type !== "VariableDeclarator") return false
+        else if (parent.id.type === "ObjectPattern") {
+          for (const property of parent.id.properties)
+            if (!QUIET_NAVIGATOR_MEMBERS.includes(getKey(property))) return false
+        } else if (parent.parent.parent.type === "ExportNamedDeclaration") return false
+        else
+          for (const variable of scopeManager.getDeclaredVariables(parent))
+            for (const { identifier } of variable.references) held.add(identifier)
+      }
+      return true
+    }
+    /**
      * Judges one name taken from a global object.
      * @param {any} node - where it is taken.
      * @param {string} from - how the global object was reached.
@@ -137,6 +180,7 @@ export const NO_NETWORK = {
       // A rest element has no key, and takes every global without naming one.
       const key = getKey(node)
       const name = `${from}.${key}`
+      if (key === "navigator" && getIsQuiet(node)) return
       if (NETWORK_GLOBALS.includes(key)) report(node, "global", name)
       else if (GLOBAL_OBJECTS.includes(key)) holders.set(node, name)
     }
@@ -177,7 +221,9 @@ export const NO_NETWORK = {
           const undeclared = scope.through.filter((reference) => reference.identifier.name === name)
           for (const { identifier } of [...declared, ...undeclared]) {
             if (GLOBAL_OBJECTS.includes(name)) holders.set(identifier, name)
-            else if (identifier.parent.type !== "TSTypeQuery") report(identifier, "global", name)
+            else if (identifier.parent.type === "TSTypeQuery") continue
+            else if (name !== "navigator" || !getIsQuiet(identifier))
+              report(identifier, "global", name)
           }
         }
         for (const [node, from] of holders) follow(node, from)

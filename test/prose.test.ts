@@ -177,6 +177,8 @@ describe("getProseDashLines: code comments", () => {
       "// @ts-expect-error -- upstream types",
       "/* v8 ignore next -- unreachable */",
       "// prettier-ignore -- table",
+      "/* secretlint-disable @secretlint/secretlint-rule-pattern -- a made-up value */",
+      "/* secretlint-enable @secretlint/secretlint-rule-pattern -- the values end here */",
       "// run `npm run x -- --y` here",
     ].join("\n")
     expect(getProseDashLines("a.mjs", text)).toEqual([])

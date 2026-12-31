@@ -46,6 +46,18 @@ describe("history words in documents", () => {
     const text = ["`it now reads`", "```", "it still reads", "```", "<!-- no longer -->"].join("\n")
     expect(getProseHistoryLines("README.md", text)).toEqual([])
   })
+  it("does not read the words in a web address, and reads the ones around it", () => {
+    const address = "https://example.com/still-open"
+    expect(getProseHistoryLines("README.md", `See [the issue](${address}).\n<${address}>`)).toEqual(
+      [],
+    )
+    expect(
+      getProseHistoryLines(
+        "README.md",
+        `[it now reads](${address})\n(${address}) still\n${address} now`,
+      ),
+    ).toEqual([1, 2, 3])
+  })
   it("reads Markdown documents, and not the changesets, the ASVS tables or code", () => {
     expect(getIsHistoryFile("README.md")).toBe(true)
     expect(getIsHistoryFile("docs/guide.md")).toBe(true)
@@ -78,6 +90,13 @@ describe("legal claims in prose", () => {
     expect(
       getProseLegalLines("README.md", "“Certified” is a claim, and so is 'compliant'"),
     ).toEqual([])
+  })
+  it("does not read the words in a web address, and keeps what stands beside one", () => {
+    const address = "HTTP://example.com/certified"
+    expect(getProseLegalLines("README.md", `[rules](${address})`)).toEqual([])
+    expect(
+      getProseLegalLines("README.md", `${address} is 'certified'\n${address} is certified`),
+    ).toEqual([2])
   })
   it("reads code comments too", () => {
     expect(

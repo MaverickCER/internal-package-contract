@@ -3,7 +3,10 @@
 export const REPORT_DIR: string
 export function getIsCi(env: NodeJS.ProcessEnv): boolean
 export function getIsStrict(argv: readonly string[], env: NodeJS.ProcessEnv): boolean
-export function cleanUp(cwd: string, created: { coverage: boolean; reports: boolean }): void
+export function cleanUp(
+  cwd: string,
+  created: { coverage: boolean; reports: boolean; sandbox?: boolean },
+): void
 export function runContract(input: {
   runRepoContract: (
     config: never,

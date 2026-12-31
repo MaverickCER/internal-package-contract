@@ -580,6 +580,41 @@ describe("runContract()", () => {
   })
 })
 
+describe("runContract() beside a mutation run", () => {
+  const run = (root: string, during: () => void) =>
+    runContract({
+      runRepoContract: (async () => {
+        during()
+        return { evidence: { schemaVersion: 1, checks: {} }, verdict: { passed: true, checks: {} } }
+      }) as never,
+      config: { checks: { Lint: { definition: {}, command: { type: "command", run: "true" } } } },
+      cwd: root,
+      title: "T",
+      argv: [],
+      env: {},
+      out: { write: () => true },
+    })
+  const addSandbox = (root: string) => {
+    mkdirSync(path.join(root, ".stryker-tmp/sandbox-a"), { recursive: true })
+    writeFileSync(path.join(root, ".stryker-tmp/sandbox-a/x.ts"), "x")
+  }
+
+  it("leaves a sandbox that was in use before the run", async () => {
+    const root = getRepo()
+    addSandbox(root)
+    await run(root, () => undefined)
+    expect(existsSync(path.join(root, ".stryker-tmp/sandbox-a/x.ts"))).toBe(true)
+  })
+
+  it("removes a sandbox the run made", async () => {
+    const root = getRepo()
+    await run(root, () => {
+      addSandbox(root)
+    })
+    expect(existsSync(path.join(root, ".stryker-tmp"))).toBe(false)
+  })
+})
+
 describe("selectChecks() unknown ids", () => {
   it("names the unknown check and every declared one", () => {
     expect(() => selectChecks(["--checks", "Nope"], ["A", "B"])).toThrow(

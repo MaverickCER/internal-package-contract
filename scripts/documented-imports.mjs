@@ -23,13 +23,16 @@ const FORMS = [
 /**
  * @param {string} text - one line.
  * @param {string} name - the package's own name.
- * @returns {{ specifier: string, form: "import" | "require" }[]} each import of `name` or `name/<subpath>` on the line.
+ * @returns {{ specifier: string, form: "import" | "require" }[]} each import of `name` or `name/<subpath>` on the line,
+ * leaving out one with a placeholder in angle brackets.
  */
 export function ownImports(text, name) {
   const found = []
   for (const { pattern, form } of FORMS) {
     for (const match of text.matchAll(pattern)) {
       const specifier = String(match[2])
+      // `<name>` stands for any subpath, and no export can be named with it.
+      if (/<[^<>]*>/u.test(specifier)) continue
       if (specifier === name || specifier.startsWith(`${name}/`))
         found.push({ specifier, form: /** @type {"import" | "require"} */ (form) })
     }
