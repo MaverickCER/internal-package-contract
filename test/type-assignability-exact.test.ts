@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import * as ts from "typescript"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { ApiPackage, Excerpt } from "@microsoft/api-extractor-model"
 import { ApiFunction } from "@microsoft/api-extractor-model"
 import {
@@ -18,6 +19,16 @@ import {
   getFreeTypeParameterNamesFor,
 } from "../scripts/api-contract/type-assignability.js"
 import type { AssignabilityDirection } from "../scripts/api-contract/type-assignability.js"
+
+// The real compiler, counting what it is asked to parse and how many hosts it is given.
+vi.mock("typescript", async (importOriginal) => {
+  const original = await importOriginal<typeof import("typescript")>()
+  return {
+    ...original,
+    createSourceFile: vi.fn(original.createSourceFile),
+    createCompilerHost: vi.fn(original.createCompilerHost),
+  }
+})
 
 const TSC = path.join(
   path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
@@ -247,6 +258,27 @@ describe("checkAssignability()", { timeout: 120_000 }, () => {
     expect(check(old, next, "covariant")).toBe("compatible")
     expect(check(old, next, "contravariant")).toBe("breaking")
     expect(check(old, next, "invariant")).toBe("breaking")
+    // The other way round the first direction holds, so only the second can find the break.
+    expect(check(next, old, "contravariant", [], { old: current, current: baseline })).toBe(
+      "compatible",
+    )
+    expect(check(next, old, "invariant", [], { old: current, current: baseline })).toBe("breaking")
+  })
+
+  it("parses each side's declarations once for all the checks of one comparison", () => {
+    const old = getParameterExcerpt(baseline, "f")
+    const next = getParameterExcerpt(current, "f")
+    // Another pair first, so nothing is left from an earlier test.
+    check(old, old, "covariant", [], { current: baseline })
+    vi.mocked(ts.createSourceFile).mockClear()
+    vi.mocked(ts.createCompilerHost).mockClear()
+    check(old, next, "covariant")
+    check(old, next, "contravariant")
+    const parsed = vi.mocked(ts.createSourceFile).mock.calls.map(([name]) => name)
+    expect(parsed.filter((name) => name === "/__baseline__.d.ts")).toHaveLength(1)
+    expect(parsed.filter((name) => name === "/__current__.d.ts")).toHaveLength(1)
+    expect(parsed.filter((name) => name === "/__probe__.ts")).toHaveLength(2)
+    expect(ts.createCompilerHost).toHaveBeenCalledTimes(1)
   })
 
   it("resolves a reference that appears more than once in one excerpt", () => {

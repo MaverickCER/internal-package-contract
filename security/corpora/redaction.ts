@@ -8,6 +8,7 @@
  * - `listSecretForms`: the quoted forms of one secret the app gave (JSON, percent, form, base64, and more),
  *   from env-cap's redaction test. The question is "is a secret I gave you hidden in every form".
  */
+import { getWithoutTrailing } from "../trailing.js"
 import corpus from "./error-cap-redaction-corpus.json" with { type: "json" }
 
 /** A text of the corpus, written whole. */
@@ -136,8 +137,8 @@ export function listSecretForms(secret: string): readonly SecretForm[] {
     "percent-encoded": encodeURIComponent(secret),
     "form-encoded": new URLSearchParams({ k: secret }).toString().slice(2),
     base64,
-    "base64-unpadded": base64.replace(/=+$/u, ""),
-    base64url: base64.replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, ""),
+    "base64-unpadded": getWithoutTrailing(base64, "="),
+    base64url: getWithoutTrailing(base64.replace(/\+/gu, "-").replace(/\//gu, "_"), "="),
     "basic-auth": getBase64Of(getBytesOf(`user:${secret}`)),
     hex: Array.from(getBytesOf(secret), (byte) => byte.toString(16).padStart(2, "0")).join(""),
     "upper-case": secret.toUpperCase(),

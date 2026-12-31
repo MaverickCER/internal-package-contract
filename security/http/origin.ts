@@ -4,6 +4,7 @@
  * Category 9, cross-origin: CORS reflection, CSRF on state-changing routes, GET that changes
  * state, cookie attributes, open redirects and SSRF on URL inputs.
  */
+import { getWithoutTrailing } from "../trailing.js"
 import type { Case } from "../types.js"
 import { REDIRECT_TARGETS, SSRF_HOSTS, SSRF_URLS } from "./data.js"
 import {
@@ -38,7 +39,7 @@ function varyHas(vary: string | null, name: string): boolean {
 function listCorsCases(ctx: Ctx): Case[] {
   const own = new URL(ctx.origin)
   const allowed = [ctx.origin, ...(ctx.opts.allowedOrigins ?? [])].map((origin) =>
-    origin.replace(/\/+$/u, ""),
+    getWithoutTrailing(origin, "/"),
   )
   const hostile = [
     ctx.untrusted,
@@ -301,7 +302,7 @@ function redirectCases(ctx: Ctx): Case[] {
     `//${own.host}@evil.example/`,
   ]
   const allowed = [ctx.origin, ...(ctx.opts.allowedRedirectOrigins ?? [])].map((origin) =>
-    origin.replace(/\/+$/u, ""),
+    getWithoutTrailing(origin, "/"),
   )
   return getPerRoute(
     ctx,

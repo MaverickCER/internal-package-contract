@@ -106,11 +106,15 @@ function getExpectErrorBlocks(file: string, text: string): ExampleImport[] {
   return found
 }
 
+/** A path as an import names it: with `/`, because a backslash in a string escapes. */
+const getImportPath = (file: string) => file.split(path.sep).join("/")
+
 /** The specifier rewritten so the scratch project resolves it as the example means it. */
 function getResolvedSpecifier(file: string, specifier: string): string {
   const vendored = /^\.\/_ipc\/([\w-]+)\.js$/u.exec(specifier)
-  if (vendored) return path.join(ROOT, "runtime", `${vendored[1]!}.ts`)
-  if (specifier.startsWith(".")) return path.resolve(ROOT, path.dirname(file), specifier)
+  if (vendored) return getImportPath(path.join(ROOT, "runtime", `${vendored[1]!}.ts`))
+  if (specifier.startsWith("."))
+    return getImportPath(path.resolve(ROOT, path.dirname(file), specifier))
   return specifier
 }
 

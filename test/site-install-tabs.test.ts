@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import vm from "node:vm"
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { installCommands, renderIndex } from "../scripts/site/render.mjs"
 import { type Loose, getValidSite } from "./support-site.js"
 
@@ -220,7 +220,10 @@ const getState = (m: ReturnType<typeof mount>) => ({
 })
 
 describe("the install tabs script", () => {
-  const m = mount(getPage())
+  let m: ReturnType<typeof mount>
+  beforeEach(() => {
+    m = mount(getPage())
+  })
   it("turns the panels into a labelled tablist whose tabs control and are labelled by them", () => {
     expect(m.list.getAttribute("role")).toBe("tablist")
     expect(m.list.getAttribute("aria-label")).toBe("Package manager")
@@ -257,12 +260,12 @@ describe("the install tabs script", () => {
     expect(m.doc.activeElement).toBe(m.tabs[0])
   })
   it("goes to the first tab on Home and the last on End", () => {
-    m.press("Home")
-    expect(m.doc.activeElement).toBe(m.tabs[0])
-    expect(getState(m).hidden).toEqual([false, true])
     m.press("End")
     expect(m.doc.activeElement).toBe(m.tabs[1])
     expect(getState(m).hidden).toEqual([true, false])
+    m.press("Home")
+    expect(m.doc.activeElement).toBe(m.tabs[0])
+    expect(getState(m).hidden).toEqual([false, true])
   })
   it("leaves other keys and modified keys to the browser", () => {
     const before = getState(m)
@@ -275,11 +278,10 @@ describe("the install tabs script", () => {
     expect(getState(m)).toEqual(before)
   })
   it("selects a clicked tab without moving focus", () => {
-    // End left the second tab selected, so the click goes to the first.
-    const click = m.tabs[0]!
+    const click = m.tabs[1]!
     const focused = m.doc.activeElement
     click.getFire("click", {})
-    expect(getState(m).selected).toEqual(["true", "false"])
+    expect(getState(m).selected).toEqual(["false", "true"])
     expect(m.doc.activeElement).toBe(focused)
   })
   it("ignores a key from outside the tabs", () => {

@@ -133,7 +133,7 @@ describe("git commands outside a scratch folder", () => {
     expect(() => execSync("git init", { cwd: ROOT })).toThrow(REFUSED)
     expect(() => execSync("echo x && git init", { cwd: ROOT })).toThrow(REFUSED)
     expect(() => spawnSync("bash", ["-c", "git init"], { cwd: ROOT })).toThrow(REFUSED)
-    expect(() => execSync(`cd ${ROOT} && git init`, { cwd: SCRATCH })).toThrow(
+    expect(() => execSync("cd /somewhere/else && git init", { cwd: SCRATCH })).toThrow(
       /changes git's folder/,
     )
     expect(() => spawnSync("git init", { cwd: ROOT, shell: true })).toThrow(REFUSED)

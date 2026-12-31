@@ -306,7 +306,7 @@ describe("what the rendered pages ask of a browser", () => {
     const [index, brief] = getPages()
     const getPolicy = (html: string) =>
       /<meta http-equiv="Content-Security-Policy" content="([^"]*)" \/>/u.exec(html)?.[1]
-    const inline = /<script>([^<]*)<\/script>/u.exec(index!)?.[1] ?? ""
+    const inline = index!.split("<script>")[1]?.split("</script>")[0] ?? ""
     const hash = createHash("sha256").update(inline).digest("base64")
     expect(getPolicy(index!)).toBe(
       `default-src 'none'; script-src 'self' 'sha256-${hash}'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`,

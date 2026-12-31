@@ -61,7 +61,7 @@ function getHits(pattern: RegExp, files: readonly string[] = SOURCES): string[] 
   return files.flatMap((file) =>
     getCodeLines(file)
       .filter((line) => pattern.test(line))
-      .map((line) => `${path.relative(ROOT, file)}: ${line.trim()}`),
+      .map((line) => `${path.relative(ROOT, file).split(path.sep).join("/")}: ${line.trim()}`),
   )
 }
 
@@ -294,7 +294,7 @@ describe("objects keyed by data", () => {
             "u",
           ).test(text),
         )
-        .map((name) => `${path.relative(ROOT, file)}: ${name}`)
+        .map((name) => `${path.relative(ROOT, file).split(path.sep).join("/")}: ${name}`)
     })
   }
 
@@ -310,7 +310,9 @@ describe("objects keyed by data", () => {
         file,
         'const counts = {}\nfor (const k of keys) counts[k] = 1\nconst fixed = {}\nfixed["a"] = 1\nconst safe = Object.create(null)\nsafe[k] = 1\n',
       )
-      expect(getPollutable([file])).toEqual([`${path.relative(ROOT, file)}: counts`])
+      expect(getPollutable([file])).toEqual([
+        `${path.relative(ROOT, file).split(path.sep).join("/")}: counts`,
+      ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

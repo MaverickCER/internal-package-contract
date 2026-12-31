@@ -16,28 +16,20 @@ const REMOVAL_KINDS: ReadonlySet<ApiContractChange["kind"]> = new Set([
 ])
 
 /**
- * @param member - A member of the baseline.
+ * @param member - A member of the baseline; none past the top of the tree.
  * @param baseline - Every member of the baseline, by canonical reference.
  * @returns Whether the member, or an ancestor that held it, is marked `@deprecated`. A class marked `@deprecated`
- *   deprecates its own properties and methods.
+ *   deprecates its own properties and methods. Each parent is the one that holds the member, so the walk ends.
  */
 function getDeprecatedWithAncestors(
-  member: NormalizedMember,
+  member: NormalizedMember | undefined,
   baseline: ReadonlyMap<string, NormalizedMember>,
 ): boolean {
-  const seen = new Set<string>()
-  for (
-    let current: NormalizedMember | undefined = member;
-    current !== undefined && !seen.has(current.canonicalReference);
-    current =
-      current.parentCanonicalReference === undefined
-        ? undefined
-        : baseline.get(current.parentCanonicalReference)
-  ) {
-    if (current.isDeprecated) return true
-    seen.add(current.canonicalReference)
-  }
-  return false
+  if (member === undefined) return false
+  return (
+    member.isDeprecated ||
+    getDeprecatedWithAncestors(baseline.get(String(member.parentCanonicalReference)), baseline)
+  )
 }
 
 /**

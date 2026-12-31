@@ -76,7 +76,8 @@ async function updateOneTarget(
 
   const existingBaseline = await readBaseline(root, target.name)
 
-  let sameVersion = false
+  /** The committed baseline, when it records this same version. */
+  let sameVersion: typeof existingBaseline
   if (existingBaseline) {
     const baselineVersion = parseVersion(existingBaseline.meta.packageVersion)
     if (!baselineVersion) {
@@ -95,7 +96,7 @@ async function updateOneTarget(
         message: `Refusing to update: package.json declares version ${packageJson.version}, older than the committed baseline's ${existingBaseline.meta.packageVersion}; regenerating now would roll the baseline backwards. Bump package.json (normally via the Version Packages PR) first.`,
       }
     }
-    sameVersion = versionDelta === 0
+    if (versionDelta === 0) sameVersion = existingBaseline
   }
 
   const extractResult = runApiExtractorForTarget(root, target)
@@ -115,8 +116,8 @@ async function updateOneTarget(
 
   if (
     sameVersion &&
-    getSha256(apiJsonText) === existingBaseline?.meta.apiJsonHash &&
-    getSha256(dtsText) === existingBaseline.meta.dtsHash
+    getSha256(apiJsonText) === sameVersion.meta.apiJsonHash &&
+    getSha256(dtsText) === sameVersion.meta.dtsHash
   ) {
     return {
       target: target.name,

@@ -31,13 +31,11 @@ const BUMP_LINE_PATTERN =
  * @returns The lines between the file's first two `---` delimiters (its YAML frontmatter), or `[]` if the file has no well-formed frontmatter block.
  */
 function extractFrontmatterLines(content: string): readonly string[] {
-  const lines = content.split(/\r?\n/)
-  const opens = lines[0]?.trim() === FRONTMATTER_DELIMITER
-  const closingIndex = lines.findIndex(
-    (line, index) => index > 0 && line.trim() === FRONTMATTER_DELIMITER,
-  )
+  const [first, ...rest] = content.split(/\r?\n/)
+  const opens = String(first).trim() === FRONTMATTER_DELIMITER
+  const closingIndex = rest.findIndex((line) => line.trim() === FRONTMATTER_DELIMITER)
   // An empty slice rather than a literal `[]`: no frontmatter, no bump lines.
-  return opens && closingIndex !== -1 ? lines.slice(1, closingIndex) : lines.slice(0, 0)
+  return opens && closingIndex !== -1 ? rest.slice(0, closingIndex) : rest.slice(0, 0)
 }
 
 /**

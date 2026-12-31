@@ -184,7 +184,7 @@ function collect(file: string, text = readFileSync(file, "utf8")): Message[] {
     const pieces = getLiteralPieces(argument, consts)
     if (pieces.length === 0) return
     found.push({
-      file: path.relative(ROOT, file),
+      file: path.relative(ROOT, file).split(path.sep).join("/"),
       line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
       pieces,
     })

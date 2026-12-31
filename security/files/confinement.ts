@@ -24,6 +24,7 @@ import {
 import { randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { getWithoutTrailing } from "../trailing.js"
 import type { Case, CaseResult } from "../types.js"
 import { WINDOWS_RESERVED_NAMES, getIsWindowsReservedName } from "./windows-reserved-names.js"
 
@@ -732,7 +733,7 @@ export function listFileConfinementCases(options: FileConfinementOptions): Case[
 const COLLISION_FIX =
   "Normalise a name the way Windows does (drop trailing dots and spaces, ignore letter case) before using it as a key, then refuse a second name that maps to a key already in use; or store files under generated names."
 
-const getNorm = (s: string): string => s.replace(/[. ]+$/u, "").toLowerCase()
+const getNorm = (s: string): string => getWithoutTrailing(s, ". ").toLowerCase()
 
 async function getCollisions(o: FileConfinementOptions, ctx: Ctx): Promise<string[]> {
   const problems: string[] = []

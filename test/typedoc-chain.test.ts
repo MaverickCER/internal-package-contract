@@ -289,4 +289,10 @@ describe("the Markdown report's options", () => {
       ),
     )
   })
+
+  it("names a file in a folder with / separators", () => {
+    write("shared/base.json", { extends: ["./x.json"] })
+    const file = write("typedoc.json", { extends: ["./shared/base.json"] })
+    expect(() => getMarkdownOptions(file)).toThrow(' again: shared/base.json: extends "./x.json"')
+  })
 })

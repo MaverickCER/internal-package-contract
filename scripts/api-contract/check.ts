@@ -97,8 +97,8 @@ function getExcerptForPosition(
 ): Excerpt | undefined {
   switch (position) {
     case "parameter":
-      return ApiParameterListMixin.isBaseClassOf(item) && parameterIndex !== undefined
-        ? item.parameters[parameterIndex]?.parameterTypeExcerpt
+      return ApiParameterListMixin.isBaseClassOf(item)
+        ? item.parameters[Number(parameterIndex)]?.parameterTypeExcerpt
         : undefined
     case "return":
       return ApiReturnTypeMixin.isBaseClassOf(item) ? item.returnTypeExcerpt : undefined
@@ -152,11 +152,14 @@ export function resolveAssignabilityQuery(
   context: AssignabilityResolverContext,
   query: AssignabilityQuery,
 ): ReturnType<ResolveAssignability> {
-  const oldItem = context.baselineItemIndex.get(query.oldCanonicalReference)
-  const newItem = context.currentItemIndex.get(query.newCanonicalReference)
-  const oldExcerpt = oldItem && getExcerptForPosition(oldItem, query.position, query.parameterIndex)
-  const newExcerpt = newItem && getExcerptForPosition(newItem, query.position, query.parameterIndex)
-  if (!oldItem || !newItem || !oldExcerpt || !newExcerpt) return "unknown"
+  const getSide = (item: ApiItem | undefined) => {
+    if (item === undefined) return undefined
+    const excerpt = getExcerptForPosition(item, query.position, query.parameterIndex)
+    return excerpt && { excerpt, typeParameters: getFreeTypeParameterNamesFor(item) }
+  }
+  const before = getSide(context.baselineItemIndex.get(query.oldCanonicalReference))
+  const after = getSide(context.currentItemIndex.get(query.newCanonicalReference))
+  if (!before || !after) return "unknown"
 
   return checkAssignability(
     {
@@ -164,12 +167,9 @@ export function resolveAssignabilityQuery(
       currentDts: context.currentDts,
       baselineRefIndex: context.baselineRefIndex,
       currentRefIndex: context.currentRefIndex,
-      oldExcerpt,
-      newExcerpt,
-      freeTypeParameterNames: new Set([
-        ...getFreeTypeParameterNamesFor(oldItem),
-        ...getFreeTypeParameterNamesFor(newItem),
-      ]),
+      oldExcerpt: before.excerpt,
+      newExcerpt: after.excerpt,
+      freeTypeParameterNames: new Set([...before.typeParameters, ...after.typeParameters]),
     },
     query.direction,
   )

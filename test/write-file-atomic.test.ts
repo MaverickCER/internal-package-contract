@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { writeFileAtomic, writeFileAtomicAsync } from "../scripts/write-file-atomic.mjs"
 
@@ -111,13 +112,12 @@ it("two processes writing one file at once each leave it whole", async () => {
   const helper = path.resolve(import.meta.dirname, "..", "scripts", "write-file-atomic.mjs")
   const getWriter = (letter: string) =>
     new Promise<number | null>((resolve) => {
-      const body = letter.repeat(200_000)
       const child = spawn(
         process.execPath,
         [
           "--input-type=module",
           "-e",
-          `const { writeFileAtomic } = await import(${JSON.stringify(helper)}); for (let i = 0; i < 20; i++) writeFileAtomic(${JSON.stringify(file)}, ${JSON.stringify(body)})`,
+          `const { writeFileAtomic } = await import(${JSON.stringify(pathToFileURL(helper).href)}); for (let i = 0; i < 20; i++) writeFileAtomic(${JSON.stringify(file)}, "${letter}".repeat(200_000))`,
         ],
         { stdio: "inherit" },
       )

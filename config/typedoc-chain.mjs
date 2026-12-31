@@ -140,7 +140,8 @@ function readEffective(file, open, problems, context) {
     )
     return {}
   }
-  const parsed = ts.parseConfigFileTextToJson(file, text)
+  // Only the name: TypeScript throws on a Windows path when the text is not JSON.
+  const parsed = ts.parseConfigFileTextToJson(path.basename(file), text)
   // TypeScript gives an empty configuration beside the error, never null, so the error alone decides.
   if (parsed.error !== undefined) {
     problems.push(
@@ -239,7 +240,7 @@ export function getMarkdownOptions(typedocJson) {
   const problems = []
   const root = path.dirname(typedocJson)
   const plugin = getMarkdownPlugins(typedocJson, [], problems, {
-    name: (file) => path.relative(root, file) || file,
+    name: (file) => path.relative(root, file).split(path.sep).join("/") || file,
     root,
   })
   if (problems.length > 0)

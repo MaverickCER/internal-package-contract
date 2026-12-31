@@ -73,7 +73,7 @@ export function getListedCommands(help: string, bin: string): string[] {
 /** Reads a JSON file, tolerating the comments and trailing commas a shared tsconfig or tool config carries. */
 async function readJson(file: string): Promise<unknown> {
   const { config, error } = ts.parseConfigFileTextToJson(
-    file.replaceAll("\\", "/"),
+    path.basename(file),
     await readFile(file, "utf8"),
   )
   if (error !== undefined) throw new Error(`${file} is not readable JSON. Fix its syntax.`)
@@ -96,6 +96,7 @@ async function getSchemaFiles(
   const entries = await readdir(path.join(root, dir)).catch(() => [] as string[])
   return entries
     .filter((name) => name.startsWith(prefix) && name.endsWith(suffix))
+    .sort()
     .map((name) => [
       key.replaceAll("*", name.slice(prefix.length, name.length - suffix.length)),
       `${dir}${name}`,

@@ -44,12 +44,7 @@ interface ClassifyResult {
   readonly impact: ContractImpact
 }
 
-const IMPACT_RANK: Record<ContractImpact, number> = {
-  unchanged: 0,
-  compatible: 1,
-  unknown: 2,
-  breaking: 3,
-}
+const IMPACTS: readonly ContractImpact[] = ["breaking", "unknown", "compatible"]
 
 /**
  * @param changes - The accumulator array to append the new change onto.
@@ -538,12 +533,11 @@ function classifyOverloadSet(
   // Otherwise it would read as N bare `overload-added` entries with no `export-added` among them.
   const [removed, ...moreRemoved] = baselineGroup
   const [first, ...moreAdded] = currentGroup
-  if (!removed) {
-    if (first) push(changes, first, "export-added", "compatible", `Added ${first.scopedName}.`)
-    return
-  }
-  if (!first) {
-    push(changes, removed, "export-removed", "breaking", `Removed ${removed.scopedName}.`)
+  if (!removed || !first) {
+    for (const member of currentGroup.slice(0, 1))
+      push(changes, member, "export-added", "compatible", `Added ${member.scopedName}.`)
+    for (const member of baselineGroup.slice(0, 1))
+      push(changes, member, "export-removed", "breaking", `Removed ${member.scopedName}.`)
     return
   }
   if (moreRemoved.length === 0 && moreAdded.length === 0) {
@@ -695,11 +689,6 @@ export function classifyContractChanges(
 
   changes.sort((a, b) => a.id.localeCompare(b.id))
 
-  let impact: ContractImpact = "unchanged"
-  for (const change of changes) {
-    const changeImpact: ContractImpact = change.compatibility
-    if (IMPACT_RANK[changeImpact] > IMPACT_RANK[impact]) impact = changeImpact
-  }
-
-  return { changes, impact }
+  const found = new Set<ContractImpact>(changes.map((change) => change.compatibility))
+  return { changes, impact: IMPACTS.find((impact) => found.has(impact)) ?? "unchanged" }
 }

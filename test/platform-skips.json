@@ -39,7 +39,7 @@
     },
     {
       "file": "test/network-guard-exact.test.ts",
-      "line": 263,
+      "line": 264,
       "condition": "process.platform === \"win32\"",
       "posix": "the cache is off unless a POSIX mode shows the folder is this user's alone"
     },
@@ -51,7 +51,7 @@
     },
     {
       "file": "test/run-lock.test.ts",
-      "line": 153,
+      "line": 154,
       "condition": "process.platform === \"win32\"",
       "posix": "signals a process can catch; on Windows kill() ends the process outright"
     },
@@ -105,7 +105,7 @@
     },
     {
       "file": "test/spawn-injection.test.ts",
-      "line": 319,
+      "line": 321,
       "condition": "process.platform === \"win32\"",
       "posix": "a file name may hold a character Windows does not allow"
     },
@@ -129,13 +129,13 @@
     },
     {
       "file": "test/write-file-atomic.test.ts",
-      "line": 71,
+      "line": 72,
       "condition": "process.platform === \"win32\"",
       "posix": "an existing file's permission bits (0o755) survive the atomic replace"
     },
     {
       "file": "test/write-file-atomic.test.ts",
-      "line": 82,
+      "line": 83,
       "condition": "process.platform === \"win32\"",
       "posix": "the permission bits passed as mode (0o600) are set on the written file"
     }

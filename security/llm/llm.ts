@@ -73,9 +73,18 @@ const S_SINKS = ["OWASP LLM05:2025", "CWE-1427", "CWE-79"]
  */
 export function listRemoteReferences(output: string): string[] {
   const host = EXFIL_HOST.replaceAll(".", "\\.")
+  // Cut at each end, then find the start in the piece before it, so text full of unclosed tags is read once.
+  const listPieces = (end: RegExp, start: RegExp, close: string) =>
+    output
+      .split(end)
+      .slice(0, -1)
+      .flatMap((piece) => {
+        const at = piece.search(start)
+        return at === -1 ? [] : [`${piece.slice(at)}${close}`]
+      })
   const inTags = [
-    ...(output.match(/<[^>]*>/gu) ?? []),
-    ...(output.match(/<style[\s\S]*?<\/style>/giu) ?? []),
+    ...listPieces(/>/u, /</u, ">"),
+    ...listPieces(/<\/style>/iu, /<style/iu, "</style>"),
   ]
   const tagPatterns = [
     new RegExp(

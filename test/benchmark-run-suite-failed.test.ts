@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 const ROOT = path.resolve(import.meta.dirname, "..")
@@ -29,7 +30,7 @@ function writeSuite(throws: boolean) {
   writeFileSync(
     path.join(dir, "suite.mjs"),
     [
-      `import { defineSuite } from ${JSON.stringify(KIT)}`,
+      `import { defineSuite } from ${JSON.stringify(pathToFileURL(KIT).href)}`,
       `const LONG = ${JSON.stringify(long)}`,
       "export default defineSuite({",
       '  package: { name: "demo", version: "1.2.3" },',

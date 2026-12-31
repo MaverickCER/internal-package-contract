@@ -338,4 +338,7 @@ describe("the record describeKit writes", () => {
     expect(record.problems.length).toBe(CATEGORY_IDS.length - 2)
     expect(reportFileName("test/unit/kit.test.ts")).toBe("test__unit__kit.test.ts.json")
   })
+  it("names the record of a test on another Windows drive without the drive's colon", () => {
+    expect(reportFileName("C:\\work\\kit.test.ts")).toBe("C____work__kit.test.ts.json")
+  })
 })

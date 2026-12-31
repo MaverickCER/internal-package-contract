@@ -130,6 +130,8 @@ describe("changesets", () => {
   it("needs frontmatter that opens on the first line and closes, reading CRLF files too", async () => {
     put("no-open.md", 'text\n---\n"pkg": major\n---\n')
     put("no-close.md", '---\n"pkg": major\n')
+    put("no-first-line.md", 'text\n"pkg": major\n---\n')
+    put("body.md", '---\n"other": patch\n---\n\n"pkg": major\n')
     put("crlf.md", '---\r\n"pkg": patch\r\n---\r\n')
     put("spaced.md", ' ---\n  "pkg" : minor  \n ---\n')
     expect(await getDeclaredLevelFromChangesets(root, "pkg")).toEqual({

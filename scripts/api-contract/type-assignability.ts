@@ -3,7 +3,6 @@
 import { ApiTypeParameterListMixin, ExcerptTokenKind } from "@microsoft/api-extractor-model"
 import type { ApiItem, ApiPackage, Excerpt } from "@microsoft/api-extractor-model"
 import * as ts from "typescript"
-import path from "node:path"
 
 /**
  * Ported from repo-contract's `scripts/api-contract/type-assignability.ts`. The engine now lives
@@ -159,8 +158,7 @@ export function getContainsWholeWord(haystack: string, word: string): boolean {
  * threshold trimmed it.
  * @param excerpt - The excerpt (a parameter type, return type, etc.) to reconstruct as standalone source text.
  * @param refIndex - The reference index (baseline's or current's, matching `snapshot`) used to resolve `Reference` tokens to importable names.
- * @param snapshot - Which side of the comparison `excerpt` came from; recorded on each generated import so the probe imports from the right virtual `.d.ts` file.
- * @param aliasPrefix - Prefix used to synthesize unique local import names, avoiding collisions between the two sides of the probe.
+ * @param snapshot - Which side of the comparison `excerpt` came from; recorded on each generated import so the probe imports from the right virtual `.d.ts` file, and part of each local name so the two sides never collide.
  * @param freeTypeParameterNames - Type-parameter names in scope at this position; any `Content` token that whole-word-matches one aborts the reconstruction.
  * @returns The reconstructed type expression text plus the imports it requires, or `undefined` if it can't be safely reconstructed.
  */
@@ -168,7 +166,6 @@ function reconstructTypeExpression(
   excerpt: Excerpt,
   refIndex: ReadonlyMap<string, string>,
   snapshot: Snapshot,
-  aliasPrefix: string,
   freeTypeParameterNames: ReadonlySet<string>,
 ): Reconstruction | undefined {
   const imports: ImportSpec[] = []
@@ -188,20 +185,12 @@ function reconstructTypeExpression(
     // Stryker disable next-line ConditionalExpression: an unresolved reference also makes the probe fail to compile, which is "unknown" too -- this return only skips running the compiler
     if (importedName === undefined) return undefined
 
-    const localName = `${aliasPrefix}_${String(imports.length)}`
+    const localName = `__${snapshot}_${String(imports.length)}`
     imports.push({ localName, importedName, snapshot })
     text += localName
   }
 
   return { text, imports }
-}
-
-/**
- * @param fileName - A file path as passed by the TypeScript compiler host, possibly using backslash separators.
- * @returns `fileName` normalized to forward-slash, POSIX-style form, matching the virtual file map's keys.
- */
-function normalizeVirtualPath(fileName: string): string {
-  return path.posix.normalize(fileName.replace(/\\/g, "/"))
 }
 
 /**
@@ -213,7 +202,7 @@ function createVirtualCompilerHost(
   files: ReadonlyMap<string, string>,
   compilerOptions: ts.CompilerOptions,
 ): ts.CompilerHost {
-  const base = ts.createCompilerHost(compilerOptions, true)
+  const base = ts.createCompilerHost(compilerOptions)
   const sourceFileCache = new Map<
     string,
     { readonly content: string; readonly file: ts.SourceFile }
@@ -221,20 +210,17 @@ function createVirtualCompilerHost(
 
   return {
     ...base,
-    fileExists: (fileName) =>
-      files.has(normalizeVirtualPath(fileName)) || base.fileExists(fileName),
-    readFile: (fileName) => files.get(normalizeVirtualPath(fileName)) ?? base.readFile(fileName),
+    fileExists: (fileName) => files.has(fileName) || base.fileExists(fileName),
     getSourceFile: (fileName, languageVersionOrOptions, onError) => {
-      const path = normalizeVirtualPath(fileName)
-      const content = files.get(path)
+      const content = files.get(fileName)
       if (content === undefined)
         return base.getSourceFile(fileName, languageVersionOrOptions, onError)
 
-      const cached = sourceFileCache.get(path)
+      const cached = sourceFileCache.get(fileName)
       if (cached?.content === content) return cached.file
 
-      const file = ts.createSourceFile(fileName, content, languageVersionOrOptions, true)
-      sourceFileCache.set(path, { content, file })
+      const file = ts.createSourceFile(fileName, content, languageVersionOrOptions)
+      sourceFileCache.set(fileName, { content, file })
       return file
     },
   }
@@ -343,19 +329,12 @@ function probeAssignability(input: {
   // else, such as an unresolved import or a syntax problem in a rebuilt alias, means the probe
   // cannot be trusted. It does not mean the assignment failed.
   //
-  // Counted from the probe text, not `preambleLines.length`. A rebuilt `fromText` or `toText` can
-  // span several lines (an inline object type, a wrapped union), and an element count misses them.
-  // A real "not assignable" on the assignment line would then read as "elsewhere", turning a
-  // breaking change into "unknown". `assignmentLine` has no newline, so it is always the last line.
-  const assignmentLineIndex = probeSource.split("\n").length - 1
+  // `assignmentLine` has no newline and comes last, so a diagnostic is on it when no newline follows its start.
+  // A rebuilt `fromText` or `toText` can span several lines, so counting lines would miss them. `skipLibCheck`
+  // leaves the two declaration files out, so every diagnostic here is the probe's own.
   const semanticDiagnostics = program.getSemanticDiagnostics()
 
-  const handleAssignmentLine = (d: ts.Diagnostic): boolean =>
-    // Stryker disable next-line ConditionalExpression, LogicalOperator, EqualityOperator: TypeScript attaches a start to every diagnostic that has a file, so the `start` check only narrows the type
-    d.file?.fileName === PROBE_PATH &&
-    d.start !== undefined &&
-    d.file.getLineAndCharacterOfPosition(d.start).line === assignmentLineIndex
-  if (!semanticDiagnostics.every(handleAssignmentLine)) return "unknown"
+  if (semanticDiagnostics.some((d) => probeSource.slice(d.start).includes("\n"))) return "unknown"
 
   return semanticDiagnostics.length > 0 ? "breaking" : "compatible"
 }
@@ -373,14 +352,12 @@ export function checkAssignability(
     context.oldExcerpt,
     context.baselineRefIndex,
     "baseline",
-    "__old",
     context.freeTypeParameterNames,
   )
   const newReconstruction = reconstructTypeExpression(
     context.newExcerpt,
     context.currentRefIndex,
     "current",
-    "__new",
     context.freeTypeParameterNames,
   )
   if (!oldReconstruction || !newReconstruction) return "unknown"

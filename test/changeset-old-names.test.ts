@@ -42,7 +42,7 @@ function findRetiredCalls(text: string, retired: ReadonlySet<string>): string[] 
     for (const name of retired) {
       // A call: not part of a longer name and not a member access, though a spread (`...name(`) counts.
       const call = new RegExp(
-        `(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))${name.replace(/\$/g, "\\$")}\\(`,
+        `(?<![\\w$])(?:(?<=\\.\\.\\.)|(?<!\\.))${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\(`,
       )
       if (call.test(code)) found.push(`${String(line)}: ${name}`)
     }

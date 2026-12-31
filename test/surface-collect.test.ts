@@ -1,12 +1,22 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   collectSurface,
   getDefaultRunBin,
   getListedCommands,
 } from "../scripts/surface-contract/collect.js"
+
+// The order of a folder's names is the file system's own, so the names come here last first: what the surface lists
+// in order, it must sort.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>()
+  return {
+    ...original,
+    readdir: async (dir: string) => (await original.readdir(dir)).sort().reverse(),
+  }
+})
 
 let root: string
 beforeEach(() => {
@@ -32,6 +42,26 @@ describe("collectSurface: nothing exposed", () => {
       action: null,
       workflows: {},
     })
+  })
+})
+
+describe("collectSurface: order", () => {
+  it("lists CLIs, schemas and workflows by name, whatever order package.json and the folders give", async () => {
+    write("a.js", "")
+    write("b.js", "")
+    write("one.json", "{}")
+    for (const name of ["a", "b"]) {
+      write(`schemas/${name}.json`, "{}")
+      write(`.github/workflows/${name}.yml`, "on:\n  workflow_call:\n")
+    }
+    getPkg({
+      bin: { b: "b.js", a: "a.js" },
+      exports: { "./z": "./one.json", "./s/*": "./schemas/*.json", "./c": "./one.json" },
+    })
+    const surface = await collectSurface(root, { runBin: getFake({}) })
+    expect(Object.keys(surface.cli)).toEqual(["a", "b"])
+    expect(Object.keys(surface.schemas)).toEqual(["./c", "./s/a", "./s/b", "./z"])
+    expect(Object.keys(surface.workflows ?? {})).toEqual(["a.yml", "b.yml"])
   })
 })
 

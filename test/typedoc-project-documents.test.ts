@@ -191,7 +191,7 @@ describe("TypeDocConfig: links from a project document to a file that is not one
     ])
     expect(
       getMarkdownFiles(dir)
-        .map((file) => path.relative(dir, file))
+        .map((file) => path.relative(dir, file).split(path.sep).join("/"))
         .sort(),
     ).toEqual(["README.md", "docs/a.md"])
   })

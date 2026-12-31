@@ -1,5 +1,5 @@
 // This repository's own Architecture run: what it scans and which modules its orphan rule leaves alone.
-import { spawnSync } from "node:child_process"
+import { sync as spawnSync } from "cross-spawn"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"

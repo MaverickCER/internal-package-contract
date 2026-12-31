@@ -29,7 +29,8 @@ import { JSX, PageEvent } from "typedoc"
 const CONTENT_OPEN = '<div class="col-content">'
 const CONTENT_CLOSE = /<\/div>\s*<div class="col-sidebar">/u
 const NAV_OPEN = '<div class="site-menu">'
-const HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gu
+/** One opening or closing heading tag. TypeDoc escapes `<` inside an attribute, so a tag never holds one. */
+const HEADING_TAG = /<(\/?)h([1-6])(\s[^<>]*)?>/gu
 
 /**
  * @param {string} html - one finished TypeDoc page.
@@ -46,11 +47,11 @@ export function restructurePage(html, url = "a page") {
     .replace(CONTENT_OPEN, '<main class="col-content" id="tsd-main" tabindex="-1">')
     .replace(CONTENT_CLOSE, '</main><div class="col-sidebar">')
     .replace(NAV_OPEN, '<div class="site-menu" id="tsd-nav">')
-  let previous = 0
-  return withLandmarks.replace(HEADING, (whole, level, attributes = "", inner) => {
-    const wanted = Math.min(Number(level), previous + 1)
-    previous = wanted
-    return wanted === Number(level) ? whole : `<h${wanted}${attributes}>${inner}</h${wanted}>`
+  // The level the page has and the level it gets, for the last heading opened. Its closing tag takes the same one.
+  let last = { level: "", wanted: 0 }
+  return withLandmarks.replace(HEADING_TAG, (tag, slash, level, attributes = "") => {
+    if (slash === "") last = { level, wanted: Math.min(Number(level), last.wanted + 1) }
+    return level === last.level ? `<${slash}h${last.wanted}${attributes}>` : tag
   })
 }
 

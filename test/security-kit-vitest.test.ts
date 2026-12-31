@@ -120,7 +120,8 @@ describe("listKitTests", () => {
   })
 })
 
-describe("describeKit registers the kit's tests", () => {
+// In order: the last test reads the record the registered tests write.
+describe("describeKit registers the kit's tests", { shuffle: false }, () => {
   // A folder of its own for the record, so the suite never writes into the tree it runs in.
   const root = mkdtempSync(path.join(tmpdir(), "ipc-describe-kit-"))
   afterAll(() => rmSync(root, { recursive: true, force: true }))

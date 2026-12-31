@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createRequire } from "node:module"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { runApiContractCheck } from "../scripts/api-contract/check.js"
 import { runUpdateBaseline } from "../scripts/api-contract/update-baseline.js"
 import { getEmptyHooksPath } from "./support.js"
@@ -99,8 +99,22 @@ beforeAll(() => {
   )
   write("typedoc.json", JSON.stringify({ entryPoints: ["src/index.ts"] }))
   write(".gitignore", "dist/\nnode_modules/\n.repo-contract/api-contract/*/current*\n")
-  getSource(V1)
+  commitAll("no baseline yet")
+  getGit("tag", "start")
 }, 120_000)
+
+// Each test starts from the package as committed, with no baseline, and sets its own: none depends on another.
+beforeEach(() => {
+  getGit("reset", "-q", "--hard", "start")
+  getGit("clean", "-q", "-fdx")
+  getSource(V1)
+})
+
+/** Records the baseline for `V1` at 0.1.0 and commits it, as a package does once. */
+const setBaseline = async () => {
+  await runApiContractCheck(root, "public")
+  commitAll("baseline")
+}
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
@@ -122,6 +136,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("classifies a widening of the surface as compatible (patch below 1.0.0, minor from 1.0.0)", async () => {
+    await setBaseline()
     getSource(
       V1 +
         "/** @public */\nexport function subtract(a: number, b: number): number {\n  return a - b\n}\n",
@@ -132,10 +147,10 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     expect(evidence.requiredLevel).toBe("patch")
     setVersion("1.0.0")
     expect((await runApiContractCheck(root, "public")).requiredLevel).toBe("minor")
-    setVersion("0.1.0")
   })
 
   it("classifies breaking changes: removal, a narrowed parameter, a required property, a removed enum member", async () => {
+    await setBaseline()
     getSource(
       V1.replace(
         "export function add(a: number, b: number): number {\n  return a + b\n}",
@@ -189,6 +204,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("classifies a return-type change by assignability, and a pure type widening as compatible", async () => {
+    await setBaseline()
     getSource(
       V1.replace("bump(by: number): number {", "bump(by: number): string {").replace(
         "    this.count += by\n    return this.count",
@@ -211,6 +227,7 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
   })
 
   it("compares what the changesets declare with what the diff requires", async () => {
+    await setBaseline()
     getSource(
       V1.replace(
         "export function add(a: number, b: number): number {\n  return a + b\n}",
@@ -229,10 +246,10 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     expect(over.changesets).toEqual({ changesetCount: 2, declaredLevel: "major", satisfied: true })
     // a human-authored major satisfies any requirement, which is how 0.x crosses to 1.0.0
     expect(over.requiredLevel).toBe("minor")
-    rmSync(path.join(root, ".changeset"), { recursive: true, force: true })
   })
 
   it("refreshes the baseline only through update-baseline, with its guardrails", async () => {
+    await setBaseline()
     getSource(V1 + "/** @public */\nexport const VERSION = 1\n")
     const refused = await runUpdateBaseline(root)
     // same version, contents differ: refreshed in place
@@ -246,6 +263,5 @@ describe("the API-contract engine on a real package", { timeout: 180_000 }, () =
     expect((await runUpdateBaseline(root))[0]).toMatchObject({ status: "updated" })
     setVersion("not-a-version")
     expect((await runUpdateBaseline(root))[0]).toMatchObject({ status: "refused" })
-    setVersion("0.2.0")
   })
 })

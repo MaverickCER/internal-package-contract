@@ -8,6 +8,7 @@
  * share no mutable state; the only shared thing is the package's own handler and store.
  */
 import { findSkipReasonProblem } from "../skip.js"
+import { getWithoutTrailing } from "../trailing.js"
 import type { Case, CaseResult, CategoryId } from "../types.js"
 import type { HttpCasesOptions, Identity, RefusalKind, RefusalSpec, RouteSpec } from "./types.js"
 
@@ -64,7 +65,7 @@ export interface Ctx {
 export function getContext(opts: HttpCasesOptions): Ctx {
   return {
     opts,
-    origin: opts.origin.replace(/\/+$/u, ""),
+    origin: getWithoutTrailing(opts.origin, "/"),
     untrusted: opts.untrustedOrigin ?? "https://attacker.example",
   }
 }

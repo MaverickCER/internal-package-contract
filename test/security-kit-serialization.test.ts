@@ -12,7 +12,12 @@ import type { Case } from "../security/types.js"
 
 // ---- a toy XML reader, secure and flawed ----
 
-const strip = (s: string): string => s.replace(/<[^>]*>/gu, "")
+/** The text outside every tag: what follows the first `>` after each `<`. */
+const strip = (s: string): string =>
+  s
+    .split("<")
+    .map((piece, index) => (index === 0 ? piece : piece.slice(piece.indexOf(">") + 1)))
+    .join("")
 
 function secureXml(xml: string): { text: string } {
   if (/<!DOCTYPE/iu.test(xml)) throw new Error("DOCTYPE refused")

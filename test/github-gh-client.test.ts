@@ -47,7 +47,8 @@ describe("createGhClient: every gh call init --github and report --comment make 
 
   afterEach(() => {
     process.env["PATH"] = before
-    rmSync(bin, { recursive: true, force: true })
+    // Windows keeps the folder while a stopped stand-in still runs there.
+    rmSync(bin, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
   })
 
   it("starts each call with the commands' query limit unless told otherwise", () => {

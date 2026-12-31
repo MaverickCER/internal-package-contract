@@ -318,9 +318,10 @@ describe("ensureActionlint", () => {
       const shellcheck = getFakeShellcheck(cacheDir)
       const env = { IPC_ACTIONLINT_CACHE: cacheDir, PATH: path.dirname(shellcheck) }
       const code = await runActionlint(env, ["-format", "{{json .}}"], {
-        platform: "linux",
-        arch: "x64",
-        assets: getTableFor(tarball, "a.tar.gz"),
+        // No machine that runs these tests has this pair, so neither can come from the host.
+        platform: "aix",
+        arch: "ppc64",
+        assets: { "aix-ppc64": getTableFor(tarball, "a.tar.gz")["linux-x64"] },
         fetch: serve(tarball),
         spawn: spawn as never,
         cwd: cacheDir,
@@ -328,7 +329,7 @@ describe("ensureActionlint", () => {
       })
       expect(code).toBe(1)
       expect(spawn).toHaveBeenCalledWith(
-        path.join(cacheDir, ACTIONLINT_VERSION, "linux-x64", "actionlint"),
+        path.join(cacheDir, ACTIONLINT_VERSION, "aix-ppc64", "actionlint"),
         [`-shellcheck=${shellcheck}`, "-format", "{{json .}}"],
         { stdio: "inherit", env },
       )

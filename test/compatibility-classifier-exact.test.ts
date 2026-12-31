@@ -87,6 +87,25 @@ describe("members that are new or gone", () => {
     ])
   })
 
+  it("reports an exported constant as an export, not as a property of something", () => {
+    const constant = getMember({
+      canonicalReference: "pkg!LIMIT:var",
+      scopedName: "LIMIT",
+      kind: "Variable",
+      isTopLevelExport: true,
+      propertyTypeExcerptText: "number",
+    })
+    expect(getOnly(classify([], [constant]))).toMatchObject({
+      kind: "export-added",
+      compatibility: "compatible",
+      explanation: "Added LIMIT.",
+    })
+    expect(getOnly(classify([constant], []))).toMatchObject({
+      kind: "export-removed",
+      explanation: "Removed LIMIT.",
+    })
+  })
+
   it("reports a nested non-property member added and removed as an export", () => {
     const nested = getMember({
       canonicalReference: "pkg!A#m:member",

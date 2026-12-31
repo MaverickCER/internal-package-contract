@@ -64,7 +64,7 @@ for (const [network, prefix] of /** @type {const} */ ([
  * @returns {boolean} whether it is private, loopback, link-local, documentation, multicast or otherwise special.
  */
 export function getIsSpecialAddress(address, family) {
-  return SPECIAL_ADDRESSES.check(address, family === 6 ? "ipv6" : "ipv4")
+  return SPECIAL_ADDRESSES.check(address, `ipv${family}`)
 }
 
 /** Name suffixes that never reach a public host: RFC 2606, 6761, 6762 and 8375, ICANN's `.internal`, and `.lan`. */

@@ -71,6 +71,14 @@ describe("runSurfaceCheck: no baseline", () => {
     })
     expect(await readSurfaceBaseline(root)).toBeUndefined()
   })
+  it.each([
+    ["an action", "action.yml", "inputs:\n  token:\n    required: true\n"],
+    ["a reusable workflow", ".github/workflows/ci.yml", "on:\n  workflow_call:\n"],
+  ])("guards a package whose only surface is %s", async (_name, file, text) => {
+    getProject("0.1.0", null)
+    write(file, text)
+    expect((await runSurfaceCheck(root, { ci: true })).status).toBe("missing-baseline")
+  })
   it("writes the first baseline locally, with the version it was taken at", async () => {
     getProject("0.3.0", "Usage --a")
     expect((await runSurfaceCheck(root, { runBin: runBin("Usage --a") })).status).toBe(
@@ -227,6 +235,12 @@ describe("runSurfaceUpdate", () => {
   it("does nothing for a package with no surface and no baseline", async () => {
     getProject("0.1.0", null)
     expect(await runSurfaceUpdate(root)).toBeUndefined()
+  })
+  it("empties the baseline of a package that has no surface left", async () => {
+    getProject("0.2.0", null)
+    getBaseline("0.1.0", getSurfaceWith("Usage --a"))
+    expect((await runSurfaceUpdate(root))?.status).toBe("updated")
+    expect((await readSurfaceBaseline(root))?.surface.cli).toEqual({})
   })
   it("bootstraps a baseline", async () => {
     getProject("0.1.0", "h")

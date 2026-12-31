@@ -9,14 +9,14 @@
 // header has the outcome matrix.
 
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 const { register } = await import("tsx/esm/api")
 const UNREGISTER = register()
 const { runUpdateBaseline } = await import(
-  path.join(PACKAGE_ROOT, "scripts", "api-contract", "update-baseline.ts")
+  pathToFileURL(path.join(PACKAGE_ROOT, "scripts", "api-contract", "update-baseline.ts")).href
 )
 const OUTCOMES = await runUpdateBaseline(process.cwd())
 await UNREGISTER()

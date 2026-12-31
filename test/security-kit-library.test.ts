@@ -616,7 +616,7 @@ describe("listLibraryCases", () => {
           url.hostname === "example.com" &&
           url.username === "" &&
           !text.includes("@") &&
-          text.startsWith("https://example.com")
+          /^https:\/\/example\.com(?:[/?#]|$)/u.test(text)
         )
       } catch {
         return false
@@ -683,6 +683,10 @@ describe("listLibraryCases", () => {
   })
 })
 
+const SLOW = JSON.parse(
+  readFileSync(new URL("./fixtures/slow-patterns.json", import.meta.url), "utf8"),
+) as { digits: string; letters: string }
+
 describe("listPatternCases", () => {
   it("reads the characters a pattern uses", () => {
     expect(listAlphabet("^(\\d+)+$")).toEqual(["1"])
@@ -695,14 +699,16 @@ describe("listPatternCases", () => {
     const cases = listPatternCases({
       patterns: {
         slug: /^[a-z0-9]+$/u,
-        guarded: (text) => text.length < 16 && /^(a+)+$/u.test(text),
+        guarded: (text) => text.length < 16 && new RegExp(SLOW.letters, "u").test(text),
       },
     })
     expect(getFailed(await runAll(cases))).toEqual([])
   })
 
   it("fails an exponential pattern, using a probe built from its own characters", async () => {
-    const [result] = await runAll(listPatternCases({ patterns: { nested: /^(\d+)+$/u } }))
+    const [result] = await runAll(
+      listPatternCases({ patterns: { nested: new RegExp(SLOW.digits, "u") } }),
+    )
     expect(result?.result.ok).toBe(false)
     expect(JSON.stringify(result?.result)).toContain("exponential")
   })

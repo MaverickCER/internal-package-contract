@@ -74,7 +74,7 @@ const SCRIPT_FILES = ["typedoc.config", ".config/typedoc.config", ".config/typed
 )
 
 /** @param {string} file */
-const getRelative = (file) => path.relative(CWD, file) || file
+const getRelative = (file) => path.relative(CWD, file).split(path.sep).join("/") || file
 
 /** @typedef {import("../config/typedoc-chain.mjs").SetList} SetList */
 
@@ -183,7 +183,7 @@ function getTsconfigOption(file, seen = new Set()) {
  */
 function readJson(file) {
   try {
-    const { config } = ts.parseConfigFileTextToJson(file, readFileSync(file, "utf8"))
+    const { config } = ts.parseConfigFileTextToJson(path.basename(file), readFileSync(file, "utf8"))
     return typeof config === "object" && config !== null ? config : undefined
   } catch {
     return undefined

@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { hostname, tmpdir } from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, expect, it } from "vitest"
 import {
   acquireRunLock,
@@ -122,7 +123,7 @@ it("two processes at once take turns, never holding it together", async () => {
           "--input-type=module",
           "-e",
           `import { appendFileSync } from "node:fs"
-           const { acquireRunLock } = await import(${JSON.stringify(lock)})
+           const { acquireRunLock } = await import(${JSON.stringify(pathToFileURL(lock).href)})
            const release = await acquireRunLock(${JSON.stringify(cwd)}, { pollMs: 10 })
            appendFileSync(${JSON.stringify(log)}, "${name}+")
            await new Promise((r) => setTimeout(r, 300))
@@ -160,7 +161,7 @@ it.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM", "SIGHUP"] as 
       [
         "--input-type=module",
         "-e",
-        `const { acquireRunLock } = await import(${JSON.stringify(lock)})
+        `const { acquireRunLock } = await import(${JSON.stringify(pathToFileURL(lock).href)})
          await acquireRunLock(${JSON.stringify(cwd)}, { pollMs: 10 })
          console.log("held")
          setInterval(() => {}, 1000)`,

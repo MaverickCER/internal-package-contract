@@ -84,12 +84,10 @@ describe("getRemovalsWithoutDeprecation", () => {
     expect(getRemovalsWithoutDeprecation(diff, baseline)).toEqual(["E.A"])
   })
 
-  it("stops on a loop of parents", () => {
-    const baseline = getBaselineOf(
-      getMember("a", { parentCanonicalReference: "b" }),
-      getMember("b", { parentCanonicalReference: "a" }),
+  it("names no removal of a member the baseline does not list", () => {
+    expect(getRemovalsWithoutDeprecation([getRemoval("a")], getBaselineOf(getMember("b")))).toEqual(
+      [],
     )
-    expect(getRemovalsWithoutDeprecation([getRemoval("a")], baseline)).toEqual(["a"])
   })
 })
 

@@ -986,6 +986,15 @@ describe("scanCoverage", () => {
     })
     expect(rest.map((f: { kind: string }) => f.kind)).toEqual(["unbenchmarked"])
   })
+  it("joins the lines of a load error that ends its lines the Windows way", () => {
+    getBaseline("main", api)
+    const suite = path.join(dir, "benchmarks", "broken", "suite.mjs")
+    mkdirSync(path.dirname(suite), { recursive: true })
+    writeFileSync(suite, 'throw new Error("two problems:\\r\\n- one\\r\\n- two\\r\\nend")\n')
+    expect(scanCoverage(dir).findings[0]).toMatchObject({
+      message: expect.stringMatching(/read what it covers: Error: two problems: - one - two$/u),
+    })
+  })
   const COVERED = {
     analysis: {
       coverage: { benchmarks: [{ id: "load", covers: { load: { a: "swept", b: "swept" } } }] },

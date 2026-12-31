@@ -58,12 +58,12 @@ export function createKitReport(kit: Kit, file: string, now: Date): KitReport {
 
 /**
  * @param file - a test file, relative to the package root.
- * @returns the name of its record under {@link REPORT_DIR}: the path with each separator as `__`.
+ * @returns the name of its record under {@link REPORT_DIR}: the path with each separator, and the colon of a Windows drive, as `__`.
  * @example
  * ```ts
  * reportFileName("test/security/kit.test.ts") // "test__security__kit.test.ts.json"
  * ```
  */
 export function reportFileName(file: string): string {
-  return `${file.split(/[\\/]/u).join("__")}.json`
+  return `${file.split(/[\\/:]/u).join("__")}.json`
 }

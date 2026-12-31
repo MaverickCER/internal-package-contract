@@ -83,7 +83,7 @@ function walk(directory: string, extensions: readonly string[]): string[] {
   const found: string[] = []
   for (const name of readdirSync(path.join(ROOT, directory)).sort()) {
     if (name === "node_modules" || name.startsWith(".")) continue
-    const relative = path.join(directory, name)
+    const relative = path.posix.join(directory, name)
     if (statSync(path.join(ROOT, relative)).isDirectory()) found.push(...walk(relative, extensions))
     else if (extensions.some((extension) => name.endsWith(extension)) && !name.endsWith(".d.ts"))
       found.push(relative)

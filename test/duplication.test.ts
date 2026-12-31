@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"
+import { sync as spawnSync } from "cross-spawn"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -234,7 +234,11 @@ describe("what Duplication measures", () => {
       readFileSync(path.join(cwd, "reports/jscpd/jscpd-report.json"), "utf8"),
     ) as { duplicates: { firstFile: { name: string }; secondFile: { name: string } }[] }
     expect(
-      copied.duplicates.map((each) => [each.firstFile.name, each.secondFile.name].sort()),
+      copied.duplicates.map((each) =>
+        [each.firstFile.name, each.secondFile.name]
+          .map((name) => name.split(path.sep).join("/"))
+          .sort(),
+      ),
     ).toEqual([["a/a.ts", "b/b.ts"]])
   }, 180_000)
 })

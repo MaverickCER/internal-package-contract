@@ -24,7 +24,7 @@ async function getLint(
       .filter((message) => message.ruleId !== null || message.fatal === true)
       .map(
         (message) =>
-          `${path.relative(FIXTURE, result.filePath)}:${String(message.line)} ${String(message.ruleId)}`,
+          `${path.relative(FIXTURE, result.filePath).split(path.sep).join("/")}:${String(message.line)} ${String(message.ruleId)}`,
       ),
   )
 }

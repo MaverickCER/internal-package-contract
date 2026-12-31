@@ -9,6 +9,8 @@
  * `LPT0`, `CONIN$` or `CONOUT$`, so they are not here.
  */
 
+import { getWithoutTrailing } from "../trailing.js"
+
 /** The names the page lists, exactly as written there. */
 export const WINDOWS_RESERVED_NAMES: readonly string[] = Object.freeze([
   "CON",
@@ -56,8 +58,8 @@ const RESERVED_LOWER: ReadonlySet<string> = new Set(
  * ```
  */
 export function getIsWindowsReservedName(name: string): boolean {
-  const trimmed = name.replace(/[. ]+$/u, "")
+  const trimmed = getWithoutTrailing(name, ". ")
   const dot = trimmed.indexOf(".")
-  const stem = (dot === -1 ? trimmed : trimmed.slice(0, dot)).replace(/ +$/u, "")
+  const stem = getWithoutTrailing(dot === -1 ? trimmed : trimmed.slice(0, dot), " ")
   return RESERVED_LOWER.has(stem.toLowerCase())
 }

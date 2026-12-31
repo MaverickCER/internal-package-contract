@@ -32,7 +32,11 @@ export function getSentences(markdown: string): string[] {
     if (current.length > 0) paragraphs.push(current.join(" "))
     current = []
   }
-  const text = markdown.replaceAll(/```[\s\S]*?```/gu, "").replaceAll(/<!--[\s\S]*?-->/gu, "")
+  const text = markdown
+    .replaceAll(/```[\s\S]*?```/gu, "")
+    .split("<!--")
+    .map((piece, index) => (index === 0 ? piece : piece.slice(piece.indexOf("-->") + 3)))
+    .join("")
   for (const line of text.split("\n")) {
     if (line.trim() === "" || line.startsWith("|") || line.startsWith("#")) {
       flush()

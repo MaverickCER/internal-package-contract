@@ -107,11 +107,11 @@ const getDecoder = (rootDir: string): Adapters => {
   }
 }
 
-/** Follows links by hand and never stops on a loop. */
+/** Follows links by hand and never stops on a loop: only the folder going away, after the test, ends it. */
 const getLoopHang = (rootDir: string): Adapters => {
   const resolve = async (name: string): Promise<string> => {
     let p = path.join(rootDir, name)
-    for (let i = 0; i < 20_000; i += 1) {
+    for (;;) {
       await new Promise((r) => setImmediate(r))
       try {
         p = path.resolve(path.dirname(p), readlinkSync(p))
@@ -119,7 +119,6 @@ const getLoopHang = (rootDir: string): Adapters => {
         return p
       }
     }
-    return p
   }
   return { resolve, write: () => undefined, read: () => new Uint8Array() }
 }

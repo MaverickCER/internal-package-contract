@@ -215,7 +215,8 @@ describe("runCommand", () => {
       exitCode: null,
       headers: {},
       stdout: "",
-      stderr: "",
+      // Windows' command interpreter adds a line of its own.
+      stderr: expect.any(String),
       error: expect.any(Error),
     })
     // Node.js makes no streams when the system has no file handles left.

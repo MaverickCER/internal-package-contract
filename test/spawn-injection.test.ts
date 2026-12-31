@@ -250,6 +250,8 @@ describe("scripts/check-packed-consumer.mjs: npm install <tarball>", () => {
     const fake = path.join(bin, "npm")
     writeFileSync(fake, "#!/bin/sh\necho 'a&calc.tgz'\n")
     chmodSync(fake, 0o755)
+    // Windows starts npm.cmd; the caret keeps `&` a plain character for echo.
+    writeFileSync(`${fake}.cmd`, "@echo a^&calc.tgz\r\n")
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ name: "x", version: "1.0.0", main: "./index.js" }),

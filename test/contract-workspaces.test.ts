@@ -53,7 +53,9 @@ const getSpawner =
   (input: { cwd: string; args: readonly string[]; env: NodeJS.ProcessEnv; json: boolean }) => {
     calls.push({ cwd: input.cwd, args: input.args, json: input.json })
     mkdirSync(path.join(input.cwd, "reports", "contract"), { recursive: true })
-    const passed = !failing.includes(path.relative(root, input.cwd) || ".")
+    const passed = !failing.includes(
+      path.relative(root, input.cwd).split(path.sep).join("/") || ".",
+    )
     writeFileSync(
       path.join(input.cwd, "reports", "contract", "report.json"),
       JSON.stringify({ passed, checks: [] }),
@@ -71,7 +73,7 @@ const run = (argv: string[], extra: Partial<Parameters<typeof runWorkspaces>[0]>
     ...extra,
   })
 const getMerged = () => JSON.parse(readFileSync(path.join(root, WORKSPACES_REPORT), "utf8"))
-const getRel = (cwd: string) => path.relative(root, cwd) || "."
+const getRel = (cwd: string) => path.relative(root, cwd).split(path.sep).join("/") || "."
 
 describe("getWorkspaceRequest()", () => {
   it("reads --workspaces, and --workspace in both value forms", () => {

@@ -36,6 +36,10 @@ export function generic<T>(value: T): T {
   return value
 }
 /** @public */
+export function handle<Event>(value: Event): Event {
+  return value
+}
+/** @public */
 export interface Shape {
   readonly id: string
   size: number
@@ -272,6 +276,8 @@ describe("one target at 1.2.0", { timeout: 180_000 }, () => {
       summary: `[index] ${target.summary}`,
       changesets: { changesetCount: 0, declaredLevel: "none", satisfied: false },
     })
+    expect(target.removedWithoutDeprecation).toEqual(["gone()"])
+    expect(evidence.removedWithoutDeprecation).toEqual(["[index] gone()"])
 
     addChangeset(fx.root, "minor")
     expect((await fx.run()).changesets).toMatchObject({
@@ -345,6 +351,8 @@ describe("one target at 1.2.0", { timeout: 180_000 }, () => {
       minimumRequiredVersion: "1.2.0",
       changesets: { changesetCount: 0, declaredLevel: "none", satisfied: true },
     })
+    expect(evidence).not.toHaveProperty("removedWithoutDeprecation")
+    expect(evidence.targets[0]).not.toHaveProperty("removedWithoutDeprecation")
   })
 
   it("requires a minor for a widening and only a patch for a compatible change that adds nothing", async () => {
@@ -383,9 +391,12 @@ describe("one target at 1.2.0", { timeout: 180_000 }, () => {
 
   it("leaves no baseline scratch file behind", async () => {
     fx.setSources(INDEX)
-    await fx.run()
     const prefix = `ipc-api-contract-baseline-${String(process.pid)}-`
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith(prefix))).toEqual([])
+    const listScratch = () => readdirSync(tmpdir()).filter((name) => name.startsWith(prefix))
+    // Compared with what was there before: another run of this process may have left some.
+    const before = listScratch()
+    await fx.run()
+    expect(listScratch()).toEqual(before)
   })
 
   it("reads the widest widening: one addition among other compatible changes is enough for a minor", async () => {
@@ -393,6 +404,19 @@ describe("one target at 1.2.0", { timeout: 180_000 }, () => {
       `${replace(INDEX, "  size: number", "  readonly size: number")}/** @public */\nexport function added(): void {}\n`,
     )
     expect((await fx.run()).targets[0]).toMatchObject({ requiredLevel: "minor" })
+  })
+
+  it("requires a minor when a beta export becomes public, which widens what the tag promises", async () => {
+    fx.setSources(
+      replace(
+        INDEX,
+        "/** @beta */\nexport function betaA(): void {}",
+        "/** @public */\nexport function betaA(): void {}",
+      ),
+    )
+    const [target] = (await fx.run("beta")).targets
+    expect(target?.diff.map((change) => change.kind)).toEqual(["release-tag-changed"])
+    expect(target).toMatchObject({ impact: "compatible", requiredLevel: "minor" })
   })
 
   it("honours --release-tag on the command line, defaulting to public", async () => {
@@ -526,6 +550,20 @@ describe("resolveAssignabilityQuery()", { timeout: 120_000 }, () => {
     expect(resolveAssignabilityQuery(context, query({ position: "variable" }))).toBe("unknown")
     expect(resolveAssignabilityQuery(context, query({ position: "type-alias" }))).toBe("unknown")
     expect(resolveAssignabilityQuery(context, query({ position: "parameter" }))).toBe("unknown")
+    expect(
+      resolveAssignabilityQuery(
+        context,
+        query({ oldCanonicalReference: "missing", position: "return" }),
+      ),
+    ).toBe("unknown")
+    // A type parameter named like a global type is still a parameter, never that type.
+    const handle = getReference("handle")
+    expect(
+      resolveAssignabilityQuery(
+        context,
+        query({ oldCanonicalReference: handle, newCanonicalReference: handle, position: "return" }),
+      ),
+    ).toBe("unknown")
     const keep = getReference("keep")
     expect(
       resolveAssignabilityQuery(
