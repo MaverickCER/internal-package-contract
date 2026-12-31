@@ -95,7 +95,9 @@ jobs:
         env:
           MONGODB_IMAGE: ${{ needs.ci-options.outputs.mongodb-image }}
         run: |
-          docker run --detach --name contract-mongodb --publish 127.0.0.1:27017:27017 "$MONGODB_IMAGE" --replSet rs0 --bind_ip_all
+          # The image's HOME is its data folder. mongosh keeps files in HOME, and one that comes and goes while the
+          # image's start script changes that folder's owner stops the container, so HOME is /tmp here.
+          docker run --detach --name contract-mongodb --env HOME=/tmp --publish 127.0.0.1:27017:27017 "$MONGODB_IMAGE" --replSet rs0 --bind_ip_all
           for _ in $(seq 1 60); do
             # grep reads a here-string, not a pipe: with pipefail, grep -q stopping early can fail the pipe (SC2337).
             if grep -qx 1 <<< "$(docker exec contract-mongodb mongosh --quiet --eval "try { rs.status().ok } catch (error) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] }).ok }" 2>/dev/null)" &&

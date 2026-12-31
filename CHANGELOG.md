@@ -654,6 +654,10 @@ import.meta.dirname })]`. The `./eslint` baseline stays untyped.
 
 - Every file the commands write is written on Windows even while another process has it open, such as a second run, a
   virus scanner or an editor. The write is tried again for about five seconds; before, it failed at once with `EPERM`.
+- The MongoDB step of the synced `contract.yml` starts its container reliably. The readiness probe kept files in the
+  image's data folder while the image's start script was changing that folder's owner, and a file that vanished in
+  between stopped the container ("MongoDB did not become a writable replica set primary within 120 seconds"). The
+  container's `HOME` is `/tmp`, outside that folder. To move: run `npx internal-package-contract sync`.
 - bca3665: `Accessibility` downloads the Chrome for Testing build puppeteer-core pins when no Chrome or Chromium is on the
   machine, checks it against the SHA-256 this package recorded (and its code signature on macOS), and keeps it in
   `node_modules/.cache/internal-package-contract/chrome`. `IPC_CHROME_FETCH=0` turns the download off.
