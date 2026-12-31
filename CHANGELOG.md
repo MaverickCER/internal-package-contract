@@ -1,5 +1,942 @@
 # internal-package-contract
 
+## 0.22.0
+
+### Minor Changes
+
+- bca3665: The verified actionlint runner is a public entry point, `@maverickcer/internal-package-contract/actionlint`: run it,
+  or call `runActionlint(env, args)`, to lint workflows the `GithubActions` check does not read. The arguments go to actionlint
+  unchanged, its exit code comes back, and the binary's SHA-256 is checked against the pinned one before every run.
+- bca3665: `GithubActions` runs actionlint 1.7.12 from its GitHub release, verified: the archive's SHA-256 is checked against
+  the release's checksums file before it is unpacked, and the binary's before every run. A mismatch fails the check and
+  nothing is run. It replaces the `github-actionlint` wrapper, which ran the binary it downloaded unchecked and brought
+  `tar` 7 and `adm-zip` 0.5 to every consumer; `tar` 8 and `adm-zip` 0.6.1 unpack the archive. The run script gets only
+  what the check hands on from the env the consumer passes (`createGithubActionsCheck(env)`): `PATH` and system folders,
+  `ACTIONLINT_BIN`, `IPC_ACTIONLINT_CACHE`, and the proxy variables, which Node's fetch honors. The `init` scaffold adds
+  no `adm-zip` override.
+- bca3665: `AmbientCapabilities` reads a needle built from literal pieces as the needle: `"process" + ".env"`, template parts,
+  `String.fromCharCode`, `process["en" + "v"]`, a computed property in a destructuring and `[..].join("")` all fail
+  like the plain spelling. Text that a child process runs (a `node -e` script, a CI runner template) is declared under
+  `"ambientCapabilities"."governedText"` with its file, lines or marker comments, capability, target process and a
+  reason. The check and `tool ambient` list each span as `governed: child-process text` and never count it as scanned
+  clean. An entry that matches nothing, or a span with no read in it, fails as stale with the fix.
+- bca3665: `SecurityDeps` and `SecurityDevDeps` fail when npm did not check the advisories. Before, an audit that asked nobody
+  passed with "0 findings" in three cases:
+
+  - npm could not reach the registry: it answers with an error message in place of a report;
+  - npm's `offline` setting was on: it answers with an empty report that looks complete;
+  - `NODE_ENV=production` or npm's `omit` setting was on: the audit of the whole tree left the development packages out.
+
+  The checks now pass npm the settings the audit needs, and say what npm answered when there is no report to judge.
+
+- bca3665: Breaking: a new standard check, `BehaviorChanges`, fails when a branch changes or removes what an existing test expects
+  and none of its changesets says what that means. Add a line to one: `Behavior change: <what a user sees now>`, with a
+  breaking bump, or `Behavior unchanged: <why the tests changed>`. `ApiContract` and `SurfaceContract` see a type or a
+  command that changes, and neither sees another result behind the same type. The `app` preset leaves the check out.
+
+  Behavior change: this release renames most functions and rewords many messages, so many existing tests expect new names
+  and texts. The other notes of this release and `MIGRATING.md` name each one.
+
+- bca3665: Breaking: `BenchmarkCoverage` fails when a `benchmarks/<name>/suite.mjs` cannot be loaded, for example because
+  `defineSuite` refuses it. Before, such a suite was read from its committed `results.json` instead, so a suite that no
+  longer loads passed. A package with no API also passed without loading its suites. Now every `suite.mjs` is loaded in
+  every case, and each one that fails is reported with the whole error, including each problem `defineSuite` lists. A
+  folder with a `results.json` and no `suite.mjs` is still read from its results.
+- bca3665: Breaking: in a benchmark suite, the `input` key of the `call` form is now `createInput`, and the `instruments` that
+  replace the clock and meters are `getNow`, `getCpuUsage`, `getHeapUsed` and `collectGarbage` (were `now`, `cpuUsage`,
+  `heapUsed` and `gc`). There is no alias: `defineSuite` refuses a suite that still gives `input`, with a message that
+  names `createInput`. MIGRATING.md lists each rename.
+- bca3665: Breaking: `run-suite.mjs`, the command behind every package's `npm run benchmark`, now exits 1 when any benchmark
+  case failed. Before, a case whose setup or run threw was recorded as `status: "failed"` and the run still exited 0, so
+  a benchmark job passed with cases that measured nothing. Now each failed case is named on stderr (its id, then the
+  error) and nothing is written. To keep partial results, pass `--allow-failed`. The results are then written, and
+  `metadata.allowFailed: true` marks them as partial.
+- bca3665: BENCHMARKS.md follows the family's writing rules. The generator's own sentences are at most 25 words. A "Varying"
+  heading sits one level below its function or variant, so no heading level is skipped. `defineSuite` refuses any
+  sentence over 25 words in the text a suite supplies, naming the field and how the sentence starts. That text includes
+  `why`, `poorPerformanceMeans`, `complexityReason`, the descriptions and `notCovered` reasons. A package whose suite
+  has longer sentences gets that list from `npm run benchmark` and splits them.
+- bca3665: The benchmark kit's sentence rule is public: `getLongSentence(text)` and `MAX_SENTENCE_WORDS` from
+  `@maverickcer/internal-package-contract/benchmark`. A package that tests its own suite text uses the rule `defineSuite`
+  applies, instead of a copy that can drift.
+- bca3665: `BuiltChunks`, a standard check: an app that loads several of a package's entries carries each function and class
+  once. For each set of conditions the `exports` offer, resolved as Node resolves them, it follows the built files'
+  relative imports. It fails on a function or class of more than 200 characters that two of those files define, a
+  bundler's renamed copy included. A copy costs bundle size, and a class built twice breaks `instanceof` between the
+  copies. An export that points at a built file that does not exist fails with the files to build. The helpers a
+  bundler writes into every chunk by design (rollup's `_interopNamespace`, `_interopNamespaceDefault`,
+  `_interopNamespaceDefaultOnly`, `_interopDefault` and `_interopDefaultCompat`; esbuild's `__toESM`, `__toCommonJS`,
+  `__copyProps`, `__export`, `__reExport`, `__commonJS` and `__esm`) are skipped, and the result counts the copies it
+  skipped; a package function given one of those names is skipped too.
+
+  To move:
+
+  - In `tsup.config.ts`, build every entry an app bundles in one config with `splitting: true`, then run
+    `npm run build`. The package template already does.
+  - A helper copied by hand into two source files needs one shared source file.
+  - Name an entry built in its own pass, such as a command-line tool, in `.repo-contract/built-chunks.json` as
+    `{ "apart": [["./cli"]] }`.
+  - A copy inside a bundled dependency, which only its maintainers can remove, is recorded in the same file. `link`
+    is optional:
+
+    ```json
+    {
+      "upstream": [
+        {
+          "name": "stableId",
+          "dependency": "@tanstack/charts",
+          "reason": "...",
+          "link": "...",
+          "review": "YYYY-MM-DD"
+        }
+      ]
+    }
+    ```
+
+    The record fails once its name is no longer found, once the review day passes, when the review day is more than
+    90 days ahead, when its name, dependency or reason is empty, or when it has a key a record does not take.
+    Records match by name alone, so a record also covers a copy of the package's own that has the same name.
+
+- bca3665: A contract run refuses, before any check runs, flags that contradict each other: `--strict` with `--no-strict`,
+  `--checks` with `--only`, a `--checks` that names no check, and a `--skip` or `--changed` that leaves no check to
+  run. It also refuses a key it does not read in the `"internal-package-contract"` block of `package.json`, naming the
+  keys it does read. `site` and `LandingPage` refuse a top-level key in `docs/site.json` the site does not read.
+
+  `init` and `upgrade` refuse to start when `git status` fails in the folder, since they cannot tell what they would
+  overwrite. A step that stops at its time limit or cannot start says so, with the limit, in place of "failed".
+
+  To move: if a run stops with one of these messages, drop the flag it names, or fix or remove the key it names.
+
+- bca3665: `internal-package-contract commit-stage` runs Prettier's check, ESLint and secretlint on the staged files, prints each step's time, and fails when a step fails or the total passes 10 seconds. `--budget-ms <n>` sets another budget.
+- bca3665: The scaffolded `contract.yml` can start MongoDB 8.0 for a package's tests. Opt in from `package.json`, alone or next
+  to `postgres16`:
+
+  ```json
+  "@maverickcer/internal-package-contract": { "ci": { "services": ["mongodb8"] } }
+  ```
+
+  The `contract` job then starts `docker.io/library/mongo` pinned by digest as a one-member replica set, so
+  transactions work, listening on the runner alone. It sets `CONTRACT_TEST_MONGODB_URL` to
+  `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`. Without the key it starts nothing and the variable
+  is empty. If the server is not a writable primary within 120 seconds, the step fails, prints the container log and
+  says to rerun.
+
+  To adopt this in an existing package, copy the `ci-options` job's `mongodb-image` output and service entry, the
+  `contract` job's `CONTRACT_TEST_MONGODB_URL` and its "Start MongoDB as a one-member replica set" step, from
+  `template/contract.yml`.
+
+- bca3665: The scaffolded `contract.yml` can start a Postgres 16 service for a package's tests. Opt in from `package.json`:
+
+  ```json
+  "@maverickcer/internal-package-contract": { "ci": { "services": ["postgres16"] } }
+  ```
+
+  The `contract` job then starts `docker.io/library/postgres` pinned by digest, waits for `pg_isready`, installs
+  `postgresql-client`, and sets `CONTRACT_TEST_PG_URL` (a `postgresql://` URI, read the same way by libpq and the pg client) and `CONTRACT_TEST_PSQL` (the psql
+  path). Without the key, no container starts and both variables are empty, so a suite that skips on an empty value
+  passes everywhere else. A service name the workflow does not offer fails the job and names the ones it does.
+
+  `init` writes `contract.yml` once. To adopt this in an existing package, copy the `ci-options` job, the `contract`
+  job's `needs`, `services`, `env` and first step, and `ci-options` in the `required` job's `needs`, from
+  `template/contract.yml`.
+
+  The same block takes `"codeScanning": true`. A `code-scanning` job then uploads the contract's SARIF report to GitHub
+  code scanning, so findings show on the pull request's lines. It is the only job with `security-events: write`. Copy
+  that job, and `code-scanning` in `required`'s `needs`, from the template as well.
+
+- bca3665: Two contract runs in one checkout take turns. The second waits for the first, naming its process, command and start
+  time once, then runs. A lock whose process has died is taken over. The lock file appears whole or not at all, so a run never mistakes another's half-written lock for a damaged one. SIGINT, SIGTERM and SIGHUP release the lock before they end the run. The wait ends after 30 minutes with the next step;
+  `--lock-wait <minutes>` or `IPC_LOCK_WAIT_MINUTES` sets it. Every file the standard writes goes through a temporary
+  file and a rename, so a crash or a second run never leaves one half-written.
+- bca3665: `ApiContract` fails a branch that removes an export, property or enum member the last release did not mark `@deprecated`. Deprecate in one release and remove in a later minor (a later major from 1.0.0). A deprecated class deprecates its own members. To opt out, set `"internal-package-contract": { "apiContract": { "requireDeprecation": false } }` in `package.json`.
+- bca3665: `DocComments` and `documentation.json` cover a namespace re-export, `export * as name from "..."`. API Extractor gives
+  one no release tag and an empty comment, so the namespace reads its summary from the `/** ... */` directly above its
+  `export * as` line. Each public or beta member
+  is listed under it and checked as an export named `name.member`, with every rule a top-level export has.
+
+  To move: give each member of an `export * as` namespace a summary, and each function its `@param`, `@returns` and a
+  fenced `@example`. Then run `npm run contract -- --checks DocComments`. `legalSurface` in `docs/surface.json` can name a
+  member as `name.member`.
+
+- bca3665: `DocsLinks` fails on a `#fragment` that names no element of a page in the built site under `docs/`, with the fix:
+  point the link at the id the page has, or make the heading plain text. Off-site links and the README crawl are not
+  read for fragments.
+- bca3665: `DocsLinks` checks a link to the package's own GitHub repository or Pages site against the local tree instead of
+  requesting it: the file or folder must be one git tracks, a `#L` anchor a line the file has, a Pages link a page in
+  the built site. An own-repository link the tree cannot answer (releases, a badge, the repository root, a Pages file
+  git ignores and the built site lacks) is requested; when it does not answer, the result is "not verified" with code
+  `own-repository`, a fail only in a release run.
+- bca3665: `DocsLinks` no longer passes a link that answered HTTP 429. A rate limit says nothing about whether the page exists,
+  so the result is now "not verified" (code `rate-limited`), naming each URL. It does not fail the run, and fails in a
+  release run (`IPC_RELEASE=1`).
+- bca3665: `DocsLinks` requests only what an allowlist lets through, since a pull request can add any URL to a document and CI
+  then requests it. Besides the local server it starts for the crawl, linkinator asks only https URLs on the default
+  port of a public domain name whose every resolved address is public, and each redirect target passes the same rule
+  before it is followed. An `http:` link, an IP address, `localhost`, a single-label name, a private or special-use
+  suffix (`.local`, `.internal`, `.home.arpa`, `.lan`, `.test`, `.example`, `.invalid`), another port, or a URL with
+  credentials is not requested, and the result names each one. The check calls linkinator's API, not its command.
+
+  To move: an `http:` link the check named can be written as `https:` where the site serves it. A link to a host on a
+  private network is not checked, so check it by hand.
+
+- bca3665: A package's documentation reaches developers in three places from its TSDoc, with no extra tool run:
+
+  - `generate` writes `documentation.json` when the package exports `./documentation.json`: every public export of
+    every entry point with its kind, declaration, summary, parameters, return, examples, `@error` codes, defaults and
+    source file, read from the committed API baselines. `generate --check` (the `GeneratedRegions` check) keeps it
+    current. An entry whose `exports` target is nested more than 32 levels of conditions deep is left out, so a hostile
+    `package.json` cannot exhaust the stack.
+  - `generate` writes a browsable `documentation` object and its declarations when the package exports
+    `./documentation` with `types` and `default`. Each export is a property whose doc comment is the export's own, so
+    hovering `documentation["runtime/consent"].createConsent` shows what hovering `createConsent` does.
+  - The `DocComments` check holds every public export to a summary; every function to an `@param` with text per
+    parameter, `@returns` and a fenced `@example`; and every `*Options`, `*Props` and `*Config` property to a summary,
+    and an optional one to an `@defaultValue`. No doc text promises what a library cannot (`compliant`, `certified`,
+    `military-grade`, `audit-proof`, `100% secure`), outside a negation or quotes. It runs when the package exports
+    `./documentation.json`, and passes otherwise.
+
+  `generate` refuses an `exports` target for either file that leaves the package (`..`, an absolute path or a
+  `node_modules` segment), as Node does, and writes nothing. `DocComments` fails on a `package.json` that is not JSON.
+  It judges two same-named exports of different entries apart when the API model names no source file. The browsable
+  object's module builds its data with `JSON.parse`, so an export or entry named `__proto__` stays its own key.
+
+  To move: add `"./documentation.json"` (and `"./documentation"` with `types` and `default`) to `exports`, run
+  `internal-package-contract generate`, then fix each comment `DocComments` names.
+
+- bca3665: `@maverickcer/internal-package-contract/documentation-examples` exports `listDocumentationExamples(cwd, pkg)`: every runnable
+  `@example` code block of a package's public exports. A package's own test compiles and runs each one, so an example
+  copied from a hover, the docs site or `documentation.json` is known to work. The runtime, globals and aliases an
+  example needs are the package's to supply.
+
+  `listDocumentationExamples` and the `DocComments` check read each target's `current.api.json`, which ApiContract rewrites
+  on every run, before its committed baseline. A fixed comment or example is seen without a baseline update.
+  `DocComments` runs after ApiContract. The shipped `documentation.json` is built from the baselines.
+
+  To use it: in a test, call `listDocumentationExamples(process.cwd(), pkg)` and compile and run each block it returns.
+
+- bca3665: New standard check, `DocumentedImports`: every import of the package's own name that its documentation shows must
+  resolve through package.json "exports". It reads doc comments in code, Markdown documents (code fences included) and
+  unreleased changesets, and only the fenced code of MIGRATING.md and ADRs. A fence marked `before` (` ```ts before `) shows the
+  code a migration moves away from: MIGRATING.md and ADRs skip it, and it fails anywhere else. A failure names the file, the line and the
+  missing key or condition. A private package, or one with no name, passes.
+- bca3665: Two additions to `generate` and the scaffold:
+
+  - A `works-with` README region, generated from one catalog of the sibling packages and the package's own
+    `"internal-package-contract": { "ecosystem": { "summary", "bridges" } }` block in `package.json`. It lists the
+    siblings the package has a bridge for (all of them when it declares none), each with its link, package name and
+    import path, and says the package works with them, never that it needs them. `init` scaffolds the markers and the
+    block. A malformed block stops `generate`, naming what to fix.
+  - `CITATION.cff` (Citation File Format 1.2.0), written from `package.json` by `generate` for any package that has the
+    file, and kept current by the `GeneratedRegions` check. `init` scaffolds it; delete the file to turn it off. `generate`
+    now writes every file through a temporary file and a rename.
+
+  The scaffolded `SUPPORT.md` and `RELEASING.md` end with a "Next step" link.
+
+- bca3665: `@maverickcer/internal-package-contract/errors` exports `IPC_ERRORS`, the catalog of every error code the package
+  raises, with its types. A package that handles one of those errors matches the code and reads the fix from it. The
+  pages in `docs/errors/` are written from the same catalog.
+- bca3665: The baseline ESLint config has a rule of its own, `ipc/no-documentation-import`: library source (`src/`) imports no
+  package's documentation export (`<package>/documentation`, `<package>/documentation.json`, or a path ending in
+  `documentation.json`). So a production bundle never carries every export's docs. Tests, scripts and dev tooling may
+  read it, and a type-only import is allowed. A specifier with a `?query` or `#hash` (`?raw`, `?url`) and a template
+  literal with no substitution are judged like a plain string.
+
+  To move: import the documentation export from a test, a script or dev tooling, not from `src/`.
+
+- bca3665: The template's `eslint.config.js` turns on the type-checked tier from `./eslint-typed` (`no-floating-promises`,
+  `no-misused-promises` and `await-thenable`, each an error). `upgrade` names the two lines to add when a package's
+  ESLint config does not use the tier yet. MIGRATING.md, "To 0.22.0", says how to turn it on and what leaving it out
+  loses.
+- bca3665: New export `./eslint-typed`: `createTypedConfig({ tsconfigRootDir })` returns one ESLint block with the type-aware promise
+  rules `no-floating-promises`, `no-misused-promises` and `await-thenable`, among others, as errors, over `src/`, `test/` and
+  `examples/` TypeScript. Spread it after the baseline: `[...baseline, ...createTypedConfig({ tsconfigRootDir:
+import.meta.dirname })]`. The `./eslint` baseline stays untyped.
+- bca3665: - Every error and problem message in `scripts/`, `checks/` and `bin/` ends with what to do next, and
+  `test/error-messages-next-step.test.ts` fails on any message that does not.
+  - `internal-package-contract --explain <Check>` prints a check's doc comment: what it reads, when it fails, what an
+    exception covers and where it runs. `--json` prints it as JSON. An unknown name exits 1 and lists the three
+    closest names.
+  - A run lists each check it did not run, whether `--checks`, `--skip` or `--changed` left it out, with the reason and
+    what runs it. The report holds the same list under `omitted`. The Socket scan, which waits for every other
+    check, says what to fix before it runs.
+  - `init --dry-run` lists every file it would write and every setting it would change. `init --dry-run --json`
+    prints the same as JSON. `init` ends with three next steps at most, each a command or a link.
+  - `init` reads the package manager from the lockfile and writes its scripts. It refuses pnpm, yarn and bun, and
+    two lockfiles at once, with the reason and the next step, and writes nothing.
+  - A failure that comes from the environment (git, hooks, the Socket token, an old Node.js) names `doctor` as its
+    first step. The executable names an old Node.js before anything else runs.
+  - Colour never carries a result alone: every result keeps its `PASS`, `FAIL` or `SKIPPED` label. `NO_COLOR` turns
+    colour off and `FORCE_COLOR` turns it on.
+
+  Nothing to move.
+
+- bca3665: Suppression and CodeRabbit record ids end in the full SHA-256 digest, all 64 hex characters, so two different
+  findings cannot be made to share one. Records with the 12-hex ids of earlier releases keep working
+  (accept-and-rewrite): a short id that starts the full digest of the same finding matches it, and is rewritten to the
+  full id the next time the registry is written. `Suppressions` rewrites
+  `.repo-contract/exceptions/suppressions.json` itself and says so; `CodeRabbit` rewrites `coderabbit.json` when it
+  next reconciles. A 12-hex id that does not start the digest matches nothing.
+
+  To move: commit the rewritten registry files when a run changes them. No hand edits are needed.
+
+- bca3665: `generate` writes `llms.txt` for a package that has one: the package name, its description, and each README section
+  that is a list of links, with full URLs. It follows the llms.txt proposal (version 2.1), a community proposal and not
+  a standard. `generate --check` prints the lines it would change in a hand-written file. Create an empty `llms.txt` to
+  turn it on.
+- bca3665: Breaking: `GitHooks` fails when `contract-queue.hooksPath` is set but names a folder that does not exist, or one that
+  is not the bundled hooks. Git's hooks hand each hook to that path, so such a path lets a commit through with no
+  contract run. The message names the setting, its value and the `git config` line that points it at the bundled hooks.
+  An unscoped `node_modules/internal-package-contract/hooks` is such a path under the scoped name. When the setting is
+  unset, `GitHooks` reads `core.hooksPath` and warns when the hooks are not installed, as before.
+- bca3665: `GithubActions` finds shellcheck and hands actionlint its path, so the shell in `run:` steps is always linted. With no
+  shellcheck it fails and names an install command per OS; package.json
+  `"internal-package-contract"."githubActions"."shellcheck"` names a binary outside `PATH`, or `"skip"` to run without
+  shell lint, which the result records. `SHELLCHECK_OPTS` and `XDG_CONFIG_HOME` are handed on.
+- bca3665: Two block tags record what an export means for the data it touches: `@legalConsiderations` (the data, the rules that
+  commonly apply with the date each was read, the default and why, what changes if you change it) and `@tradeoffs`
+  (what each setting gains and costs). Each place that shows `@legalConsiderations` shows with it "This is not legal
+  advice. Check your obligations with a qualified adviser." They reach developers in four places:
+
+  - On hover: the generated `documentation` object shows both blocks, one line per bullet, the notice last.
+  - In `documentation.json`: each export and property has `legalConsiderations` and `tradeoffs` fields of their own,
+    apart from `remarks`, and `legalNotice` beside any `legalConsiderations`.
+  - On the API site: the bundled `config/typedoc` lists both tags in `blockTags`, after TypeDoc's own 42 and `@error`.
+    The `typedoc-legal-notice` plugin, in the bundled `plugin` list, ends each `@legalConsiderations` block with the
+    notice.
+  - On the landing page: `site` adds a "Legal considerations" section listing every export and property with either
+    block, ending with the notice. A package with neither block gets no such section.
+
+  API Extractor keeps both tags in the API model without a `tsdoc.json`, so a package adds none.
+
+  `DocComments` (only for packages that export `./documentation.json`) also fails:
+
+  - when `docs/surface.json` has no `legalSurface` list (`[]` declares there is none), or the list names something that
+    is no public export or `Interface.property`;
+  - when a listed one has no `@legalConsiderations` or no `@tradeoffs`;
+  - when a block breaks the format: a line that is not a `-` bullet starting with a label, labels out of order, no "Default
+    and why:" line, a rule with no `(read YYYY-MM-DD)` date, more than 8 lines, or a promise word.
+
+  `TypeDocConfig`, a standard check, reads every TypeDoc JSON configuration a build can use: each `typedoc*.json` at the
+  root or under `.config/` (`typedoc.markdown.json` included) and each file a script passes with `--options`. It
+  follows each through every file it `extends` as TypeDoc does, and judges each on its own. It fails when an
+  effective `plugin` list leaves out `typedoc-a11y-search-label` or `typedoc-legal-notice`, or the effective `blockTags`
+  leaves out a tag the standard uses, and it names the file whose list drops it. A package with no TypeDoc
+  configuration passes.
+
+  To move: add `"legalSurface": []` to `docs/surface.json`, then list each export that reads storage, keeps personal
+  data or sets a retention period, and write its two blocks. A `typedoc.json` with its own `plugin` or `blockTags`
+  replaces the bundled list: add `@maverickcer/internal-package-contract/config/typedoc-legal-notice` and the two tags to it.
+
+- bca3665: `Licenses` is a check of this package's own, in place of repo-contract's `license` preset, and licensee leaves this
+  package's dependencies. It reads `package-lock.json` (v2 or v3) and each installed production dependency's `package.json`, and
+  judges each license by licensee 13's rules with licensee's own data: SPDX expressions, the OSI list, the Blue Oak
+  Council ratings and the license corrections. A `.licensee.json` keeps its meaning, and a package without one is held
+  to OSI approval. Without licensee's npm toolchain, a package that installs this one gets no tar 7, the
+  source of the high advisories `npm audit` showed through licensee. A failure names each dependency, its version and
+  its license, and says how to approve or replace it.
+- bca3665: Breaking: `@maverickcer/internal-package-contract/logs` exports `createEvidenceLogHandler`, `createVerdictLogHandler`
+  and `createRepoContractLogs`, which are repo-contract's `onEvidenceSaveToRepoContractLogs`,
+  `onVerdictPrependRepoContractLogs` and `repoContractLogs`. The old names are not exported; MIGRATING.md lists the
+  renames. The constants and types keep their names.
+- bca3665: A contract run writes its report as SARIF 2.1.0 (`reports/contract/report.sarif`) and JUnit XML
+  (`reports/contract/junit.xml`), and `--format json|sarif|junit` prints one of them on stdout. Each failing or
+  degraded check is a SARIF result at level `error`, with a location where its rationale names `path:line`. JUnit has
+  one testcase per check, with `failure` for a failure and `skipped` for a skip. The package also ships a JSON Schema
+  2020-12 file for every file it reads under `.repo-contract/`, as `@maverickcer/internal-package-contract/schemas/<name>.schema.json`.
+  To use them: run `npx internal-package-contract --format sarif`, or point your editor's JSON settings at a schema.
+- bca3665: Each check, preset and config can be used on its own. `@maverickcer/internal-package-contract/checks/presets` exports
+  `selectPresetChecks(name, checks)` with four named presets: `minimal` (`Format`, `Lint`, `Typecheck`, `Tests`),
+  `library` (the whole standard), `app` (the standard without `ApiContract` and `PackedConsumer`) and `docs-only`
+  (the documentation checks). The README's "Three ways in" section shows the whole standard, a preset and one item,
+  and how to replace a check by its id.
+
+  Each `OPTIONAL_CHECKS` entry carries `turnedOnBy`, one line saying what turns the check on, repeated in the
+  README's "Optional checks" table. `getIsRealDay`, `computeRemediationDue` and `REMEDIATION_DAYS` live in `checks/remediation.ts`,
+  so `BuiltChunks` and `SecurityDevDeps` import that module, not `SecurityDeps`; `checks/security-deps` re-exports them.
+  `benchmark-record.yml` and `deploy-pages-typedoc.yml` give every input a description.
+
+  To move: nothing, unless you import `OPTIONAL_CHECKS` and build its entries by hand; add `turnedOnBy` to each.
+
+- bca3665: Breaking: `Naming` checks class properties that hold a function, written as an arrow or function, callable by type
+  (`mkdir = makeDirectory`), or declared with a function type. A handler a class defines is `handleX`; `onX` stays for
+  props. A class member that a type the class implements or extends declares now follows that declaration: it is judged
+  where the package declares it, and passes when a dependency or TypeScript's library declares it. A new
+  `platformMembers` setting, `{ owner, member, source, file? }`, exempts one member an outside shape fixes, name and
+  parameters, on one interface, type alias or class only; an entry that no member matches fails the check, named. An
+  object literal's member that can be called follows the type its place declares (a variable's type, `satisfies`, or a
+  call's declared parameter, a generic one through its constraint) the same way, and is judged by its own name when no
+  type declares it or the type does not resolve. Each string key a mapped type turns into a function member is judged
+  at the union that declares it, unless a dependency or TypeScript's library declares that union.
+- bca3665: Breaking: `Naming` also reads hand-written declaration files (`.d.ts`, `.d.mts`, `.d.cts`). A method, a
+  function-typed property, a `declare function` or a function-typed `declare const` that is declared only there is held
+  to the same rules as source, so a name that exists only in a declaration can newly fail. Generated declarations are
+  not read: `dist/`, the API report folders and the baselines under `.repo-contract/api-contract/`.
+- bca3665: Breaking: exported names follow the naming rules. Functions start with a verb (`expectationOf` is now
+  `getExpectation`), constants are in capitals, and a function that took more than three parameters takes one options
+  object. 238 exported names, members and options are renamed, with no aliases left behind. MIGRATING.md, "Exported
+  names follow the naming rules", lists every old name, its new name and the subpath it is imported from.
+- bca3665: Breaking: `ipc/no-network` and `ipc/no-weak-hash` follow a name to what it is, so a rename or a detour no longer hides
+  one.
+
+  `ipc/no-network` also reports: `globalThis["fetch"]`, `const { fetch: f } = globalThis`, a variable that holds the global
+  object, and a cast; `createRequire()`, `module.require()` and `process.getBuiltinModule()`; a module named by a constant
+  or a template; a module at an `http(s)://` address; `inspector`, `WebTransport`, `RTCPeerConnection` and `importScripts`;
+  and the HTTP and socket packages such as `axios`, `got` and `node-fetch`. A type, such as `typeof fetch`, is no use.
+
+  `ipc/no-weak-hash` also reports: `crypto.hash`, `createSign`, `createVerify`, `sign`, `verify`, `pbkdf2`, `hkdf`, Web
+  Crypto's key functions and `Bun.CryptoHasher`; a function renamed on import or taken out of the module; an algorithm in
+  a constant or a template; and packages that compute only such a hash, such as `md5`.
+
+- bca3665: Every standard check that calls another service has a time limit:
+
+  - `BranchProtection`: 5 minutes.
+  - `GithubActions`, `SecurityDeps` and `SecurityDevDeps`: 10 minutes.
+  - `CodeScanning` and `PackedConsumer`: 15 minutes.
+  - `DocsLinks` and `SecuritySocket`: 30 minutes.
+
+  A check stopped at its limit degrades as `environment:<Check>:timeout`. That is a warning locally and a failure under
+  `--strict`, the CI default, until `.repo-contract/exceptions/environment.json` records why it is acceptable there. The
+  message says what to check and how to raise the limit.
+
+  The `init`, `upgrade`, `audit-pins` and `env` commands stop a git or `gh` query after 2 minutes and an install step
+  after 15, and report it as not finished.
+
+  To move: nothing for a normal run. A repository whose run needs longer sets a larger `timeoutMs` with `createCheckWithEvidence`
+  (docs/customizing.md, "Customizing a check").
+
+- bca3665: The checks that call the network share one guard (`scripts/network-guard.mjs`): `SecuritySocket`, `CodeScanning`,
+  `BranchProtection` and `DocsLinks`. It holds each host to a rate (calls at once and the gap between starts), waits out
+  an HTTP 429 or a spent GitHub quota (`Retry-After`, then `x-ratelimit-reset`, then a doubling backoff) and retries, and
+  stops a request that outlasts its time limit with an error that names the host and the next step. A call that has to
+  wait runs later; it is never skipped. Socket scores, code-scanning pages and checked links are kept for the UTC day in
+  `node_modules/.cache/internal-package-contract/` (directory 0700, files 0600, written to a temp file and renamed), so
+  parallel runs on one day share one request; a failed request is never kept, and CI never reads or writes the cache.
+  `IPC_NETWORK_CACHE=off` turns it off.
+
+  `SecurityDeps`, `SecurityDevDeps`, `SecuritySocket`, `CodeScanning` and `AmbientCapabilities` print a CWE id after the
+  subject and severity of a finding that maps to one: `CWE-1395` for an `npm audit` advisory, `CWE-1357` for a Socket
+  alert or a forbidden dependency, and the ids in a code-scanning rule's `external/cwe/cwe-<n>` tags. A finding with no
+  well-known class carries none.
+
+  To move: nothing. A tool that reads a finding line as text sees `(CWE-<n>)`, after a space, following the severity.
+
+- bca3665: Breaking: `EngineMatrix` reads the exact minimum from `engines.node` with semver, so `>=22.12.0` needs Node.js 22.12.0,
+  not any 22. A workflow tests the floor when a `node-version:` is exactly that version, or when it has the template's
+  `node-floor` job. A line such as `22.x`, which sets up the newest 22, no longer counts. A range with no lower bound
+  (`*`, `<24`) fails as unreadable.
+
+  The new `internal-package-contract node-floor --output <file>` command prepares that job. It reads the exact minimum,
+  packs the package into a fresh consumer under the OS temp folder, and refuses one with a `node_modules` in a folder
+  above it. It adds each `nodeFloor.consumerDependencies` entry at its package-lock.json version and writes `exports.mjs`.
+  That module loads every export but those `nodeFloor.skipExports` names, and fails when a dual entry's import and
+  require sides export different names. The command fails when `scripts/smoke-floor.mjs` is missing and prints the
+  smoke call. The template's `node-floor` job builds and packs on 24, then installs and runs on exactly the floor. New
+  packages get a starter `scripts/smoke-floor.mjs`.
+
+- bca3665: The CI matrix follows the Node.js release schedule. Every line in Active LTS or Maintenance blocks a merge: 22, 24
+  and 26 on 2026-12-23. The advisory `verify-current` job previews the Current line when there is one. The
+  scaffolded `contract.yml` gains a `node-26` job in `required.needs`, and this repository's own CI runs its suite on
+  26 as well.
+
+  `runtime/ci-jobs.ts` records the schedule with the day it was read and the hash of the source. `listNodeLines()`
+  sorts the lines for a day. `auditNodeLines()` names each supported line, from `engines.node` up, that no gate job
+  runs. The managed `ci-jobs-test` runs it against `ci.yml`. To adopt, add `26.x` to the test matrix, or set
+  `"ciJobs": { "nodeLines": false }` for a package that does not run on Node.js.
+
+- bca3665: The package installs from npm: `npx @maverickcer/internal-package-contract init`, and `@maverickcer/internal-package-contract@^<version>` as
+  the devDependency `init` writes. A GitHub tag dependency works as before.
+
+  For an install from npm, `init`, `sync` and `upgrade` pin each workflow that calls a reusable workflow of this
+  repository to the commit of the release's tag. They read it with `git ls-remote`, so git must reach github.com.
+  `PinConsistency` checks such a package offline: every pin is the same full commit, with the comment
+  `v<installed version>`.
+
+  To move a package pinned to a tag: run `npm install --save-dev @maverickcer/internal-package-contract@^<version>`, then
+  `npx internal-package-contract upgrade v<version>`.
+
+- bca3665: This package publishes to npm as `@maverickcer/internal-package-contract`, with provenance, once the owner turns it on by setting the `NPM_PUBLISH` repository variable after registering the trusted publisher.
+- bca3665: New blocking rules. Each failure names what to change.
+
+  - `Prose` also fails on `no longer`, `now`, `still` and `before this` in Markdown documents, and on `certified`,
+    `compliant`, `guarantees` and `verified by a third party` in any prose outside a negation or quotes. To move: write
+    what is true of the package; write what it checks or follows instead of a claim of standing.
+  - `TypeDocConfig` fails when `GUIDE.md`, `SECURITY.md`, `PRIVACY.md`, `docs/*.md` or `docs/migrations/*.md` exists and no
+    effective `projectDocuments` glob covers it, and when a project document links by a relative path to a file that is
+    not one. To move: add `"projectDocuments": ["{GUIDE,SECURITY,PRIVACY}.md", "docs/{*,migrations/*}.md"]` to
+    `typedoc.json` (the scaffolded file has it). A project document is published at
+    `<site>/api/documents/<file name without extension>.html`.
+  - `DocComments` also fails on a `@see` that names a repository-relative path, on a constant or class with no fenced
+    `@example`, on an interface member with no summary, on an optional property of an options type with no
+    `@defaultValue` (now also `*Settings`, `*Init`, `*Params` and a parameter named like an option bag), and, once
+    `docs/` is built, on an `https` `@see` or `resources` link under the site URL that names no generated page.
+  - `ReadmeStructure` and `LandingPage` fail on a first sentence over 25 words in the npm `description`, the README
+    bold lead, the site `description` and `hero.heading`.
+  - ESLint baseline: `ipc/no-weak-hash` fails on `createHash` or `createHmac` with MD5 or SHA-1 and on `subtle.digest`
+    with SHA-1, in every file.
+  - `createStandardChecks(env)`, `createMutationCheck(env)` and `createSecuritySocketCheck(env)` take the environment as a parameter, and the checks
+    read no `process.env` themselves; `contract.ts`, the config the bin runs, passes it. The parameter is required, so
+    a call without it is a type error rather than a run that silently loses its CI settings. To move: call
+    `createStandardChecks(process.env)`.
+  - The reusable release workflow refuses to publish 1.0.0 or later unless the caller passes
+    `owner-approves-major-1: true`. The step that verifies what npm serves is named `Verify what npm serves`.
+
+- bca3665: `Packaging` fails when the tarball would publish `TODO.md` or `BACKLOG.md` at any depth, and names each file with
+  the fix: list only what ships in package.json `files`, or add the file to `.npmignore`.
+- bca3665: `ReadmeStructure` allows a README of up to 400 lines, up from 220. The limit is still a ceiling; the section order
+  and the badges are checked as before.
+- bca3665: `internal-package-contract release-files` writes every file that carries the version after `changeset version`:
+  `update-baseline`, then `generate`, then `skill` and `site` when the package has their JSON, stopping at the first
+  that fails. The template's `version` script runs it. In a release run, a package with `docs/skill.json` fails until
+  `AgentSkill` is on.
+- bca3665: The reusable release workflow writes a CycloneDX 1.6 JSON SBOM and signs a build-provenance attestation. The `build`
+  job runs Syft with `cyclonedx-json@1.6` on the unpacked tarball and the lockfile, and fails unless the file says
+  `CycloneDX` and `1.6`. The `publish` job attaches `sbom.cdx.json` to the GitHub Release. It also runs
+  `actions/attest-build-provenance` on the tarball, which stores a Sigstore-signed provenance attestation in the
+  repository. Check a downloaded tarball with `gh attestation verify <package>.tgz --repo <owner>/<repo>`.
+
+  To move: the caller `release.yml` needs `attestations: write` next to `id-token: write`. `init` writes it; in an
+  existing package, add it to the `release` job's `permissions` or the run does not start. `ManagedFiles` shows the
+  difference.
+
+- bca3665: `report` now says what the last contract run found about the public API and the command-line surface, how benchmark medians and bundle sizes moved against the base, and which managed files the change touches. `report --comment --pr <number>` posts it as one pull request comment and updates that comment in place; `--dry-run` prints the request and sends nothing.
+- bca3665: `CODE_REVIEW.md` has a generated `review-checklist` region: the sixteen review questions, each with the checks that answer it. `generate` writes it, and `GeneratedRegions` fails when it is stale. To move: add `<!-- ipc:begin review-checklist -->` and `<!-- ipc:end review-checklist -->` to your `CODE_REVIEW.md`, then run `internal-package-contract generate`.
+- bca3665: `init --github --dry-run` reads the repository's rulesets and prints the request it would send, and sends nothing. `BranchProtection` now also fails a repository with no `CODEOWNERS` file in the root, `.github/` or `docs/`. To move: run `internal-package-contract init`, which scaffolds the file, or add one by hand.
+- bca3665: Breaking: three functions in managed copies take one options object instead of four arguments:
+  `auditNodeLines({ workflow, manifest, options, on })` in `test/_ipc/ci-jobs.ts`, and
+  `loadTsconfigPaths({ product, root, tsconfig, fs })` and
+  `resolveAliasImport({ specifier, importingFile, resolution, cache })` in `src/_ipc/resolve-tsconfig-paths.ts`.
+  `loadTsconfigPaths`'s `tsconfigOption` argument is now the `tsconfig` key. There is no overload: a call that still
+  passes the arguments in order throws a `TypeError` that gives the new call form. MIGRATING.md lists each function
+  with its keys.
+- bca3665: The npm name is `@maverickcer/internal-package-contract`. The `internal-package-contract` command and the
+  `"internal-package-contract"` settings key in package.json keep their names.
+
+  To migrate, run `npx -p @maverickcer/internal-package-contract@0.22.0 internal-package-contract upgrade v0.22.0`. It renames the devDependency, the import specifiers
+  (`"@maverickcer/internal-package-contract/eslint"` and the like) and the `node_modules/` paths in the files git
+  tracks, and leaves the settings key alone. While a package keeps the old name, `PinConsistency` fails with that
+  command, and `sync --apply` stops before writing files that import the new name. MIGRATING.md lists each step.
+
+- bca3665: Breaking: `SecuritySecrets` scans more, and a package's own config can no longer make it scan less.
+
+  - A committed file that `.gitignore` also names, such as a `.env` added with `git add -f`, is scanned. secretlint skipped
+    it and the check passed.
+  - The files `npm publish` would send are scanned, `dist/` among them.
+  - Token formats the preset does not know are found: Azure, DigitalOcean, Discord, Google, PyPI, Resend, Square, Stripe
+    webhooks, Supabase, Telegram, Twilio and others, and a private key as short as an Ed25519 one.
+  - A package's own config adds to the bundled rules. One that leaves out the preset or turns a rule off fails; list the
+    exact value to allow in the rule's `allows` option.
+  - The check creates `reports/` itself, so it passes on a fresh clone.
+  - `commit-stage` scans with the same rules.
+
+  `config/secretlintignore` is gone: only lockfiles are left out.
+
+- bca3665: `SecurityDeps` enforces dependency remediation time frames. An exception record names the day its advisory was
+  `published` (`YYYY-MM-DD`). The check accepts the finding only until that day plus the frame of its severity: 14 days
+  for `high` and `unknown`, 30 for `moderate`, 90 for `low` and `info`. After that the contract fails until the
+  component is updated, replaced or removed. A `published` day after today fails too, since it would stretch the frame.
+  No record can accept a critical advisory. `createSecurityDepsCheck({ remediationDays })` takes a repo's own frames.
+
+  `upgrade` adds `.github/workflows/dependency-advisories.yml`, which runs `SecurityDeps` every day. So a frame that
+  ends between pull requests fails that day's run.
+
+  The template SECURITY.md lists the frames, and targets for libraries with no advisory: reviewed at least every 90
+  days, with a major update taken or declined in writing within 180 days. No check enforces those targets. A test holds
+  the table to `REMEDIATION_DAYS`, so a changed default fails until the text follows.
+
+  To move:
+
+  - Add `"published": "YYYY-MM-DD"`, the advisory's publication day from its advisory page, to each record in
+    `.repo-contract/exceptions/security-deps.json`. A record without it fails as incomplete.
+  - A record whose advisory is older than its frame fails at once: update, replace or remove the component.
+  - Run `upgrade` to add the daily workflow, and copy the template's time-frame section into your SECURITY.md.
+
+- bca3665: `SecurityDevDeps` never warns. A critical development-only advisory fails at once. Every other one passes while it
+  is inside the remediation time frame SECURITY.md gives its severity (high 14 days, moderate 30, low and info 90),
+  counted from the day the check first saw an advisory on that package, and fails after. A wider range or a changed
+  severity on the same package keeps that day. Each is listed with its due day. The check keeps those days in
+  `.repo-contract/dev-advisories.json`, adding a new package with today and dropping a resolved one. It refuses a day
+  in that file that is not a real date or is after today, saying how to fix it.
+
+  To move: commit `.repo-contract/dev-advisories.json` when a run writes it, so CI counts from the same day.
+
+- bca3665: New standard check, `SiblingRanges`: every range a package declares on a sibling package (by default every
+  `@maverickcer/` package, `repo-contract`, `data-cap` and `internal-package-contract`) must admit that sibling's
+  latest published version. A stale range fails with the range to write. When the registry does not answer, the result
+  is "not verified", a new result class: the summary line counts it as "N not verified", `report.json` gives it the
+  class `unverified`, and it does not fail the run. In a release run (`IPC_RELEASE=1`, which the shared release workflow
+  sets) the same answer fails. Replace the check to change the siblings or the registry:
+  `checks.SiblingRanges = createSiblingRangesCheck(env, { siblings: ["@acme/*"] })`.
+- bca3665: Landing page and API site.
+
+  - `site`: the install block shows a plain registry `npm install` line and its `pnpm add` form as install tabs (the WAI-ARIA Authoring Practices tabs pattern: arrow keys, Home and End,
+    roving tabindex, `aria-selected`, `aria-controls`). Every command is visible without script. Other first commands
+    render as before.
+  - `site`: the landing page carries a schema.org `SoftwareSourceCode` JSON-LD data block built from `docs/site.json`
+    and `package.json`. `docs/site.json` accepts an optional `programmingLanguage`. The page's Content-Security-Policy
+    is unchanged.
+  - `site`: `siteUrl` must end in a slash, and a missing `siteUrl`, `repoUrl`, `title` or `description` says what to set.
+    To move: run `npx internal-package-contract site` and commit the regenerated `docs/`.
+  - TypeDoc: the new `@maverickcer/internal-package-contract/config/typedoc-a11y-landmarks` plugin gives every API page a `main`
+    landmark, skip links, heading levels that do not skip and a banner naming the package version. It is in the bundled
+    `plugin` list, and the bundled configuration sets `includeVersion`. `TypeDocConfig` fails a `plugin` list that
+    leaves it out. To move: add `@maverickcer/internal-package-contract/config/typedoc-a11y-landmarks` to your own `plugin` list and
+    set `"includeVersion": true`.
+
+- bca3665: `tool size` measures each budgeted entry as an app's bundler ships it: bundled with every chunk it imports, every
+  export kept, tree-shaken, unminified, other packages left out. Each line says how many built files went into the
+  measure, and `--json` records it as `files`. A built file the bundler cannot read fails the check and is named. An
+  empty budget list fails, and so does an entry that is not `{ label, file, maxGzipBytes }` with non-empty strings and a
+  whole number of bytes above 0. The tool bundles with `esbuild`, a dependency of this package.
+
+  To move: run `size` after the bump. With code splitting an entry file holds little more than imports, so a budget set
+  from it undercounted. Set each budget from the new figure, with the reason in a comment in `ci/size-budgets.mjs`.
+
+- bca3665: `docs/skill.json` takes an optional `next`: up to five `{ "skill", "when" }` entries, each a skill's folder name and
+  when to load it after this one. `skill` lists them in a "Next" section after "Verify".
+- bca3665: Breaking: a new standard check, `SourceRules`, runs the rules for a library's source over `src/`, whatever the package's
+  own ESLint config says. A config that left out the `./eslint` baseline or the `./eslint-typed` block passed `Lint` with
+  nothing said. The rules: no network connection, no MD5 or SHA-1, no documentation import, no dropped or misused promise,
+  and no plain mistake such as a `switch` that misses a case. An `eslint-disable` comment with its reason excuses a finding.
+
+  The `./eslint` baseline adds ESLint's rules for plain mistakes in `src/`, covers `.tsx` and `.jsx` there, and refuses a
+  comment that sets a rule (`eslint <rule>: off`). `./eslint-typed` adds `return-await`, `switch-exhaustiveness-check`,
+  `require-array-sort-compare`, `no-for-in-array` and `no-array-delete`.
+
+- bca3665: The package that `init` scaffolds names its placeholder export `getPackageName()`, not `packageName()`. It follows
+  the naming rules that the contract applies to the package, which start function names with a verb. A package that
+  was scaffolded earlier keeps its own source: nothing in it is managed.
+- bca3665: `Tests` fails on a test left with `.only`. Vitest allows one outside CI, so a local run could pass on a single test.
+- bca3665: Breaking: the bundled TypeDoc configuration and the Markdown report set `excludeInternal: true`, so the API site and
+  report leave out exports tagged `@internal`, as a build with `stripInternal` leaves them out of the types.
+  `TypeDocConfig` fails when the effective `excludeInternal` is false or unset, when a `modifierTags` list leaves out
+  `@internal`, when a package.json script passes `--excludeInternal false`, and when a page of the committed
+  `docs/api-report/` carries TypeDoc's `Internal` flag. Each message names the file or script. A report folder or page
+  that cannot be read fails rather than passing.
+- bca3665: The Markdown API report keeps the package's TypeDoc plugins. TypeDoc replaces a `plugin` list rather than adding to
+  it, so `./config/typedoc-markdown` dropped every plugin `typedoc.json` loaded, and the managed
+  `typedoc.markdown.json` failed IPC's own `TypeDocConfig`. The export is `config/typedoc-markdown.mjs`: it reads the
+  plugins `typedoc.json` loads, resolving a relative one as TypeDoc does, and adds `typedoc-plugin-markdown` last.
+  TypeDoc must run from the package's root, where `typedoc.json` is; otherwise it stops and says so. Run
+  `npm run docs:api:report` once and commit `docs/api-report/`.
+- bca3665: A new TypeDoc plugin, `./config/typedoc-minimatch`, lets TypeDoc 0.28 run with minimatch 11. TypeDoc installs minimatch
+  10.2.6, which has two moderate advisories no 10.x release fixes (GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249). The
+  bundled `./config/typedoc` lists the plugin. To clear the advisories, add `"typedoc": { "minimatch": "^11.0.25" }` to the
+  `overrides` of your `package.json`. If your `typedoc.json` has a `plugin` list of its own, add the plugin to it first.
+- bca3665: `TypeDocConfig` asks a `projectDocuments` glob only for guides git tracks or would track, never a `TODO.md` or
+  `BACKLOG.md`, and fails when a glob covers a file git ignores or a local TODO or BACKLOG file, since TypeDoc would
+  publish it. The Markdown API report leaves out the project documents.
+- bca3665: `UpdateFrames` also judges the GitHub Actions the workflows pin. It reads each `uses: owner/repo@<commit> # vX.Y.Z` line, asks GitHub (through `gh`) when that action's releases came out, and fails a pin that is 90 days behind a patch or minor, or 180 days behind a major. Decline a major by `owner/repo` in `.repo-contract/declined-updates.json`. An action with no release comment, or no releases, is named and not judged.
+- bca3665: A new optional check, `UpdateFrames`, fails when a dependency the package ships is behind an update for longer than
+  its time frame: 90 days for a patch or minor of the installed major, and 180 days for a new major unless it is
+  declined with a reason in `.repo-contract/declined-updates.json`. It asks the npm registry when each release came
+  out, and degrades as `UpdateFrames:lookup` when it cannot. An alias is looked up under the name it is published
+  as. A dependency installed from git, a file or another registry has no release dates there, so the result names it
+  and does not judge it. A package turns it on with
+  `internal-package-contract add check UpdateFrames`.
+
+  Nothing to move: it is off until a package names it.
+
+- bca3665: `internal-package-contract verify-release` downloads the version the npm registry serves and compares each file with the same file at the release tag. It exits 1 and names a file that differs or that the tag lacks outside a built folder (`dist/` unless `--built <folder>` says otherwise), and 2 when the registry or the tag cannot be read.
+- bca3665: The scaffolded `contract.yml` has a `windows` job that runs `npm run contract` on `windows-latest` without `Mutation`, `Accessibility` and `SecuritySocket`, and the `required` job waits for it. To move: copy the `windows` job and add it to `required.needs` in your `.github/workflows/contract.yml`.
+- bca3665: Monorepo support. `--workspaces` runs the repository checks (`REPOSITORY_CHECKS`) once at the root and the contract in
+  every workspace package, each in its own folder, and writes one merged report, `reports/contract/workspaces.json`.
+  `--workspace <name>` runs one package, by name or folder. Workspaces are read from `package.json` `workspaces` (npm,
+  yarn, bun) or `pnpm-workspace.yaml`. With `--scope affected`, a changed file selects its package and the packages that
+  depend on it. `init` at a workspace root lists the packages and says to run it in each one; `init --root` brings the
+  root itself under the standard.
+
+  To use it, run `npx internal-package-contract --workspaces` at the root. A bare run is unchanged.
+
+- bca3665: `Prose`, `DocumentedImports`, `Suppressions`, `Architecture` and `Duplication` fail when their scan read 0 files or
+  modules, and say how to give them something to read.
+
+### Patch Changes
+
+- Every file the commands write is written on Windows even while another process has it open, such as a second run, a
+  virus scanner or an editor. The write is tried again for about five seconds; before, it failed at once with `EPERM`.
+- The MongoDB step of the synced `contract.yml` starts its container reliably. The readiness probe kept files in the
+  image's data folder while the image's start script was changing that folder's owner, and a file that vanished in
+  between stopped the container ("MongoDB did not become a writable replica set primary within 120 seconds"). The
+  container's `HOME` is `/tmp`, outside that folder. To move: run `npx internal-package-contract sync`.
+- bca3665: `Accessibility` downloads the Chrome for Testing build puppeteer-core pins when no Chrome or Chromium is on the
+  machine, checks it against the SHA-256 this package recorded (and its code signature on macOS), and keeps it in
+  `node_modules/.cache/internal-package-contract/chrome`. `IPC_CHROME_FETCH=0` turns the download off.
+- bca3665: `Accessibility`: when TypeDoc's search box has no label, the failure says the bundled plugin probably did not run. A
+  `plugin` list in a package's `typedoc.json` replaces the bundled one. To move: run
+  `npm run contract -- --checks TypeDocConfig` to see which list drops the plugin, then add
+  `@maverickcer/internal-package-contract/config/typedoc-a11y-search-label` to it.
+- bca3665: The lockfile moves `domutils` to 4.1.2 (under `linkinator`), past GHSA-42h4-gpjh-8xhf and five related
+  denial-of-service advisories. It stays inside the range its parent asks for.
+- bca3665: `tool api-report` exits 1 with a line naming the cause when typedoc is missing, cannot start or exits non-zero, in
+  place of an unhandled error. It runs the package's own typedoc with Node, without `npx`.
+- bca3665: `ApiContract` and `update-baseline` accept two `apiTargets` subpaths that name one entry point: each counts as
+  guarded. Before, only the last one did, and the other was reported as an export no entry point documents.
+- bca3665: `Architecture` lets test code import test code: a file under a `test`, `tests`, `__tests__` or `__mocks__` folder may
+  import another one. Source outside those folders may not import test code. An import with a query
+  (`./x.js?second-copy`, a second instance for a test runner) resolves like the same import without it. Nothing to move.
+- bca3665: ASVS map: row 3.4.3 says the generated pages are published to GitHub Pages, which sends no custom response headers, so
+  the Content-Security-Policy stays in the meta tag. Row 15.2.5 records that this repository's CI runs `Mutation` in its
+  own job with no secret and read-only permissions, and that its release proof requires that job to have passed.
+- bca3665: The ASVS map's Level 1 gate now fails when a Level 1 requirement has no row in the map. Before, only a row that was
+  there and open kept the Level 1 line out of the README.
+- bca3665: A generated or managed file keeps its exact permissions when it is written again. Before, the process umask could take bits away, such as group write on a hook.
+- bca3665: The benchmark checks read the suite a new package is scaffolded with. `init` writes it at `benchmarks/suite.mjs`, but
+  `BenchmarkCoverage`, `BenchmarkComplexity` and the change report looked only in folders under `benchmarks/`, so they
+  passed without reading it, and a local `npm run benchmark` wrote its results to `.benchmark-local/benchmarks/` in
+  the folder above the package. They now read that suite, named `.` in their messages. A local run writes to
+  `.benchmark-local/` at the package root, and the template's `.gitignore` lists `.benchmark-local/`. In
+  `WRITING-BENCHMARKS.md`, the `npm run benchmark` line says where results go instead of naming `performance-*` folders.
+  `sync-benchmark-guides` updates a package's copy.
+- bca3665: `BenchmarkCoverage` judges each suite from its own `suite.mjs` declaration. A suite's options count as accounted for as
+  soon as it declares them, before its results are measured again. A package whose first figures CI has not made yet
+  gets real findings.
+
+  Committed results are read only when the suite cannot be loaded; a suite with neither is reported with its error. A
+  suite that imports its package by name loads the working tree's build, never an older copy in the root's
+  `node_modules`.
+
+  Loading a suite stops after 30 seconds and is reported as a finding, so a suite that never settles cannot hang the
+  contract. Output a suite or its package prints while it loads is kept apart from the reading. Nothing to move.
+
+- ab0f846: `BenchmarkCoverage` judges the API the branch ships. Each target is read from the `current.*` files `ApiContract`
+  writes, else from its `baseline.*`, so a benchmark for a function added on a branch counts on that branch.
+  `BenchmarkCoverage` runs after `ApiContract`. Nested targets such as `adapters/express/` are read too. Each function's
+  parameter types resolve in its own target, so two targets that each declare an `Options` stay apart.
+
+  `ApiContract` removes every target's `current.*` files before it extracts any, and again for a target whose
+  extraction fails. So no target is read from an old or partial API. Nothing to move.
+
+- bca3665: The benchmark guides a package carries start with the managed marker, as the other managed documents do, so a
+  package's own tests can tell they are copies. `BenchmarkGuides` and `sync` want the same text. Run
+  `npx internal-package-contract sync-benchmark-guides` once and commit both guides. The writing guide's "Good"
+  example is two shorter sentences, and the `no-node-fs` examples cite no decision record by number, which in a
+  package would point at its own records. IPC's own contract runs `BenchmarkGuides`, `EngineMatrix` and
+  `BundledDependencies`.
+- bca3665: - The `internal-package-contract` executable and `npm run contract` end any error no command handled with exit
+  code 1. The executable prints the error and where to report it, and no later step can set a passing exit code. A
+  usage mistake is told in one line, with no stack.
+  - `Accessibility` scans every page on its list, 4 at a time, so it runs at most 4 Chromes at once and leaves no
+    page out.
+  - The `badges` command names an entry label that `size-summary.json` does not hold, and lists the labels it does.
+    It reports an entry with no `gzipBytes` number with the command to run.
+  - A check whose tool printed something other than the JSON it reads, or stopped with an error, says to fix what the
+    tool printed and run the check again.
+  - `SecuritySocket` refuses a `package.json` name or version that is not an npm name and semantic version before it
+    starts `npm` or `socket`.
+
+  Nothing to move.
+
+- bca3665: Five commands that crashed or wrote a wrong value on unusual input refuse it or read it correctly:
+
+  - `add export` stopped with a TypeError when a comment sat between a configuration key and its list, such as
+    `"entry": /* the entries */ ["a"]` in `knip.json`. It reports the list it cannot find and says to move the
+    comment.
+  - The mutation badge script stopped with a TypeError when `--report` or `--out` was the last argument. It exits 2,
+    saying the flag needs a path.
+  - The benchmark page and summary renderers stopped with a stack trace, or read `undefined`, when a flag that takes a
+    value was the last argument. They exit 1, naming the flag.
+  - The changeset generator returned `Minor` or `MAJOR` from a `Changeset: Minor` trailer, which no changeset accepts.
+    It returns the bump in lowercase.
+
+- bca3665: `compiler-isolation` counts a bundled compiler package where client code could load it, not wherever its name
+  appears. A name in data, such as `name: "@typescript/typescript6"` in a list of bundled dependencies, passes. An
+  import or require specifier, a dynamic import, or a quoted call argument such as `tryLoad(load, "@typescript/typescript6")`
+  fails. So does the name anywhere in a client closure that also loads a module by a computed name. `node:module` still
+  fails wherever it appears. The `./build` entry must load the compiler, not just name it, for the check to count as
+  proven.
+- bca3665: `Crap` names how many `.mjs`, `.cjs`, `.mts` and `.cts` files its scan paths hold, because crap4ts reads only `.ts`,
+  `.tsx`, `.js` and `.jsx` and gives those files no CRAP score. Coverage and Mutation judge them. Nothing passes or
+  fails differently.
+- bca3665: `listDeclaredNames` (security kit) reads source in dot-named folders under the source directory, such as
+  `.generated/`. Before, it skipped every folder whose name starts with a dot, so names declared there were missing
+  from what `detectInheritedReads` checks. It now skips exactly the folders the naming scan skips: `node_modules`,
+  `fixtures`, `dist`, `.git` and Stryker's sandbox copies.
+- bca3665: SECURITY.md lists the advisories a consumer's `npm audit` shows through IPC's development tools, under
+  "Advisories in development tools". There are five, all moderate or low: glob, minimatch, qs, semver and katex. Each
+  row says what the tool does with the affected code, whether the flaw can be reached through IPC, and the release that
+  fixes it. None is in code IPC ships. npm applies `overrides` only in the root project, so IPC's own overrides do not
+  reach a consumer. To clear these advisories, add the overrides SECURITY.md lists, each scoped to the tool its copy
+  comes through.
+- bca3665: `SecurityDevDeps` reads an optional `reviewed` record on an entry of `.repo-contract/dev-advisories.json`: the
+  advisory ids and copies npm audit reported, the reason the advisory stays and what sends it back for review. The
+  check keeps the record when it rewrites the file, lists the reason, and fails when npm audit reports an advisory or a
+  copy the record does not name. A review never extends the frame.
+- bca3665: The README is a short landing page. The long sections moved to one page each under `docs/`: costs, adoption, the check reference, exceptions, security, customizing, CI, release, benchmarks, mutation testing, generated regions, the landing page, legal considerations, optional checks, agent skills, shared files, the README layout and maintaining the standard. The text of each section is unchanged; only its place moved, so a link to a README anchor such as `#running-a-subset` leads to the page named in the README's Documentation list. `docs/quick-start.md` is one page from install to a first run. Every check has a generated page, `docs/checks/<Check>.md`, written from the doc comment at the top of its file in `checks/`, and `docs/checks.md` indexes them. `npm run docs:checks` writes the pages and `npm run docs:checks:check` compares them. A test fails when a page is stale, a check has no page, or a page has no inbound link. Consumers need no change.
+- bca3665: `Duplication` measures the code that ships. Markdown, tests and stories kept beside the code under `src/` (`*.md`,
+  `*.test.*`, `*.spec.*`, `*.stories.*`, `__tests__/`, `__mocks__/`) are left out of jscpd's count.
+- bca3665: Every script decides whether it was started as a program by comparing real paths (`scripts/entry-point.mjs`), so
+  through a symlinked install (an npm workspace, `npm link`, a `file:` dependency, pnpm) it runs instead of doing
+  nothing and exiting 0. A test fails on any script that compares the started path with its own as written.
+- bca3665: The generated `entry-points` table's tier column reads `Tier (0.x: a break ships as a minor, with a changeset)` while
+  the package's version is `0.x`, so "Stable" reads no stronger than VERSIONING.md. From `1.0.0` it reads `Tier`. To
+  move: a 0.x package's region is stale once, so run `internal-package-contract generate`.
+- bca3665: The package lists a funding link (`funding` in package.json and `.github/FUNDING.yml`), shown as "Support this project".
+- bca3665: `generate` writes the same bytes on every machine for the same inputs. A region takes the line ending its document
+  already has (LF unless the document's first line break is CRLF), and a whole generated file is always LF, whatever
+  `endOfLine` the package's Prettier settings name. A checkout with CRLF line endings no longer makes
+  `GeneratedRegions` report a region as stale.
+- bca3665: The generated landing page and one-page brief set a Content-Security-Policy and a `no-referrer` referrer policy in
+  `<meta>` tags. The landing page's policy allows its own files and its inline theme script, by hash. The brief runs no
+  script. The benchmark history page sets the same two policies, allowing its own inline style by hash. It links a commit or
+  pull request only under an `https` repository URL, with each part encoded, links its readme only at an `https` or
+  relative URL, and escapes `'` in the text it writes.
+
+  Nothing to move: run `npm run docs` to regenerate the pages.
+
+- bca3665: `docs/goals.md` lists each goal of the standard with how it is measured, its baseline and its date, and `docs/compared.md` sets the standard beside the tools people use instead, each row with the page it was read from. A weekly workflow, `metrics.yml`, appends the measurable figures (check counts, exceptions in force, first-try CI rate, release downloads) to `benchmarks/history/metrics.jsonl`. The package keywords now include `release-checks`, `typescript-package-template`, `ci-standard` and `api-baseline`. Consumers need no change.
+- bca3665: `internal-package-contract init --help` no longer lists `--force`, and the README, the adoption guide and the quick
+  start no longer say `--force` overwrites files. `init` never accepted the flag: it stopped with "unknown argument:
+  --force". `init` overwrites nothing but a shared document, and that only with `--docs`. A test runs `init` with every
+  option its help lists and fails on any it rejects.
+- bca3665: `init` in an existing package goes on to `doctor` when `generate` needs something `package.json` does not say yet, such
+  as the author's name or the `ecosystem` summary. `doctor` lists what to add. Before, `init` stopped there with exit 1.
+
+  Nothing to move.
+
+- bca3665: `init` in an existing package adds `scripts`, `devDependencies` or `overrides` to `package.json` only when it has
+  something to put there, so a package that needs no override gets no empty `"overrides": {}`.
+- bca3665: Known dependency advisories in this release:
+
+  - This repository's own tree: none of the alerts GitHub has open for it (read on 2026-12-30).
+  - What a package gets when it installs this release with the TypeDoc peers: 16 findings at 10 locked entries, measured on
+    2026-12-26 with the OSV peer-floors check: minimatch 10.2.6 under Stryker, glob and TypeDoc (6); qs 6.15.1 (4); semver
+    7.7.4 under API Extractor and `@rushstack/node-core-library` (2); minimatch 9.0.9 under `@ts-morph/common` (2); katex
+    0.16.47 (1); glob 13.0.7 through linkinator (1). GHSA-ph72-6qx5-m2gq, published on 2026-12-30,
+    adds one on that glob copy. npm reads overrides only from the installing package, so this
+    repository's own do not reach a consumer. SECURITY.md, "Advisories in development tools", gives the overrides that
+    clear them.
+
+- bca3665: The files a package carries from this one cite no decision record by number or file name, so a package's own
+  decision-record citation test passes on them. `runtime/no-node-fs.ts` names repo-contract's decision on process
+  spawning by its title and links repo-contract's decisions folder. Run `sync` to take the new copy.
+- bca3665: The MongoDB step of the synced `contract.yml` passes shellcheck: its wait loop no longer keeps an unused `attempt`
+  variable (SC2034), and it reads `mongosh`'s answer from a here-string instead of a pipe, so `grep -q` stopping early
+  cannot fail the check under `pipefail` (SC2337). A package's `GithubActions` check passes on the synced file again.
+  To move: run `npx internal-package-contract sync`.
+- bca3665: The Markdown API report (`typedoc --options typedoc.markdown.json`) builds with the bundled chain. It leaves out the
+  plugins that work on TypeDoc's HTML pages, `typedoc-a11y-landmarks` and `typedoc-a11y-search-label`: the landmarks
+  plugin stopped the report on its first page ("cannot find the content and navigation containers of TypeDoc's default
+  layout"). It keeps `typedoc-legal-notice`, which works on the comments, and every plugin of the package's own.
+  `TypeDocConfig` does not ask the Markdown report's configuration for the two HTML-only plugins.
+
+  Nothing to move: a `typedoc.markdown.json` equal to the template's builds as it is.
+
+- bca3665: The `markdownlint-cli2` dependency range is now `^0.24.2`. Its 0.24.0 release pins markdownlint 0.42.0, which pins
+  `re2js` 2.8.6, inside GHSA-gg6h-894w-4m9c (high, `re2js` >= 2.2.0, < 2.8.7).
+- bca3665: The published package holds MIGRATING.md, so the steps that `upgrade` and the release notes point to can be read in
+  `node_modules/@maverickcer/internal-package-contract/MIGRATING.md`.
+- bca3665: `Naming` no longer reads built Storybook output, `storybook-static/` (Storybook's default output folder) and
+  `docs/storybook/`, which held thousands of generated names no one can rename. The list of generated folders is fixed
+  in IPC and cannot be extended from a package, so it cannot be used to hide source.
+- bca3665: The managed `src/_ipc/no-node-fs.ts` passes typescript-eslint's strictTypeChecked lint: it reads the rule's options as
+  possibly absent.
+- bca3665: The managed `no-node-fs` rule (`runtime/no-node-fs.ts`) is a plain rule object that imports only types from
+  `@typescript-eslint/utils`, so a package's copy loads without that package installed. Its options, messages and
+  documentation URL are unchanged. `sync` brings the new copy into each package.
+- bca3665: `Packaging` runs `publint run` on the tarball that `npm pack --ignore-scripts` makes, after `Tests`, as
+  `TypeResolution` does. It lints the file list and manifest a consumer installs, and the `prepare` script does not
+  run while other checks read `dist/`.
+- bca3665: Hostile text no longer slows the security kit or the landmarks plugin. Seven patterns took time that grew with the square
+  of the text: trailing slashes in an origin, trailing dots and spaces in a file name, unclosed tags in model output, and
+  unclosed headings in a page. Each now reads the text once, with the same result.
+- bca3665: `dependency-pin-sync.yml` with `add-changeset: true` writes its changeset for a scoped dependency too. Before, the slash
+  in the name pointed the file at a folder that does not exist, and the step failed.
+
+  Nothing to move.
+
+- bca3665: The skill's `references/api.md`, the benchmark report and the managed `WRITING-BENCHMARKS.md` write plain-text
+  headings, so a heading's id is the same on GitHub and on the TypeDoc site.
+- bca3665: The Prose check reads Markdown fences as CommonMark does: a fence closes only on a line holding a run of the
+  opener's character, at least as long, and nothing else. A three-backtick block shown inside a four-backtick one
+  stays code, so its lines are not read as prose.
+- bca3665: `Readme` reads a README with CRLF line endings as it reads one with LF. A README checked out on Windows without a
+  `.gitattributes` rule had no heading it could find, so every required section was reported missing.
+- bca3665: `upgrade` leaves a quoted path into the repository's `.github/` folder alone, such as
+  "internal-package-contract/.github/workflows/contract.yml": it names a file in the GitHub repository, not an import,
+  so it keeps the repository's name instead of gaining the npm scope.
+- bca3665: A contract run writes no value, 8 characters or longer, of an environment variable whose name holds TOKEN, SECRET,
+  PASSWORD, PASSPHRASE, KEY, CREDENTIAL or AUTH. Every log under `reports/contract/logs/`, every report file, the
+  GitHub step summary and every console line has each such value replaced by `[redacted NAME]`. A secret held under
+  another name, or by a tool's own sign-in, is not recognised.
+  `GithubActions` runs with `GITHUB_TOKEN` blank: the download of the actionlint binary is public, and
+  `github-actionlint` would send the token on to any host its download URL redirects to. Socket score cache files are
+  written readable by their owner only.
+
+  Nothing to move.
+
+- bca3665: The managed runtime files (`runtime/*.ts`, copied into a package by `sync`) give every exported function a summary, an `@param` for each parameter, `@returns` and a fenced `@example`, and every other export a summary. A package that re-exports one, such as `formatDisplayPath`, passes `DocComments` with the doc comment it carries. This package's tests compile each example against its file and run it. Run `npx internal-package-contract sync` to take the new copies.
+- bca3665: The scaffolded Scorecard workflow pins `ossf/scorecard-action` v2.6.0, which runs Scorecard v5.7.0.
+- bca3665: `SecuritySecrets`: the bundled secretlint config allows the sample secret key AWS publishes for Signature Version 4,
+  so signing tests and examples can quote it. It reports every other AWS secret key. Nothing to move.
+- bca3665: The tarball holds SECURITY.md, so a package reads the development-tool overrides recipe from
+  node_modules/@maverickcer/internal-package-contract/SECURITY.md.
+- bca3665: The dependency ranges for the MaverickCER packages this one runs now admit their latest releases: `repo-contract`
+  `~0.16.0`, `data-cap` `^0.10.2` and `@maverickcer/env-cap` `^0.8.0`. The old ranges excluded them, so a consumer on
+  the current versions installed a second, older copy that these checks ran against. The release workflow now stops
+  before `npm publish` when any such range excludes the latest published version, and names the range to write.
+- bca3665: `internal-package-contract tool size` holds each entry to what an app's production build ships when it imports
+  only that entry: the entry and every chunk its static imports reach, bundled on its own, minified as size-limit
+  minifies, each file gzipped on its own. Code it loads later through `import()` is reported on its own line ("…B
+  more in N files loaded later through import()") and in `lazyGzipBytes` and `lazyFiles` of the `--json` output,
+  and is not held to the budget. Budgets set against the entry file alone can now fail: measure again and set each
+  budget from the new figure.
+- bca3665: `skill` writes each name and signature in `references/api.md` as one code span, with a fence longer than any backtick
+  run inside. So a template-literal type such as `` `custom:${string}` `` stays one span and passes DocsMarkdown
+  (MD038). To move: run `skill` again.
+- bca3665: The agent skill manual writes its `name` and `description` front matter as quoted YAML strings, so a description
+  that starts with `@` or a quote, or holds a colon and a space, a space and `#`, or a line break, reads back exactly, and TypeDoc reads
+  `skills/**/SKILL.md` without "Plain value cannot start with reserved character @". Run
+  `npx internal-package-contract skill` to write the manual again.
+- bca3665: Raises dependency floors to fixed versions; a Windows command-injection path through spawned npm/npx is closed.
+
+  - `cross-spawn` is now `^7.1.1`, the first version past GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and
+    GHSA-w3gc-668g-rf8f. Consumers install without this package's lockfile, so the floor is in `package.json`.
+  - Values taken from the tree being checked are validated before they reach a command line, and a refusal says what to
+    change: the `github:` repository `upgrade` installs from, the `origin` owner and repository `gh api` is given, a
+    pin's `# vX` tag comment, `--base` refs (`mutation`, `report`, `--scope`), the file names `mutation` and the
+    secret scan pass on (the scan falls back to its glob for an unusual name), the tarball name `npm pack` prints, the
+    script name `run-generated.mjs` runs, and `run-attw.mjs --exclude` entries.
+  - A test compares the lowest version each production dependency range admits with a committed snapshot of
+    high and critical advisories (`npm run advisories:refresh` rewrites it).
+
+- bca3665: Every shipped source file starts with `SPDX-License-Identifier` and `SPDX-FileCopyrightText` comments, after the
+  shebang where there is one. `REUSE.toml` gives the license and holder of the files that cannot hold a comment.
+  `test/spdx-headers.test.ts` fails with the files to fix. The README names the changelog format (Changesets, not
+  Keep a Changelog) and the commit format `Commits` enforces (Conventional Commits 1.0).
+- bca3665: The standards README a package receives in `test/fixtures/standards/` writes each Source URL in angle brackets, so
+  markdownlint's MD034 passes on it without an exclusion. A test holds every document under `template/` to MD034.
+- bca3665: The Stryker packages require ^10.1.1, the first `@stryker-mutator/vitest-runner` release that joins test names the
+  way Vitest 5 matches them. With runner 10.0.0 and Vitest 5 every mutant runs zero tests and survives. `Mutation`
+  recognises the 10.1.1 runner as fixed and leaves it alone; an older runner a consumer installs itself is patched when the run starts.
+- bca3665: The scaffolded RELEASING.md and SECURITY.md keep every sentence to 25 words, and a test now holds every document the
+  templates ship to that rule.
+- bca3665: `loadTsconfigPaths` reads a tsconfig as absent only when its `stat` fails with the error's own `ENOENT` or `ENOTDIR`
+  code. Any other failure, such as `EACCES`, returns a warning that names the file and the code, since a file that
+  cannot be read is not a missing one. A read failure's warning names the error's code too.
+- bca3665: `TypeDocConfig` fails on a `tsdoc.json` beside the tsconfig TypeDoc reads. TypeDoc 0.28 then replaces the bundled
+  `blockTags` with that file's tags and warns that it did, so a build that treats warnings as errors could never pass.
+  The message says to delete it, since the bundled list already holds `@error`, `@legalConsiderations` and `@tradeoffs`,
+  and names any block tag the file defines that the bundled list lacks.
+
+  To move: delete `tsdoc.json`. If the message names a tag, give `typedoc.json` a `blockTags` list that keeps every
+  bundled tag and adds it.
+
+- bca3665: `typedoc` (`^0.28.20`) and `typedoc-plugin-markdown` (`^4.13.1`) are now declared as optional peer dependencies. The
+  bundled TypeDoc plugins (`config/typedoc-*`) run inside the TypeDoc a package installs for its API docs, and those are
+  the versions they work with. npm does not install an optional peer, so a package that builds no API docs installs
+  neither. Nothing to move: a package that builds API docs from the template already has both as devDependencies.
+- bca3665: These work on Windows now:
+
+  - `update-baseline`, and `release-files`, which runs it, no longer stop with an error about the path of their own script.
+  - `TypeDocConfig` names a `typedoc.json` that is not JSON instead of crashing on it, and prints every path with `/`.
+  - `BenchmarkCoverage` prints why a suite could not load without a stray line end.
+  - `describeKit` writes its record when the test file is on another drive than the package.
+
+- bca3665: Each reusable workflow this package hosts (`api-baseline-sync.yml`, `benchmark-pr.yml`, `benchmark-record.yml`,
+  `dependency-pin-sync.yml`, `deploy-pages-typedoc.yml`, `release-npm-changesets.yml`) sets read-only permissions at
+  the top, and each job declares what it writes. A calling job grants what it granted before; no job gains
+  or loses a permission. OpenSSF Scorecard's Token-Permissions check reads the top-level setting.
+
 ## 0.21.0
 
 ### Minor Changes

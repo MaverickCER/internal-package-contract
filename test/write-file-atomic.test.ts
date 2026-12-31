@@ -18,29 +18,68 @@ import { writeFileAtomic, writeFileAtomicAsync } from "../scripts/write-file-ato
 
 /** The mode a file had when its final mode was set. */
 const MODES_BEFORE: number[] = []
+/** The codes the next renames fail with, in order; a rename with none left is the real one. */
+const RENAME_FAILURES: string[] = []
+/** How long each wait between renames was asked to be. */
+const WAITS: number[] = []
+const takeRenameFailure = (): void => {
+  const code = RENAME_FAILURES.shift()
+  if (code !== undefined)
+    throw Object.assign(new Error(`${code}: planted`), { code, syscall: "rename" })
+}
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>()
   const chmodSpy: typeof original.chmodSync = (file, mode) => {
     MODES_BEFORE.push(original.statSync(file).mode & 0o777)
     original.chmodSync(file, mode)
   }
-  return { ...original, chmodSync: chmodSpy }
+  const renameSpy: typeof original.renameSync = (from, to) => {
+    takeRenameFailure()
+    original.renameSync(from, to)
+  }
+  return { ...original, chmodSync: chmodSpy, renameSync: renameSpy }
 })
+vi.mock("node:timers/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:timers/promises")>()),
+  setTimeout: (wait: number) => {
+    WAITS.push(wait)
+    return Promise.resolve()
+  },
+}))
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>()
   const chmodSpy: typeof original.chmod = async (file, mode) => {
     MODES_BEFORE.push((await original.stat(file)).mode & 0o777)
     await original.chmod(file, mode)
   }
-  return { ...original, chmod: chmodSpy }
+  const renameSpy: typeof original.rename = async (from, to) => {
+    takeRenameFailure()
+    await original.rename(from, to)
+  }
+  return { ...original, chmod: chmodSpy, rename: renameSpy }
 })
+
+const REAL_PLATFORM = process.platform
+const setPlatform = (value: string): void => {
+  Object.defineProperty(process, "platform", { value, configurable: true })
+}
 
 let dir: string
 beforeEach(() => {
   MODES_BEFORE.length = 0
+  RENAME_FAILURES.length = 0
+  WAITS.length = 0
+  vi.spyOn(Atomics, "wait").mockImplementation((_cells, _index, _value, wait) => {
+    WAITS.push(Number(wait))
+    return "timed-out"
+  })
   dir = mkdtempSync(path.join(tmpdir(), "ipc-atomic-"))
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  setPlatform(REAL_PLATFORM)
+  vi.restoreAllMocks()
+  rmSync(dir, { recursive: true, force: true })
+})
 
 describe.each([
   [
@@ -59,6 +98,7 @@ describe.each([
     await write(file, "new\n")
     expect(readFileSync(file, "utf8")).toBe("new\n")
     expect(readdirSync(dir)).toEqual(["a.json"])
+    expect(WAITS).toEqual([])
   })
 
   it("replaces an existing file", async () => {
@@ -94,6 +134,48 @@ describe.each([
       code: "ENOENT",
       syscall: "open",
     })
+  })
+
+  it.each(["EACCES", "EBUSY", "EPERM"])(
+    "on Windows, waits and renames again while another process has the file open (%s)",
+    async (code) => {
+      const file = path.join(dir, "a.json")
+      writeFileSync(file, "old")
+      setPlatform("win32")
+      RENAME_FAILURES.push(code, code, code)
+      await write(file, "new")
+      expect([readFileSync(file, "utf8"), readdirSync(dir), WAITS]).toEqual([
+        "new",
+        ["a.json"],
+        [10, 20, 50],
+      ])
+    },
+  )
+
+  it("on Windows, raises the rename's error once the file stayed open for every try", async () => {
+    const file = path.join(dir, "a.json")
+    writeFileSync(file, "old")
+    setPlatform("win32")
+    RENAME_FAILURES.push(...Array.from({ length: 20 }, () => "EPERM"))
+    await expect(Promise.resolve().then(() => write(file, "new"))).rejects.toThrow("EPERM: planted")
+    expect([RENAME_FAILURES.length, WAITS, readFileSync(file, "utf8"), readdirSync(dir)]).toEqual([
+      9,
+      [10, 20, 50, 100, 200, 400, 800, 1000, 1000, 1500],
+      "old",
+      ["a.json"],
+    ])
+  })
+
+  it.each([
+    ["win32", "ENOSPC"],
+    ["linux", "EPERM"],
+    ["darwin", "EACCES"],
+  ])("on %s, raises %s at once, since waiting does not change it", async (platform, code) => {
+    const file = path.join(dir, "a.json")
+    setPlatform(platform)
+    RENAME_FAILURES.push(code)
+    await expect(Promise.resolve().then(() => write(file, "new"))).rejects.toMatchObject({ code })
+    expect([WAITS, readdirSync(dir)]).toEqual([[], []])
   })
 
   it("leaves the old file and no temporary file when the rename fails", async () => {
@@ -135,9 +217,7 @@ const DIRECT_WRITES: Record<string, string> = {
   "scripts/write-file-atomic.mjs": "the helper itself writes the temporary file it renames",
   "scripts/stryker-vitest5-compat.mjs":
     "writes through its own temporary file and rename, with injectable file operations",
-  "scripts/api-contract/baseline-store.ts": "writes a temporary file it renames into place",
   "scripts/api-contract/check.ts": "writes a temporary file it renames into place",
-  "checks/suppressions.ts": "writes a scratch file it renames into place",
   "scripts/managed-files/sync.mjs":
     "the two diff inputs go into a fresh mkdtemp folder only this process reads",
   "scripts/run-lock.mjs":

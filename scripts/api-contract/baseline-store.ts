@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 MaverickCER
 import { execFile } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { mkdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { writeFileAtomicAsync } from "../write-file-atomic.mjs"
 
 const EXEC_FILE_ASYNC = promisify(execFile)
 
@@ -244,19 +245,6 @@ interface WriteBaselineInput {
 }
 
 /**
- * Writes `content` to `filePath` so the final filename never holds partial content. It writes a
- * sibling temp file first, then renames it into place. The same directory keeps `rename` on one
- * filesystem, which makes it atomic.
- * @param filePath - Absolute path of the file to write.
- * @param content - The full content to write.
- */
-async function writeFileAtomic(filePath: string, content: string): Promise<void> {
-  const tempPath = `${filePath}.tmp-${randomUUID()}`
-  await writeFile(tempPath, content)
-  await rename(tempPath, filePath)
-}
-
-/**
  * Writes `.repo-contract/api-contract/<target>/baseline.*` into the working tree. The check calls
  * it only to bootstrap a target's first baseline. Every other call comes from the human-invoked
  * update-baseline command.
@@ -281,7 +269,10 @@ export async function writeBaselineFiles(
 
   const dir = path.join(root, getBaselineDir(target))
   await mkdir(dir, { recursive: true })
-  await writeFileAtomic(path.join(dir, "baseline.api.json"), input.apiJsonText)
-  await writeFileAtomic(path.join(dir, "baseline.d.ts"), input.dtsText)
-  await writeFileAtomic(path.join(dir, "baseline.meta.json"), `${JSON.stringify(meta, null, 2)}\n`)
+  await writeFileAtomicAsync(path.join(dir, "baseline.api.json"), input.apiJsonText)
+  await writeFileAtomicAsync(path.join(dir, "baseline.d.ts"), input.dtsText)
+  await writeFileAtomicAsync(
+    path.join(dir, "baseline.meta.json"),
+    `${JSON.stringify(meta, null, 2)}\n`,
+  )
 }

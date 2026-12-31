@@ -208,6 +208,8 @@ describe("contract.yml wiring", () => {
     })
     const run = step.run ?? ""
     expect(run).toContain('--publish 127.0.0.1:27017:27017 "$MONGODB_IMAGE" --replSet rs0')
+    // The image's own HOME is /data/db, where the readiness probe's files would race its start script's chown.
+    expect(run).toMatch(/^docker run [^\n]*--env HOME=\/tmp [^\n]*"\$MONGODB_IMAGE"/mu)
     expect(run).toContain(
       "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })",
     )
