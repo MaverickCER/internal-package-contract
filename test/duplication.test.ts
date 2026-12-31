@@ -19,8 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  // Windows can keep the folder a moment after a tool that ran there ends.
-  rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+  rmSync(cwd, { recursive: true, force: true })
 })
 
 function writeReport(
@@ -207,6 +206,9 @@ describe("what Duplication measures", () => {
   })
 
   it("counts copied code, and leaves out copies in Markdown, tests and stories", () => {
+    // On Windows cross-spawn enters `cwd`, then goes back to what process.cwd() says. While that is mocked it stays in
+    // the folder, and Windows deletes no folder a process is in.
+    vi.restoreAllMocks()
     const put = (file: string, text: string) => {
       mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true })
       writeFileSync(path.join(cwd, file), text)
