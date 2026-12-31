@@ -60,13 +60,14 @@
  * }
  * ```
  */
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import type { CheckDefinitionConfig, PolicyResult } from "repo-contract"
 import type { ExceptionRecordCore, StandardSchemaV1 } from "repo-contract/helpers"
 import { loadExceptionRegistry } from "repo-contract/helpers"
 import type { Suppression } from "../scripts/suppressions-scan.mjs"
 import { MIN_BLOCK_REASON_LENGTH, MIN_REASON_LENGTH } from "../scripts/suppressions-scan.mjs"
+import { writeFileAtomicAsync } from "../scripts/write-file-atomic.mjs"
 import { listIncompleteFields } from "./environment-exceptions.js"
 import {
   getIsLegacyIdOf,
@@ -152,9 +153,7 @@ export async function rewriteLegacyIds(
     entry.id = full
     entry["anchor"] = full.slice(full.lastIndexOf(":") + 1)
   }
-  const scratch = `${file}.${String(process.pid)}.tmp`
-  await writeFile(scratch, `${JSON.stringify(parsed, null, 2)}\n`)
-  await rename(scratch, file)
+  await writeFileAtomicAsync(file, `${JSON.stringify(parsed, null, 2)}\n`)
 }
 
 const REGISTRY_SCHEMA: StandardSchemaV1<unknown, readonly SuppressionExceptionRecord[]> = {

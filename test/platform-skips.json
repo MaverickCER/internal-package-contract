@@ -129,13 +129,13 @@
     },
     {
       "file": "test/write-file-atomic.test.ts",
-      "line": 72,
+      "line": 112,
       "condition": "process.platform === \"win32\"",
       "posix": "an existing file's permission bits (0o755) survive the atomic replace"
     },
     {
       "file": "test/write-file-atomic.test.ts",
-      "line": 83,
+      "line": 123,
       "condition": "process.platform === \"win32\"",
       "posix": "the permission bits passed as mode (0o600) are set on the written file"
     }

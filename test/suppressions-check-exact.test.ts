@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PACKAGE_ROOT } from "../checks/shared.js"
 import { createSuppressionsCheck } from "../checks/suppressions.js"
 import type { Suppression } from "../scripts/suppressions-scan.mjs"
+import { writeFileAtomicAsync } from "../scripts/write-file-atomic.mjs"
 import {
   COMPLETE_V2,
   makeContext,
@@ -12,6 +13,8 @@ import {
   makeJsonResult,
   makeResult,
 } from "./support.js"
+
+vi.mock("../scripts/write-file-atomic.mjs", { spy: true })
 
 const make = (over: Partial<Suppression> = {}): Suppression => ({
   id: "suppression:eslint:no-console:src/a.ts:0123456789ab",
@@ -246,8 +249,7 @@ describe("createSuppressionsCheck() with records from before ids carried the ful
 
   it("fails, with what to do, when it cannot rewrite the file", async () => {
     writeRegistry(JSON.stringify({ exceptions: [record(legacy)] }))
-    // A folder where the scratch file goes makes the write fail on every system.
-    mkdirSync(path.join(cwd, `${REGISTRY}.${String(process.pid)}.tmp`))
+    vi.mocked(writeFileAtomicAsync).mockRejectedValueOnce(new Error("EISDIR: planted"))
     const result = await run([current])
     expect(result.outcome).toBe("fail")
     expect(result.rationale).toMatch(

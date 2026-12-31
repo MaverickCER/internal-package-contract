@@ -20,8 +20,9 @@
 // this script does not recognise is left alone and reported, so a run with zero kills has a named
 // cause.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { renameIntoPlace } from "./write-file-atomic.mjs"
 
 /** The expression the runner ships with. */
 export const LEGACY_JOIN = "nameParts.join(' ').trim()"
@@ -61,7 +62,7 @@ export function getTempPathFor(file, pid) {
 export function writeFileAtomically(
   file,
   text,
-  ops = { write: (target, contents) => writeFileSync(target, contents), rename: renameSync },
+  ops = { write: (target, contents) => writeFileSync(target, contents), rename: renameIntoPlace },
 ) {
   const temp = getTempPathFor(file, process.pid)
   ops.write(temp, text)
