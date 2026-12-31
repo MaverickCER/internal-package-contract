@@ -44,8 +44,8 @@ export function renameIntoPlace(from, to) {
       return
     } catch (error) {
       assertOpenElsewhere(error)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait)
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait)
   }
   renameSync(from, to)
 }
@@ -64,8 +64,8 @@ async function renameIntoPlaceAsync(from, to) {
       return
     } catch (error) {
       assertOpenElsewhere(error)
+      await sleep(wait)
     }
-    await sleep(wait)
   }
   await rename(from, to)
 }
