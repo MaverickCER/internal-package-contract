@@ -257,7 +257,7 @@ describe("check-typedoc-config (script)", { timeout: 180_000 }, () => {
     write("build/tsdoc.json", "{}")
     write("tsconfig.json", "{}")
     write("tsdoc.json", "{}")
-    expect(run().problems).toEqual([`build${path.sep}tsdoc.json: ${TSDOC_FIX}`])
+    expect(run().problems).toEqual([`build/tsdoc.json: ${TSDOC_FIX}`])
   })
 
   it("names the block tags a tsdoc.json defines that the bundled list lacks, so deleting it loses none", () => {

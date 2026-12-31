@@ -159,8 +159,11 @@ export function getDeclaredCoverage(cwd, suite, timeoutMs = DECLARATION_TIMEOUT_
   }
   if (run.status !== 0) {
     // With `encoding` set, stderr is a string; split always gives at least one line, "" for no output.
-    // Node.js ends the lines of an uncaught error with \r\n on Windows.
-    const lines = run.stderr.trim().split(/\r?\n/u)
+    // Node.js ends the lines of an uncaught error with \r\n on Windows, and a \r\n in its message with \r\r\n.
+    const lines = run.stderr
+      .trim()
+      .split("\n")
+      .map((line) => line.trimEnd())
     const first = lines.findIndex((line) => /^\w*Error\b/u.test(line))
     if (first === -1) return { error: lines.at(-1) || "it exited without output" }
     // An error whose message runs over several lines, such as SuiteDefinitionError's list of problems, keeps them.

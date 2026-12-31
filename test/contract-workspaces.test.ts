@@ -232,7 +232,7 @@ describe("runWorkspaces() --workspace", () => {
   it("runs one package by name in its own folder, without the repository checks", () => {
     const result = run(["--workspace", "@fixture/beta"])
     expect(result).toEqual({ passed: true })
-    expect(calls.map((c) => getRel(c.cwd))).toEqual([path.join("packages", "beta")])
+    expect(calls.map((c) => getRel(c.cwd))).toEqual(["packages/beta"])
     const checks = calls[0]?.args.at(-1)?.split(",") ?? []
     expect(checks).toEqual(["Lint", "Tests", "Mutation"])
     for (const id of REPOSITORY_CHECKS) expect(checks).not.toContain(id)
@@ -265,8 +265,8 @@ describe("runWorkspaces() --workspaces", () => {
     expect(result).toEqual({ passed: true })
     expect(calls.map((c) => [getRel(c.cwd), c.args.at(-1)])).toEqual([
       [".", "GitHooks,Commits,BranchProtection,ManagedFiles"],
-      [path.join("packages", "alpha"), "Lint,Tests,Mutation"],
-      [path.join("packages", "beta"), "Lint,Tests,Mutation"],
+      ["packages/alpha", "Lint,Tests,Mutation"],
+      ["packages/beta", "Lint,Tests,Mutation"],
     ])
     const report = getMerged()
     expect(report).toMatchObject({
@@ -323,17 +323,14 @@ describe("runWorkspaces() --workspaces", () => {
     run(["--workspaces", "--checks", "Lint,Commits"])
     expect(calls.map((c) => [getRel(c.cwd), c.args.at(-1)])).toEqual([
       [".", "Commits"],
-      [path.join("packages", "alpha"), "Lint"],
-      [path.join("packages", "beta"), "Lint"],
+      ["packages/alpha", "Lint"],
+      ["packages/beta", "Lint"],
     ])
   })
 
   it("runs no root process when only package checks are selected, and writes the merged report alone", () => {
     run(["--workspaces", "--skip", "GitHooks,Commits,BranchProtection,ManagedFiles"])
-    expect(calls.map((c) => getRel(c.cwd))).toEqual([
-      path.join("packages", "alpha"),
-      path.join("packages", "beta"),
-    ])
+    expect(calls.map((c) => getRel(c.cwd))).toEqual(["packages/alpha", "packages/beta"])
     expect(getMerged().root).toEqual({ ran: false, passed: true })
     expect(existsSync(path.join(root, "reports", "contract", "report.json"))).toBe(false)
   })
@@ -363,17 +360,13 @@ describe("runWorkspaces() --scope affected", () => {
 
   it("runs the package a changed file belongs to and the packages that depend on it", () => {
     run(affected, { changed: () => ["packages/alpha/src/index.ts"] })
-    expect(calls.map((c) => getRel(c.cwd))).toEqual([
-      ".",
-      path.join("packages", "alpha"),
-      path.join("packages", "beta"),
-    ])
+    expect(calls.map((c) => getRel(c.cwd))).toEqual([".", "packages/alpha", "packages/beta"])
     expect(getMerged().workspaces.map((w: { ran: boolean }) => w.ran)).toEqual([true, true])
   })
 
   it("skips a package nothing changed reaches, and says so in the report", () => {
     run(affected, { changed: () => ["packages/beta/src/index.ts"] })
-    expect(calls.map((c) => getRel(c.cwd))).toEqual([".", path.join("packages", "beta")])
+    expect(calls.map((c) => getRel(c.cwd))).toEqual([".", "packages/beta"])
     expect(getMerged().workspaces[0]).toMatchObject({
       name: "@fixture/alpha",
       ran: false,

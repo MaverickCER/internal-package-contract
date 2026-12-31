@@ -15,7 +15,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-  rmSync(cwd, { recursive: true, force: true })
+  // Windows can keep the folder a moment after a tool that ran there ends.
+  rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
 })
 
 describe("architecture", () => {
