@@ -1,6 +1,6 @@
 {
-  "packageName": "internal-package-contract",
-  "packageVersion": "0.21.0",
+  "packageName": "@maverickcer/internal-package-contract",
+  "packageVersion": "0.22.0",
   "surface": {
     "action": null,
     "cli": {
@@ -8,7 +8,11 @@
         "commands": {
           "add": {
             "exitCode": 0,
-            "help": "Usage: internal-package-contract add export <name> [--dry-run] | add check <Name> [--dry-run]\n\n`add export` edits package.json exports, the bundler entry, the declaration shim, the documentation entry points, the\ndead-code entry and docs/surface.json, and creates the module, its test and a draft changeset.\n`add check <Name>` turns on AgentSkill, AmbientCapabilities or QuickStart.\nIt names the check in package.json, with its settings written out to change.\n\nOptions:\n  --dry-run                print what would be written and change nothing"
+            "help": "Usage: internal-package-contract add export <name> [--dry-run] | add check <Name> [--dry-run]\n\n`add export` edits package.json exports, the bundler entry, the declaration shim, the documentation entry points, the\ndead-code entry and docs/surface.json, and creates the module, its test and a draft changeset.\n`add check <Name>` turns on AgentSkill, AmbientCapabilities, QuickStart or UpdateFrames.\nIt names the check in package.json, with its settings written out to change.\n\nOptions:\n  --dry-run                print what would be written and change nothing"
+          },
+          "commit-stage": {
+            "exitCode": 0,
+            "help": "Usage: internal-package-contract commit-stage [--budget-ms <milliseconds>]\n\nRuns Prettier's check, ESLint and secretlint on the staged files alone, prints each step's time, and fails when a step\nfails or the total passes the budget (10 seconds unless given). The commit message is checked by the commit-msg hook.\nThe pre-commit hook runs the wider, affected-scope contract; this is the quick loop before it.\n\nOptions:\n  --budget-ms <n>          the most the steps may take together (default: 10000)"
           },
           "doctor": {
             "exitCode": 0,
@@ -28,7 +32,7 @@
           },
           "init": {
             "exitCode": 0,
-            "help": "Usage: internal-package-contract init [--name <package>] [options]\n\nIn an existing package: adds the pin and the scripts and tools the checks need, installs, writes every config,\nworkflow, document and template the package lacks (never overwriting one it has), drafts docs/surface.json,\nstarts adoption mode and generates the API map. With --name, in an empty directory: scaffolds a complete new\npackage. It refuses to start over uncommitted changes and ends with `doctor`. Running it again finishes what is\nmissing.\n\nOptions:\n  --name <package>         start a new package in this empty directory\n  --owner <owner>          the GitHub owner of the repository (default: its remote)\n  --description <text>     the new package's description\n  --tag vX.Y.Z             the release to pin (default: the latest)\n  --spec <spec>            pin exactly this dependency spec, for a fork or a local copy\n  --strict                 skip adoption mode: every check can fail the run from the start\n  --github                 also apply branch protection through the gh CLI\n  --docs                   replace a shared document the package has with the standard's\n  --force                  overwrite scaffolded files that already exist\n  --dry-run                print the plan and change nothing"
+            "help": "Usage: internal-package-contract init [--name <package>] [options]\n\nIn an existing package: adds the pin and the scripts and tools the checks need, installs, writes every config,\nworkflow, document and template the package lacks (never overwriting one it has), drafts docs/surface.json,\nstarts adoption mode and generates the API map. With --name, in an empty directory: scaffolds a complete new\npackage. It refuses to start over uncommitted changes, reads the package manager from the lockfile (npm only; another\nmanager is refused with the next step) and ends with `doctor` and three next steps. Running it again finishes what is\nmissing.\n\nOptions:\n  --name <package>         start a new package in this empty directory\n  --owner <owner>          the GitHub owner of the repository (default: its remote)\n  --description <text>     the new package's description\n  --tag vX.Y.Z             the release to pin (default: the latest)\n  --spec <spec>            pin exactly this dependency spec, for a fork or a local copy\n  --strict                 skip adoption mode: every check can fail the run from the start\n  --github                 also apply branch protection through the gh CLI\n  --docs                   replace a shared document the package has with the standard's\n  --root                   in a workspace root, bring the root itself under the standard as one package\n  --dry-run                print every file it would write and every setting it would change, and change nothing; with --github, also the ruleset request it would send\n  --json                   with --dry-run, print that plan as one JSON document"
           },
           "install-hooks": {
             "exitCode": 0,
@@ -42,13 +46,21 @@
             "exitCode": 0,
             "help": "Usage: internal-package-contract new adr \"<title>\"\n\nWrites the next numbered record in specs/decisions (or docs/decisions, docs/adr) with each section's prompt.\nThe prompts fail a release until they are answered."
           },
+          "node-floor": {
+            "exitCode": 0,
+            "help": "Usage: internal-package-contract node-floor --output <file>\n\nRun from the package checkout after the build. Reads the exact minimum from engines.node, packs the package into a new\nfolder under the OS temp folder (refusing one with a node_modules in a folder above it), and writes a consumer there that\ndepends on the tarball and on each nodeFloor.consumerDependencies entry at its package-lock.json version. Writes\nexports.mjs, which loads every export but those nodeFloor.skipExports names. Appends version= and consumer= lines to the\noutput file. Fails when scripts/smoke-floor.mjs is missing, and prints the call the job makes:\nnode scripts/smoke-floor.mjs <consumer>, from the checkout, on that version.\n\nOptions:\n  --output <file>          where to append version= and consumer=; in GitHub Actions, \"$GITHUB_OUTPUT\""
+          },
           "promote": {
             "exitCode": 0,
             "help": "Usage: internal-package-contract promote <Check>... | --all\n\nWhile a package is adopting the standard a failing check is reported but does not fail the run. Promoting a\ncheck makes its failure fail the run from then on. --all ends adoption mode."
           },
+          "release-files": {
+            "exitCode": 0,
+            "help": "Usage: internal-package-contract release-files\n\nRuns update-baseline, then generate, then skill when docs/skill.json exists and site when docs/site.json exists,\nstopping at the first that fails. The template's version script runs it after the build."
+          },
           "report": {
             "exitCode": 0,
-            "help": "Usage: internal-package-contract report [--base <ref>] [--out <file>]\n\nReads git, the pending changesets, the exception registries, the decision records, the manifest and the contract's\nlast report, and says what changed, what it means for a release, and what the checks said. Nothing is written by hand.\nRun the contract first so the report can say what the checks found.\n\nOptions:\n  --base <ref>             what to measure against (default: origin/main, else main)\n  --out <file>             write the report to a file instead of printing it"
+            "help": "Usage: internal-package-contract report [--base <ref>] [--out <file>] [--comment --pr <number> [--repo <owner/repo>] [--dry-run]]\n\nReads git, the pending changesets, the exception registries, the decision records, the manifest and the contract's\nlast report, and says what changed, what it means for a release, what the public API and command-line surface did,\nhow benchmarks and bundle sizes moved, and what the checks said. Nothing is written by hand.\nRun the contract first so the report can say what the checks found. With --comment it is one comment on the pull\nrequest, which the next run updates in place.\n\nOptions:\n  --base <ref>             what to measure against (default: origin/main, else main)\n  --out <file>             write the report to a file instead of printing it\n  --comment                post the report on a pull request, or update the comment it already made (needs gh)\n  --pr <number>            the pull request to comment on\n  --repo <owner/repo>      the repository of that pull request (default: the one origin names)\n  --dry-run                with --comment: print the request it would send and send nothing"
           },
           "site": {
             "exitCode": 0,
@@ -81,10 +93,14 @@
           "verify-consumers": {
             "exitCode": 0,
             "help": "Usage: internal-package-contract verify-consumers <checkout>... [--skip a,b] [--keep]\n\nFor each checkout, runs its contract's fast offline checks twice in throwaway copies, once with the standard it has\ninstalled and once with this one, and reports every check that got worse. A check that fails both ways was already failing\nand is not blamed on the change. The checkout itself is never touched.\n\nOptions:\n  --skip a,b               also leave these checks out\n  --keep                   keep the throwaway copies, to look at what ran"
+          },
+          "verify-release": {
+            "exitCode": 0,
+            "help": "Usage: internal-package-contract verify-release [--tag vX.Y.Z] [--built <prefix>]...\n\nDownloads the version the npm registry serves, and compares each file with the same file at the release tag, byte\nfor byte. Files under a built prefix (dist/ unless given) are build output and are counted, not compared. package.json is\ncompared on the fields a consumer gets. Exits 1 on a difference and 2 when the registry or the tag cannot be read.\nNothing is written.\n\nOptions:\n  --tag vX.Y.Z             the release tag (default: v plus the version in package.json)\n  --built <prefix>         a folder of build output the tag does not hold; repeat for more"
           }
         },
         "exitCode": 0,
-        "help": "Usage: internal-package-contract [command] [options]\n\nReusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command.\nTogether they are the standard: `init` adds it, `upgrade` keeps it current. With no command, runs every check.\n\nStart:\n  init                       bring this package under the standard, or start a new one with --name <package>\n  doctor                     what is set up, what to run next, and the steps only a person can take\n\nDaily:\n  (none)                     run the whole contract\n  generate                   write the generated regions of the documents from package.json and docs/surface.json\n  skill                      write the package's agent skill: a short manual an AI loads, and a reference of every public signature\n  mutation                   mutation-test what a change touched, as a fast loop (the full run is the check)\n  report                     what this change does to the package, as Markdown to paste into a pull request\n  env                        document the variables and secrets the package needs, from ci/env.schema.ts\n  tool                       run a build or release helper: size, badges, api-report, cjs-interop, compiler-isolation, ambient\n  add                        wire a new subpath export into every place that lists one, or turn on an optional check\n  new                        start a decision record with the next number, its sections and prompts\n  promote                    make a check fail the run; --all ends adoption mode\n\nMaintain:\n  verify-consumers           check that this version of the standard does not make a package that depends on it worse\n  upgrade                    move to a release and bring everything it owns up to date\n  sync                       report the files the standard owns here that are missing or drifted\n  site                       generate the landing page and one-page brief from docs/site.json\n  exceptions                 list every exception registry: counts by type, legacy, expired\n  update-baseline            regenerate the API and surface baselines after a release\n  sync-benchmark-guides      copy the canonical benchmark guides into benchmarks/\n  install-hooks              point git at the bundled hooks (once per clone)\n\nRun `internal-package-contract <command> --help` for a command's options.\n\nOptions (when running the contract):\n  --checks a,b               run only checks a and b (and what they depend on)\n  --skip a,b                 run every check except a and b\n  --changed                  run only the checks the changed files can affect\n  --scope <mode>             full, affected or auto: narrow tests, mutation and CRAP to what the change can reach (default: full)\n  --base <ref>               the ref an affected or auto scope compares against\n  --json                     print the report as JSON on stdout and nothing else\n  --logs <mode>              write a log per check: all, failing or off (default: failing)\n  --strict                   also fail on a \"not evaluated\" result no exception covers (the default under CI)\n  --no-strict                turn --strict off under CI\n  -h, --help                 print this text and exit"
+        "help": "Usage: internal-package-contract [command] [options]\n\nReusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command.\nTogether they are the standard: `init` adds it, `upgrade` keeps it current. With no command, runs every check.\n\nStart:\n  init                       bring this package under the standard, or start a new one with --name <package>\n  doctor                     what is set up, what to run next, and the steps only a person can take\n\nDaily:\n  (none)                     run the whole contract\n  generate                   write the generated regions of the documents from package.json and docs/surface.json\n  skill                      write the package's agent skill: a short manual an AI loads, and a reference of every public signature\n  mutation                   mutation-test what a change touched, as a fast loop (the full run is the check)\n  report                     what this change does to the package, as Markdown to paste into a pull request\n  commit-stage               check the staged files and time it: format, lint, secrets\n  env                        document the variables and secrets the package needs, from ci/env.schema.ts\n  tool                       run a build or release helper: size, badges, api-report, cjs-interop, compiler-isolation, ambient\n  add                        wire a new subpath export into every place that lists one, or turn on an optional check\n  new                        start a decision record with the next number, its sections and prompts\n  promote                    make a check fail the run; --all ends adoption mode\n\nMaintain:\n  verify-release             after a release, check that the published tarball matches the tagged tree\n  verify-consumers           check that this version of the standard does not make a package that depends on it worse\n  node-floor                 prepare the CI job that runs the packed package on exactly the lowest Node.js engines.node allows\n  upgrade                    move to a release and bring everything it owns up to date\n  sync                       report the files the standard owns here that are missing or drifted\n  site                       generate the landing page and one-page brief from docs/site.json\n  exceptions                 list every exception registry: counts by type, legacy, expired\n  release-files              write every file that carries the version, after changeset version\n  update-baseline            regenerate the API and surface baselines after a release\n  sync-benchmark-guides      copy the canonical benchmark guides into benchmarks/\n  install-hooks              point git at the bundled hooks (once per clone)\n\nRun `internal-package-contract <command> --help` for a command's options.\n\nOptions (when running the contract):\n  --checks a,b               run only checks a and b (and what they depend on)\n  --skip a,b                 run every check except a and b\n  --changed                  run only the checks the changed files can affect\n  --scope <mode>             full, affected or auto: narrow tests, mutation and CRAP to what the change can reach (default: full)\n  --base <ref>               the ref an affected or auto scope compares against\n  --json                     print the report as JSON on stdout and nothing else\n  --format <name>            print the report as json, sarif or junit on stdout and nothing else (--json is --format json)\n  --workspaces               in a repository of several packages: the repository checks once at the root, then each package in its own folder; one merged report\n  --workspace <name>         run one workspace package, by its name or folder, in its own folder (the repository checks are left to the root run)\n  --explain <Check>          print what a check reads, when it fails and where it runs, from its doc comment, and exit\n  --logs <mode>              write a log per check: all, failing or off (default: failing)\n  --lock-wait <minutes>      how long to wait for another contract run in this checkout to finish (default: 30; also IPC_LOCK_WAIT_MINUTES)\n  --strict                   also fail on a \"not evaluated\" result no exception covers (the default under CI)\n  --no-strict                turn --strict off under CI\n  -h, --help                 print this text and exit\n\nEvery run writes reports/contract/: report.json, report.sarif (SARIF 2.1.0), junit.xml (JUnit XML), evidence.json and summary.md.\nJSON Schema 2020-12 files for the files the standard reads: @maverickcer/internal-package-contract/schemas/<name>.schema.json."
       }
     },
     "schemas": {
@@ -112,33 +128,773 @@
         "project": ["src/**/*.{ts,tsx,js,mjs,cjs}!"]
       },
       "./config/secretlint": {
-        "//": "Baseline secretlint config: the default the SecuritySecrets check uses when a consumer has no .secretlintrc.* of its own. @secretlint/secretlint-rule-preset-recommend ships with internal-package-contract.",
+        "//": "The secretlint rules every SecuritySecrets scan runs with. A package's own .secretlintrc.* adds to them and cannot take one away (scripts/secret-rules.mjs). The preset is @secretlint/secretlint-rule-preset-recommend; the pattern rule holds token formats the preset does not know, each with a fixed prefix or shape, so ordinary text does not match. The AWS rule allows only the sample secret key AWS publishes in its Signature Version 4 test suite and documentation, so signing tests and examples can quote it.",
         "rules": [
           {
-            "id": "@secretlint/secretlint-rule-preset-recommend"
+            "id": "@secretlint/secretlint-rule-preset-recommend",
+            "rules": [
+              {
+                "id": "@secretlint/secretlint-rule-aws",
+                "options": {
+                  "allows": ["/^wJalrXUtnFEMI\\/K7MDENG[+/]bPxRfiCYEXAMPLEKEY$/"]
+                }
+              }
+            ]
+          },
+          {
+            "id": "@secretlint/secretlint-rule-pattern",
+            "options": {
+              "patterns": [
+                {
+                  "name": "age secret key",
+                  "patterns": ["/AGE-SECRET-KEY-1[A-Z0-9]{58}/"]
+                },
+                {
+                  "name": "Airtable personal access token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])pat[A-Za-z0-9]{14}\\.[a-f0-9]{64}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Atlassian API token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])ATATT3[A-Za-z0-9_=-]{186}/"]
+                },
+                {
+                  "name": "Azure storage account key",
+                  "patterns": ["/AccountKey=[A-Za-z0-9+\\/]{86}==/"]
+                },
+                {
+                  "name": "Azure client secret",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_.~-])[A-Za-z0-9_.~]{3}[0-9]Q~[A-Za-z0-9_.~-]{31,34}(?![A-Za-z0-9_.~-])/"
+                  ]
+                },
+                {
+                  "name": "Brevo API key",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Cloudflare origin CA key",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])v1\\.0-[a-f0-9]{24}-[a-f0-9]{146}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "DigitalOcean token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])do[opr]_v1_[a-f0-9]{64}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Discord bot token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])[MNO][A-Za-z0-9_-]{23,27}\\.[A-Za-z0-9_-]{6}\\.[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Discord webhook",
+                  "patterns": [
+                    "/discord(?:app)?\\.com\\/api\\/webhooks\\/[0-9]{17,20}\\/[A-Za-z0-9_-]{60,}/"
+                  ]
+                },
+                {
+                  "name": "Doppler token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])dp\\.pt\\.[A-Za-z0-9]{43}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Fly.io access token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])(?:fo1_[A-Za-z0-9_-]{43}|fm1[ar]_[A-Za-z0-9+\\/]{100,}|fm2_[A-Za-z0-9+\\/]{100,})/"
+                  ]
+                },
+                {
+                  "name": "Google API key",
+                  "patterns": ["/(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Google OAuth client secret",
+                  "patterns": ["/(?<![A-Za-z0-9_-])GOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Heroku API key",
+                  "patterns": ["/(?<![A-Za-z0-9_-])HRKU-AA[A-Za-z0-9_-]{58}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Hugging Face token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{34}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "New Relic user key",
+                  "patterns": ["/(?<![A-Za-z0-9_-])NRAK-[A-Z0-9]{27}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "PlanetScale token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])pscale_(?:tkn|oauth|pw)_[A-Za-z0-9_=.-]{32,64}/"]
+                },
+                {
+                  "name": "Postman API key",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])PMAK-[a-f0-9]{24}-[a-f0-9]{34}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "private key",
+                  "patterns": [
+                    "/-----BEGIN (?:[A-Z0-9]{1,20} ){0,2}PRIVATE KEY(?: BLOCK)?-----(?:\\\\{1,4}[rn]|\\s){1,4}[A-Za-z0-9+\\/=]{40,}/"
+                  ]
+                },
+                {
+                  "name": "Pulumi access token",
+                  "patterns": ["/(?<![A-Za-z0-9_-])pul-[a-f0-9]{40}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "PyPI upload token",
+                  "patterns": ["/pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}/"]
+                },
+                {
+                  "name": "Resend API key",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])re_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,32}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "RubyGems API key",
+                  "patterns": ["/(?<![A-Za-z0-9_-])rubygems_[a-f0-9]{48}(?![A-Za-z0-9_-])/"]
+                },
+                {
+                  "name": "Sentry token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])sntryu_[a-f0-9]{64}(?![A-Za-z0-9_-])/",
+                    "/(?<![A-Za-z0-9_-])sntrys_eyJ[A-Za-z0-9+\\/=]{40,}_[A-Za-z0-9+\\/]{43}/"
+                  ]
+                },
+                {
+                  "name": "Square access token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])EAAA[A-Za-z0-9_-]{60}(?![A-Za-z0-9_-])/",
+                    "/(?<![A-Za-z0-9_-])sq0(?:atp|csp)-[A-Za-z0-9_-]{22,43}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Stripe webhook secret",
+                  "patterns": ["/(?<![A-Za-z0-9_-])whsec_[A-Za-z0-9+\\/]{32,64}/"]
+                },
+                {
+                  "name": "Supabase access token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])sbp_[a-f0-9]{40}(?![A-Za-z0-9_-])/",
+                    "/(?<![A-Za-z0-9_-])sb_secret_[A-Za-z0-9_-]{31}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Supabase service role key",
+                  "patterns": [
+                    "/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*(?:InJvbGUiOiJzZXJ2aWNlX3JvbGUi|Jyb2xlIjoic2VydmljZV9yb2xlI|icm9sZSI6InNlcnZpY2Vfcm9sZS)[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]{20,}/"
+                  ]
+                },
+                {
+                  "name": "Telegram bot token",
+                  "patterns": [
+                    "/(?<![A-Za-z0-9_-])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])/"
+                  ]
+                },
+                {
+                  "name": "Twilio API key",
+                  "patterns": ["/(?<![A-Za-z0-9_-])SK[a-f0-9]{32}(?![A-Za-z0-9_-])/"]
+                }
+              ]
+            }
           }
         ]
       },
       "./config/typedoc": {
         "$schema": "https://typedoc.org/schema.json",
+        "blockTags": [
+          "@defaultValue",
+          "@deprecated",
+          "@example",
+          "@jsx",
+          "@param",
+          "@privateRemarks",
+          "@remarks",
+          "@returns",
+          "@see",
+          "@throws",
+          "@typeParam",
+          "@author",
+          "@callback",
+          "@category",
+          "@categoryDescription",
+          "@default",
+          "@document",
+          "@extends",
+          "@augments",
+          "@yields",
+          "@group",
+          "@groupDescription",
+          "@import",
+          "@inheritDoc",
+          "@license",
+          "@module",
+          "@mergeModuleWith",
+          "@prop",
+          "@property",
+          "@return",
+          "@satisfies",
+          "@since",
+          "@sortStrategy",
+          "@template",
+          "@this",
+          "@type",
+          "@typedef",
+          "@summary",
+          "@preventInline",
+          "@inlineType",
+          "@preventExpand",
+          "@expandType",
+          "@error",
+          "@legalConsiderations",
+          "@tradeoffs"
+        ],
         "customCss": "./typedoc-a11y.css",
-        "plugin": ["internal-package-contract/config/typedoc-a11y-search-label"],
+        "excludeInternal": true,
+        "includeVersion": true,
+        "plugin": [
+          "@maverickcer/internal-package-contract/config/typedoc-minimatch",
+          "@maverickcer/internal-package-contract/config/typedoc-a11y-search-label",
+          "@maverickcer/internal-package-contract/config/typedoc-a11y-landmarks",
+          "@maverickcer/internal-package-contract/config/typedoc-legal-notice"
+        ],
         "validation": {
           "invalidLink": true,
           "notDocumented": true,
           "notExported": true
         }
       },
-      "./config/typedoc-markdown": {
-        "$schema": "https://typedoc.org/schema.json",
-        "disableSources": true,
-        "expandObjects": true,
-        "hideBreadcrumbs": true,
-        "hidePageHeader": true,
-        "outputFileStrategy": "modules",
-        "parametersFormat": "table",
-        "plugin": ["typedoc-plugin-markdown"],
-        "useCodeBlocks": true
+      "./security/corpora/error-cap-redaction-corpus.json": {
+        "about": "Cases for error-cap's redaction with full diagnostics. After redaction no `hidden` string is left in a mustHide text, and a mustKeep text is unchanged. `values` are the policy's `values`. `rule` names the family of specs/redaction.md. `limits` are inputs outside every family, whose `shown` text is still there.",
+        "limits": [
+          {
+            "id": "limit-option-letter",
+            "shown": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "text": "mysql -u root -pZq9fK2mW7xPvL4nB8cRt",
+            "why": "a value after a one-letter option has no name"
+          },
+          {
+            "id": "limit-query-name",
+            "shown": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "text": "https://x.com/?k=Zq9fK2mW7xPvL4nB8cRt",
+            "why": "the query name says nothing"
+          },
+          {
+            "id": "limit-hex",
+            "shown": ["70617373776f72643d5a7139664b326d57377850764c346e4238635274"],
+            "text": "blob 70617373776f72643d5a7139664b326d57377850764c346e4238635274",
+            "why": "hexadecimal is not decoded"
+          },
+          {
+            "id": "limit-base64-twice",
+            "shown": ["Y0dGemMzZHZjbVE5V25FNVprc3liVmMzZUZCMlREUnVRamhqVW5RPQ=="],
+            "text": "blob Y0dGemMzZHZjbVE5V25FNVprc3liVmMzZUZCMlREUnVRamhqVW5RPQ==",
+            "why": "base64 inside base64 is not decoded"
+          },
+          {
+            "id": "limit-base64-binary",
+            "shown": ["AQJwYXNzd29yZD1acTlmSzJtVzd4UHZMNG5COGNSdA=="],
+            "text": "blob AQJwYXNzd29yZD1acTlmSzJtVzd4UHZMNG5COGNSdA==",
+            "why": "base64 that does not spell printable ASCII"
+          },
+          {
+            "id": "limit-percent-four-times",
+            "shown": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "text": "password%2525253DZq9fK2mW7xPvL4nB8cRt",
+            "why": "percent-encoded four times"
+          },
+          {
+            "id": "limit-plain-words",
+            "shown": ["bPxRfiCYEXAMPLEKEY"],
+            "text": "aws secret access key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "why": "a secret after ordinary words"
+          },
+          {
+            "id": "limit-bare-word",
+            "shown": ["abc"],
+            "text": "token abc",
+            "why": "lower-case letters after \"token\" read as a sentence"
+          },
+          {
+            "id": "limit-token-split",
+            "shown": ["a1B2a1B2a1B2"],
+            "text": "ghp_abcdefgh\na1B2a1B2a1B2a1B2a1B2a1B2",
+            "why": "a provider token split over two lines"
+          }
+        ],
+        "mustHide": [
+          {
+            "hidden": ["4111/1111/1111/1111"],
+            "id": "card-after-zero-group",
+            "rule": "shape",
+            "text": "card 0/4111/1111/1111/1111 end"
+          },
+          {
+            "hidden": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "id": "json-password",
+            "rule": "json",
+            "text": "{\"password\":\"Zq9fK2mW7xPvL4nB8cRt\"}"
+          },
+          {
+            "hidden": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "id": "json-unicode-key",
+            "rule": "json",
+            "text": "{\"pass\\u0077ord\":\"Zq9fK2mW7xPvL4nB8cRt\"}"
+          },
+          {
+            "hidden": ["horse", "staple"],
+            "id": "json-passphrase",
+            "rule": "json",
+            "text": "{\"password\":\"correct horse battery staple\"}"
+          },
+          {
+            "hidden": ["w0rd", "More", "Stuff99"],
+            "id": "json-separators-in-value",
+            "rule": "json",
+            "text": "{\"user\":\"bob\",\"password\":\"P@ss,w0rd&More;Stuff99\"}"
+          },
+          {
+            "hidden": ["def ghi"],
+            "id": "json-spaces-in-value",
+            "rule": "json",
+            "text": "{\"client_secret\":\"abc def ghi\"}"
+          },
+          {
+            "hidden": ["cdEFGH"],
+            "id": "json-quote-in-value",
+            "rule": "json",
+            "text": "{\"apiKey\":\"ab\\\"cdEFGH12345678\"}"
+          },
+          {
+            "hidden": ["hunter2zz", "hunter3zz"],
+            "id": "json-array-under-key",
+            "rule": "json",
+            "text": "{\"password\":[\"hunter2zz\",{\"a\":\"hunter3zz\"}]}"
+          },
+          {
+            "hidden": ["hunter2zz"],
+            "id": "json-object-under-key",
+            "rule": "json",
+            "text": "{\"token\":{\"value\":\"hunter2zz\"}}"
+          },
+          {
+            "hidden": ["48151623"],
+            "id": "json-number-under-key",
+            "rule": "json",
+            "text": "{\"pin\":48151623}"
+          },
+          {
+            "hidden": ["hunter2zz"],
+            "id": "json-nested-string",
+            "rule": "json",
+            "text": "{\"body\":\"{\\\"apiKey\\\": \\\"hunter2zz\\\"}\"}"
+          },
+          {
+            "hidden": ["hunter2zz"],
+            "id": "json-double-escaped",
+            "rule": "json",
+            "text": "\"{\\\"a\\\": {\\\"password\\\": \\\"hunter2zz\\\"}}\""
+          },
+          {
+            "hidden": ["Zq9fK2mW7x"],
+            "id": "url-password",
+            "rule": "url",
+            "text": "postgres://admin:Zq9fK2mW7x@db.internal:5432/x"
+          },
+          {
+            "hidden": ["Zq9#Kx7mW2"],
+            "id": "url-hash",
+            "rule": "url",
+            "text": "postgres://admin:Zq9#Kx7mW2@db.internal:5432/x"
+          },
+          {
+            "hidden": ["Zq9?Kx7mW2"],
+            "id": "url-question",
+            "rule": "url",
+            "text": "postgres://admin:Zq9?Kx7mW2@db.internal:5432/x"
+          },
+          {
+            "hidden": ["Zq9/Kx7mW2"],
+            "id": "url-slash",
+            "rule": "url",
+            "text": "postgres://admin:Zq9/Kx7mW2@db.internal:5432/x"
+          },
+          {
+            "hidden": ["p@ssKx7mW2"],
+            "id": "url-at",
+            "rule": "url",
+            "text": "postgres://admin:p@ssKx7mW2@db.internal:5432/x"
+          },
+          {
+            "hidden": ["pwsecret99"],
+            "id": "url-no-scheme",
+            "rule": "url",
+            "text": "//user:pwsecret99@db.example.net/x"
+          },
+          {
+            "hidden": ["Zq9fK2mW7x"],
+            "id": "url-no-user",
+            "rule": "url",
+            "text": "redis://:Zq9fK2mW7x@h"
+          },
+          {
+            "hidden": ["Zq9fK2mW7xPvL4nB8cRt"],
+            "id": "shape-bearer",
+            "rule": "shape",
+            "text": "Bearer Zq9fK2mW7xPvL4nB8cRt"
+          },
+          {
+            "hidden": ["a1B2a1B2a1B2"],
+            "id": "shape-github",
+            "rule": "shape",
+            "text": "rejected ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2"
+          },
+          {
+            "hidden": ["a1B2a1B2a1B2"],
+            "id": "shape-github-glued",
+            "rule": "shape",
+            "text": "abcghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2"
+          },
+          {
+            "hidden": ["pT0v1BX2"],
+            "id": "shape-stripe-split",
+            "rule": "shape",
+            "text": "sk_live_4eC39HqLyjWZ pT0v1BX2"
+          },
+          {
+            "hidden": ["9HqLyj"],
+            "id": "shape-stripe-dash",
+            "rule": "shape",
+            "text": "sk_live_4eC3-9HqLyjWZpjwkT0v1"
+          },
+          {
+            "hidden": ["c2lnbmF0dXJl"],
+            "id": "shape-jwt",
+            "rule": "shape",
+            "text": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl"
+          },
+          {
+            "hidden": ["c2lnbmF0dXJl"],
+            "id": "shape-jwt-wrapped",
+            "rule": "shape",
+            "text": "eyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxIn0.\nc2lnbmF0dXJlc2lnbmF0dXJl"
+          },
+          {
+            "hidden": ["MIIEvQ"],
+            "id": "shape-private-key",
+            "rule": "shape",
+            "text": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"
+          },
+          {
+            "hidden": ["MIIEvQ"],
+            "id": "shape-private-key-lower",
+            "rule": "shape",
+            "text": "-----begin private key-----\nMIIEvQIBADANBgkq\n-----end private key-----"
+          },
+          {
+            "hidden": ["bob.smith"],
+            "id": "shape-email",
+            "rule": "shape",
+            "text": "mail bob.smith@example.com now"
+          },
+          {
+            "hidden": ["rn@ex"],
+            "id": "shape-email-idn",
+            "rule": "shape",
+            "text": "mail bjørn@exämple.no now"
+          },
+          {
+            "hidden": ["svensson"],
+            "id": "shape-email-accent",
+            "rule": "shape",
+            "text": "mail jöran.svensson@example.com now"
+          },
+          {
+            "hidden": ["john"],
+            "id": "shape-email-bracket",
+            "rule": "shape",
+            "text": "john [at] example.com"
+          },
+          {
+            "hidden": ["4111111111111111"],
+            "id": "shape-card",
+            "rule": "shape",
+            "text": "card 4111111111111111 end"
+          },
+          {
+            "hidden": ["1111"],
+            "id": "shape-card-wide",
+            "rule": "shape",
+            "text": "card 4111  1111  1111  1111 end"
+          },
+          {
+            "hidden": ["1111 1111"],
+            "id": "shape-card-wrapped",
+            "rule": "shape",
+            "text": "card 4111 1111\n1111 1111 end"
+          },
+          {
+            "hidden": ["4111.1111"],
+            "id": "shape-card-dotted",
+            "rule": "shape",
+            "text": "card 4111.1111.1111.1111 end"
+          },
+          {
+            "hidden": ["8a2e"],
+            "id": "shape-ipv6",
+            "rule": "shape",
+            "text": "peer 2001:db8::8a2e:370:7334 gone"
+          },
+          {
+            "hidden": ["192.168.1.1"],
+            "id": "shape-ipv4-mapped",
+            "rule": "shape",
+            "text": "peer ::ffff:192.168.1.1 gone"
+          },
+          {
+            "hidden": ["123 45 6789"],
+            "id": "shape-ssn-spaced",
+            "rule": "shape",
+            "text": "SSN 123 45 6789 end"
+          },
+          {
+            "hidden": ["correct-horse-battery/staple+9"],
+            "id": "value-exact",
+            "rule": "value",
+            "text": "login failed for correct-horse-battery/staple+9 today",
+            "values": ["correct-horse-battery/staple+9"]
+          },
+          {
+            "hidden": ["correct-horse"],
+            "id": "value-percent",
+            "rule": "value",
+            "text": "GET /x?q=correct-horse-battery%2Fstaple%2B9 500",
+            "values": ["correct-horse-battery/staple+9"]
+          },
+          {
+            "hidden": ["one+two+three"],
+            "id": "value-form",
+            "rule": "value",
+            "text": "body q=one+two+three",
+            "values": ["one two three"]
+          },
+          {
+            "hidden": ["Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5"],
+            "id": "value-base64",
+            "rule": "value",
+            "text": "blob Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5 end",
+            "values": ["correct-horse-battery/staple+9"]
+          },
+          {
+            "hidden": ["Y29ycmVjdC1ob3JzZS1i"],
+            "id": "value-base64url",
+            "rule": "value",
+            "text": "blob Y29ycmVjdC1ob3JzZS1iYXR0ZXJ5L3N0YXBsZSs5 end",
+            "values": ["correct-horse-battery/staple+9"]
+          },
+          {
+            "hidden": ["1.2.3.4"],
+            "id": "broad-version-as-address",
+            "rule": "shape",
+            "text": "version 1.2.3.4 is not supported"
+          },
+          {
+            "hidden": ["4539148803436467"],
+            "id": "broad-order-as-card",
+            "rule": "shape",
+            "text": "order 4539148803436467 not found"
+          }
+        ],
+        "mustKeep": [
+          {
+            "id": "keep-zero-pointer",
+            "rule": "shape",
+            "text": "no value at /0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0"
+          },
+          {
+            "id": "keep-password-rule",
+            "rule": "shape",
+            "text": "Password must be at least 8 characters"
+          },
+          {
+            "id": "keep-password-reset",
+            "rule": "shape",
+            "text": "password reset required for account"
+          },
+          {
+            "id": "keep-token-expired",
+            "rule": "shape",
+            "text": "token expired at 12:34:56"
+          },
+          {
+            "id": "keep-unexpected-token",
+            "rule": "shape",
+            "text": "Unexpected token < in JSON at position 0"
+          },
+          {
+            "id": "keep-scope-operator",
+            "rule": "shape",
+            "text": "std::bad_alloc in a::b::c"
+          },
+          {
+            "id": "keep-timestamp",
+            "rule": "shape",
+            "text": "timestamp 1700000000000 invalid"
+          },
+          {
+            "id": "keep-invalid-key",
+            "rule": "shape",
+            "text": "Invalid key: userId"
+          },
+          {
+            "id": "keep-read-property",
+            "rule": "shape",
+            "text": "Cannot read property token of undefined"
+          },
+          {
+            "id": "keep-reading-quoted",
+            "rule": "shape",
+            "text": "Cannot read properties of undefined (reading 'password')"
+          },
+          {
+            "id": "keep-policy-failed",
+            "rule": "shape",
+            "text": "the passphrase policy failed"
+          },
+          {
+            "id": "keep-docs-url",
+            "rule": "url",
+            "text": "See https://docs.example.com/token/refresh"
+          },
+          {
+            "id": "keep-dns",
+            "rule": "url",
+            "text": "getaddrinfo ENOTFOUND db.internal"
+          },
+          {
+            "id": "keep-address-in-use",
+            "rule": "shape",
+            "text": "listen EADDRINUSE: address already in use :::3000"
+          },
+          {
+            "id": "keep-uuid",
+            "rule": "shape",
+            "text": "uuid 550e8400-e29b-41d4-a716-446655440000 missing"
+          },
+          {
+            "id": "keep-commit",
+            "rule": "shape",
+            "text": "commit 9fceb02d0ae598e95dc970b74767f19372d61af8"
+          },
+          {
+            "id": "keep-frame",
+            "rule": "url",
+            "text": "at Object.<anonymous> (/srv/app/node_modules/@scope/pkg/index.js:10:5)"
+          },
+          {
+            "id": "keep-file-url",
+            "rule": "url",
+            "text": "at f (file:///app/node_modules/@scope/pkg/index.js:10:5)"
+          },
+          {
+            "id": "keep-token-file-frame",
+            "rule": "shape",
+            "text": "at f (/app/auth/token.js:10:5)"
+          },
+          {
+            "id": "keep-password-required",
+            "rule": "shape",
+            "text": "password is required"
+          },
+          {
+            "id": "keep-version-tag",
+            "rule": "shape",
+            "text": "react@18.2.0 is installed"
+          },
+          {
+            "id": "keep-possessive",
+            "rule": "shape",
+            "text": "the password's length is wrong"
+          },
+          {
+            "id": "keep-passenger",
+            "rule": "shape",
+            "text": "passenger=3 passes=4"
+          },
+          {
+            "id": "keep-short-key",
+            "rule": "shape",
+            "text": "key=short"
+          },
+          {
+            "id": "keep-token-count",
+            "rule": "shape",
+            "text": "tokenCount=4"
+          },
+          {
+            "id": "keep-entities",
+            "rule": "shape",
+            "text": "Q&amp;A &lt;b&gt; &copy; 2026 &#9731;"
+          },
+          {
+            "id": "keep-percent",
+            "rule": "shape",
+            "text": "café ☃ 100% sure, 50%25 off"
+          },
+          {
+            "id": "keep-json",
+            "rule": "json",
+            "text": "{\"a\":1,\"tokenCount\":3,\"note\":\"password reset sent\"}"
+          },
+          {
+            "id": "keep-isbn",
+            "rule": "shape",
+            "text": "isbn 978-3-16-148410-0 missing"
+          }
+        ],
+        "version": 1
+      },
+      "./security/corpora/error-cap-redaction-corpus.provenance.json": {
+        "blob": "c818e2141ca21598bf3f17d6cf5575dcc9cdc23f",
+        "date": "2026-12-23",
+        "note": "version is error-cap's unreleased package.json value; blob is the git blob of redaction-corpus.json staged in error-cap for interim pack 6, every text a plain string",
+        "package": "error-cap",
+        "path": "redaction-corpus.json",
+        "sha256": "9db482eaf6ca3c52cce3bc5c3993665efa5328ad27a416a33fe06a7011431b2f",
+        "version": "0.0.0"
+      },
+      "./security/corpora/windows-reserved-names.provenance.json": {
+        "caseRule": "The page says names that differ only in case are the same file (the OSCAR, Oscar, oscar sentence), so mixed-case reserved names and the collision case follow from it.",
+        "copyUsed": "the 21:22:00Z read, sha256 0c90a6ec…8655a",
+        "method": "curl, raw HTML saved, tags stripped before searching",
+        "notListed": ["COM0", "LPT0", "CONIN$", "CONOUT$"],
+        "notListedNote": "COM0 appears once on the page, in a sentence about Global?? symlinks, not in the reserved list. None of the four is in the corpus.",
+        "otherReader": {
+          "note": "This copy's hash differs from the second read. Two reads of 4 minutes apart here gave one hash, so the page changed between reads or the servers answered differently. The reserved-name sentence is the same in the copy used here.",
+          "readAt": "2026-12-23T21:21Z",
+          "reader": "a second, independent read",
+          "sha256Prefix": "2253432b"
+        },
+        "quotes": [
+          "Do not use the following reserved names for the name of a file: CON, PRN, AUX, NUL, COM1, COM2, COM3, COM4, COM5, COM6, COM7, COM8, COM9, COM¹, COM², COM³, LPT1, LPT2, LPT3, LPT4, LPT5, LPT6, LPT7, LPT8, LPT9, LPT¹, LPT², and LPT³.",
+          "Also avoid these names followed immediately by an extension; for example, NUL.txt and NUL.tar.gz are both equivalent to NUL.",
+          "Windows recognizes the 8-bit ISO/IEC 8859-1 superscript digits ¹, ², and ³ as digits and treats them as valid parts of COM# and LPT# device names, making them reserved in every directory.",
+          "Do not end a file or directory name with a space or a period.",
+          "Do not assume case sensitivity. For example, consider the names OSCAR, Oscar, and oscar to be the same"
+        ],
+        "readAt": "2026-12-23T21:22:00Z",
+        "rereadAt": "2026-12-23T21:26:22Z",
+        "sha256": "0c90a6eccdbf80458a19141bb6c031f19d57c13ff582afcd175f8d3ccec8655a",
+        "sha256Reread": "0c90a6eccdbf80458a19141bb6c031f19d57c13ff582afcd175f8d3ccec8655a",
+        "source": "Microsoft Learn, Naming Files, Paths, and Namespaces",
+        "url": "https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file"
       },
       "./tsconfig": {
         "compilerOptions": {
@@ -287,12 +1043,25 @@
             "default": "11.21.0",
             "required": false
           },
+          "owner-approves-major-1": {
+            "default": "false",
+            "required": false
+          },
           "roll-floating-major-tag": {
             "default": "true",
             "required": false
           }
         },
         "outputs": ["bump-type", "version"]
+      },
+      "release.yml": {
+        "inputs": {
+          "tag-only": {
+            "default": "false",
+            "required": false
+          }
+        },
+        "outputs": []
       }
     }
   }
