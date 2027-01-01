@@ -144,12 +144,16 @@ describe("the command", () => {
       path.join(checkout, "package.json"),
       JSON.stringify({ name: "p", version: "1.0.0", engines: { node: ">=22.12.0" }, ...over }),
     )
-  /** An npm that prints `text`, through the interpreter line cross-spawn reads on every platform. */
-  const putNpm = (text: string) => {
+  /**
+   * An npm that prints `text`, through the interpreter line cross-spawn reads on every platform. Given a name, it
+   * also packs a tarball of that name into the folder it is told.
+   */
+  const putNpm = (text: string, tarball = "") => {
     const file = path.join(base, "fake-npm")
+    const pack = `require("node:fs").writeFileSync(require("node:path").join(process.argv.at(-1), ${JSON.stringify(tarball)}), "")\n`
     writeFileSync(
       file,
-      `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(text)})\nprocess.stderr.write("note\\n")\nprocess.exitCode = ${text === "bad" ? "1" : "0"}\n`,
+      `#!/usr/bin/env node\n${tarball === "" ? "" : pack}process.stdout.write(${JSON.stringify(text)})\nprocess.stderr.write("note\\n")\nprocess.exitCode = ${text === "bad" ? "1" : "0"}\n`,
     )
     chmodSync(file, 0o755)
     return file
@@ -209,6 +213,26 @@ describe("the command", () => {
     expect(existsSync(path.join(base, "output"))).toBe(false)
   })
 
+  it("takes no other file for the tarball", () => {
+    expect(runWith(putNpm("", "notes.txt")).err).toBe(
+      "node-floor: npm pack printed no tarball name:\n\n",
+    )
+  })
+
+  it("packs this package alone where an .npmrc turns workspaces on", () => {
+    putManifest({ name: "root-p", workspaces: ["packages/*"] })
+    writeFileSync(path.join(checkout, ".npmrc"), "workspaces=true\n")
+    for (const name of ["one", "two"]) {
+      const folder = path.join(checkout, "packages", name)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0" }))
+    }
+    const { status, out, err } = runWith("npm")
+    expect(err).toBe("")
+    expect(status).toBe(0)
+    expect(out).toContain(", with root-p-1.0.0.tgz")
+  })
+
   it("lists each consumer dependency with its version", () => {
     putManifest({
       "internal-package-contract": { nodeFloor: { consumerDependencies: ["a", "b"] } },
@@ -218,7 +242,9 @@ describe("the command", () => {
       "node_modules/b": { version: "2.0.0" },
     }
     writeFileSync(path.join(checkout, "package-lock.json"), JSON.stringify({ packages }))
-    const { status, out } = runWith(putNpm('[{"filename":"p-1.0.0.tgz"}]'))
+    const { status, out } = runWith(
+      putNpm("[build] a script of the package printed this", "p-1.0.0.tgz"),
+    )
     expect(status).toBe(0)
     expect(out).toContain(", with p-1.0.0.tgz and a@1.0.0, b@2.0.0\n")
     expect(readFileSync(path.join(base, "output"), "utf8")).toMatch(

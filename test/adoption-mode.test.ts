@@ -264,6 +264,9 @@ describe("check-adoption-mode (script)", () => {
 })
 
 describe("runContract in adoption mode", () => {
+  // These runs read the real clock, so the period must not end.
+  const getRunning = (overrides: Parameters<typeof getValid>[0]) =>
+    getValid({ expiresAt: "2999-01-01", ...overrides })
   const getEvidence = (ids: string[]) => ({
     version: 1,
     startedAt: "2026-01-01T00:00:00.000Z",
@@ -300,7 +303,7 @@ describe("runContract in adoption mode", () => {
     return { ...result, text }
   }
   it("passes, showing every failure in full as an error, and says how to promote", async () => {
-    write(getValid({ enforce: [] }))
+    write(getRunning({ enforce: [] }))
     const result = await getGo({ Lint: "fail", Docs: "pass" })
     expect(result.passed).toBe(true)
     expect(result.text).toContain("[FAIL (advisory)] Lint: Lint said so")
@@ -322,7 +325,7 @@ describe("runContract in adoption mode", () => {
     expect(getUnpromotedChecks(results, { state: "expired", enforce: [] })).toEqual([])
   })
   it("lists every advisory failure, separated by commas", async () => {
-    write(getValid({ enforce: [] }))
+    write(getRunning({ enforce: [] }))
     const result = await getGo({ Lint: "fail", Docs: "fail" })
     expect(result.text).toContain("are advisory and do not fail the run (Lint, Docs). Fix one,")
   })
@@ -349,17 +352,17 @@ describe("runContract in adoption mode", () => {
       })
       return { ...result, text }
     }
-    write(getValid({ enforce: [] }))
+    write(getRunning({ enforce: [] }))
     expect((await getStrict()).passed).toBe(true)
     // Promoted: it could not run and nothing records why, so strict fails the run even while adopting.
-    write(getValid({ enforce: ["Chrome"] }))
+    write(getRunning({ enforce: ["Chrome"] }))
     expect((await getStrict()).passed).toBe(false)
     rmSync(path.join(dir, ADOPTION_FILE))
     expect((await getStrict()).passed).toBe(false)
     process.exitCode = 0
   })
   it("still fails on a check that has been promoted", async () => {
-    write(getValid({ enforce: ["Lint"] }))
+    write(getRunning({ enforce: ["Lint"] }))
     const result = await getGo({ Lint: "fail", Docs: "fail" })
     expect(result.passed).toBe(false)
     expect(result.text).toContain("[FAIL] Lint: Lint said so")
@@ -367,7 +370,7 @@ describe("runContract in adoption mode", () => {
     process.exitCode = 0
   })
   it("fails as before once the period has ended, and when the package is not adopting", async () => {
-    write(getValid({ expiresAt: "2020-01-01" }))
+    write(getRunning({ expiresAt: "2020-01-01" }))
     expect((await getGo({ Lint: "fail" })).passed).toBe(false)
     rmSync(path.join(dir, ADOPTION_FILE))
     const plain = await getGo({ Lint: "fail" })

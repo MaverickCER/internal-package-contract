@@ -17,8 +17,8 @@ Available: `./config/dependency-cruiser`, `./config/knip`, `./config/stryker`, `
 `./config/secretlint`, `./config/markdownlint`, plus the `./eslint`, `./prettier`, `./tsconfig` baselines. The
 `eslint` baseline carries three rules of its own. The first, `ipc/no-network`, requires that nothing under `src/` loads a
 network module: Node's own (`http`, `net`, `dns` and the like) or an HTTP or socket package (`axios`, `undici`, `ws`).
-Nothing there may use a network global either, such as `fetch`, `WebSocket` or `navigator`, by any name it is given.
-`scripts/eslint/no-network.mjs` has both lists. Type-only imports are allowed; a package's `bin/` or bundled compiler is outside the rule (`test/eslint-no-network.test.ts`).
+Nothing there may use a network global either, such as `fetch`, `WebSocket` or `navigator`, by any name it is given. Reading what sends nothing, such as
+`navigator.clipboard` or `navigator.language`, is allowed. `scripts/eslint/no-network.mjs` has the lists. Type-only imports are allowed; a package's `bin/` or bundled compiler is outside the rule (`test/eslint-no-network.test.ts`).
 The second, `ipc/no-documentation-import`, keeps `src/` from importing a package's documentation export
 (`<package>/documentation`, `<package>/documentation.json`, or a path ending in `documentation.json`), so a
 production bundle never carries every export's docs. Tests and scripts may read it

@@ -21,6 +21,7 @@ import {
   lstatSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
 } from "node:fs"
@@ -305,18 +306,22 @@ export function run({ argv, cwd, io, hooks = {} }) {
     )
   }
   const npm = hooks.npm ?? "npm"
-  const packed = spawnSync(npm, ["pack", "--json", "--pack-destination", folder], { cwd })
+  // `--workspaces=false` packs this package alone, even where an .npmrc turns workspaces on.
+  const packed = spawnSync(npm, ["pack", "--workspaces=false", "--pack-destination", folder], {
+    cwd,
+  })
   if (packed.status !== 0)
     return fail(
       `npm pack failed:\n${packed.error?.message ?? `${String(packed.stderr)}${String(packed.stdout)}`}`,
     )
-  const tarball = JSON.parse(String(packed.stdout))[0]?.filename
-  if (typeof tarball !== "string")
+  // The folder is new, so the tarball is the one in it. npm's output also holds what the package's own scripts print.
+  const tarball = readdirSync(folder).find((name) => name.endsWith(".tgz"))
+  if (tarball === undefined)
     return fail(`npm pack printed no tarball name:\n${String(packed.stdout)}`)
   const consumer = {
     name: "node-floor-consumer",
     private: true,
-    dependencies: { [manifest.name]: `file:./${path.basename(tarball)}`, ...versions },
+    dependencies: { [manifest.name]: `file:./${tarball}`, ...versions },
   }
   writeFileAtomic(path.join(folder, "package.json"), `${JSON.stringify(consumer, null, 2)}\n`)
   writeFileAtomic(
@@ -326,7 +331,7 @@ export function run({ argv, cwd, io, hooks = {} }) {
   appendFileSync(output, `version=${minimum}\nconsumer=${folder}\n`)
   const lines = [
     `Node.js floor: ${minimum} (engines.node ${JSON.stringify(manifest.engines.node)})`,
-    `Consumer: ${folder}, with ${path.basename(tarball)}${
+    `Consumer: ${folder}, with ${tarball}${
       Object.keys(versions).length === 0
         ? ""
         : ` and ${Object.entries(versions)

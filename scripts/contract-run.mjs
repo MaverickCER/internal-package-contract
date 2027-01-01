@@ -11,8 +11,8 @@
 // command is narrowed to the affected test files.
 //
 // A log per check goes to repo-contract's log directory as each finishes; a failure is printed at once. The
-// engine's working files (`.stryker-tmp`, and `coverage/` and `reports/*` when the run created them) are
-// removed afterwards; `reports/contract` stays.
+// engine's working files (`.stryker-tmp`, `coverage/` and `reports/*`, when the run created them) are removed
+// afterwards; `reports/contract` stays.
 
 import { appendFileSync, existsSync, readdirSync, rmSync } from "node:fs"
 import path from "node:path"
@@ -65,20 +65,38 @@ export function getIsStrict(argv, env) {
 
 /**
  * Removes what a run generated so it does not trip the NEXT run's Lint/Format/DeadCode or the
- * consumer's own `prettier --check .`: Stryker's sandbox always; `coverage/` and the tool reports in
+ * consumer's own `prettier --check .`: Stryker's sandbox unless it was in use before the run, since a
+ * mutation run started on its own may still be working in it; `coverage/` and the tool reports in
  * `reports/` only if the repository had none before the run. `reports/contract` is the one thing
  * that stays: it is the contract's own record, and `reports/` is git-ignored.
  * @param {string} cwd
- * @param {{ coverage: boolean, reports: boolean }} created - what did not exist before the run.
+ * @param {{ coverage: boolean, reports: boolean, sandbox?: boolean }} created - what did not exist before the run;
+ *   `sandbox` is true when left out.
  */
 export function cleanUp(cwd, created) {
-  rmSync(path.join(cwd, ".stryker-tmp"), { recursive: true, force: true })
+  if (created.sandbox !== false) {
+    rmSync(path.join(cwd, ".stryker-tmp"), { recursive: true, force: true })
+  }
   if (created.coverage) rmSync(path.join(cwd, "coverage"), { recursive: true, force: true })
   const reports = path.join(cwd, "reports")
   if (created.reports && existsSync(reports)) {
     for (const entry of readdirSync(reports)) {
       if (entry !== "contract") rmSync(path.join(reports, entry), { recursive: true })
     }
+  }
+}
+
+/**
+ * @param {string} cwd
+ * @returns {boolean} whether Stryker's sandbox is absent or empty, so no mutation run is working in it. One that
+ *   cannot be read counts as in use, and is left alone.
+ */
+function getIsSandboxFree(cwd) {
+  // Read without looking first: a mutation run that is ending can remove the folder in between.
+  try {
+    return readdirSync(path.join(cwd, ".stryker-tmp")).length === 0
+  } catch (error) {
+    return error.code === "ENOENT"
   }
 }
 
@@ -187,6 +205,7 @@ export async function runContract({
     const created = {
       coverage: !existsSync(path.join(cwd, "coverage")),
       reports: !existsSync(path.join(cwd, "reports")),
+      sandbox: getIsSandboxFree(cwd),
     }
     // What the run covers: everything unless asked for less. The checks that can use it read it from disk.
     const runScope = await scope({ argv, env, cwd })

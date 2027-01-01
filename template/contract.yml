@@ -25,6 +25,7 @@ jobs:
   # A service the package does not list gets an empty image, and GitHub starts no container for it.
   ci-options:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -58,6 +59,7 @@ jobs:
   contract:
     needs: ci-options
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     permissions:
       contents: read
       # CodeScanning reads this ref's code-scanning alerts with the workflow token.
@@ -158,6 +160,7 @@ jobs:
   # the floor.
   node-floor:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -189,6 +192,7 @@ jobs:
   # package builds and tests on it too. The managed `ci-jobs-test` fails when a supported line is missing.
   node-26:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -209,6 +213,7 @@ jobs:
   # against. Delete this job if the package cannot yet.
   typescript-7:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -229,6 +234,7 @@ jobs:
     needs: [ci-options, contract]
     if: always() && needs.contract.result != 'cancelled'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -253,6 +259,7 @@ jobs:
   # if the package cannot support Windows, and say so in SUPPORT.md.
   windows:
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: read
       security-events: read
@@ -278,6 +285,7 @@ jobs:
     needs: [ci-options, code-scanning, node-floor, node-26, typescript-7, windows]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

@@ -177,6 +177,8 @@ describe("getProseDashLines: code comments", () => {
       "// @ts-expect-error -- upstream types",
       "/* v8 ignore next -- unreachable */",
       "// prettier-ignore -- table",
+      "/* secretlint-disable @secretlint/secretlint-rule-pattern -- a made-up value */",
+      "/* secretlint-enable @secretlint/secretlint-rule-pattern -- the values end here */",
       "// run `npm run x -- --y` here",
     ].join("\n")
     expect(getProseDashLines("a.mjs", text)).toEqual([])
@@ -184,6 +186,26 @@ describe("getProseDashLines: code comments", () => {
 })
 
 describe("getProseDashLines: YAML and shell", () => {
+  it("skips a secretlint directive alone, and reads the comments around it and those that name one", () => {
+    const code = [
+      "// above -- it",
+      "//secretlint-disable-next-line @secretlint/x -- made up",
+      "// below -- it",
+      "//  secretlint-enable -- done",
+      "// secretlint-rule names -- are prose",
+      "// a comment on secretlint-disable -- is prose",
+      "const a = 1 // see // secretlint-disable -- also prose",
+    ].join("\n")
+    expect(getProseDashLines("a.mjs", code)).toEqual([1, 3, 5, 6, 7])
+    const shell = [
+      "  # secretlint-disable-next-line @secretlint/x -- made up",
+      "#secretlint-enable -- done",
+      "# a comment on secretlint-disable -- is prose",
+      "# see # secretlint-disable -- also prose",
+    ].join("\n")
+    expect(getProseDashLines("a.sh", shell)).toEqual([3, 4])
+  })
+
   it("reads full-line comments only, never values, shebangs or directives", () => {
     const text = [
       "#!/usr/bin/env bash",

@@ -35,6 +35,8 @@ const NEGATION = /\b(?:not|no|never|nothing|without|nor)\b[^.;:]*$/iu
 const DIRECTIVE =
   /eslint-(?:disable|enable)|^\/\*\s*(?:eslint|global)\s|oxlint-|Stryker (?:disable|restore)|@ts-(?:expect-error|ignore|nocheck)|(?:v8|c8|istanbul) ignore|prettier-ignore|biome-ignore|knip-ignore|markdownlint-|jscpd:|@vitest-environment/
 
+/** secretlint's own comment, which opens with the directive. One that only names a directive is prose. */
+const SECRETLINT_DIRECTIVE = /^\s*(?:\/\/|\/\*|#)\s*secretlint-(?:disable|enable)/
 const EXCLUDED =
   /(^|\/)(node_modules|fixtures?|__snapshots__)\/|(^|\/)(decisions|adr)\/|^docs\/api-report\/|^docs\/api\/|(^|\/)CHANGELOG\.md$|(^|\/)CODE_OF_CONDUCT\.md$|(^|\/)BENCHMARKS\.md$|\.d\.[cm]?ts$/
 
@@ -77,6 +79,13 @@ export function getIsProseFile(file) {
  */
 const getBlankSpans = (text) =>
   text.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, (m) => m.replace(/[^\n]/g, " "))
+
+/**
+ * Puts a space in place of each web address: the words in one are its owner's, not this document's. An address holds
+ * balanced parentheses, and ends at a table cell's edge. Punctuation after it belongs to the sentence and is kept.
+ */
+const getBlankAddresses = (line) =>
+  line.replace(/https?:\/\/(?:\([^\s()<>\]|]*\)|[^\s()<>\]|])+(?<![.,;:!?])/giu, " ")
 
 /**
  * @param {string} text - a Markdown document.
@@ -166,6 +175,8 @@ function getCodeCommentLines(file, text, hit) {
   // Stryker disable next-line ArrayDeclaration: a seeded string never joins a comment, since no `//` comment both starts the file and follows a newline, and it slices to an empty body.
   const blocks = []
   for (const [start, end] of getCommentRanges(file, text)) {
+    // Left out on its own, so the comments above and below it are still read.
+    if (SECRETLINT_DIRECTIVE.test(text.slice(start, end))) continue
     const last = blocks[blocks.length - 1]
     if (
       last !== undefined &&
@@ -197,6 +208,7 @@ function getCodeCommentLines(file, text, hit) {
 function hashCommentLines(text, hit) {
   const hits = []
   text.split("\n").forEach((line, i) => {
+    if (SECRETLINT_DIRECTIVE.test(line)) return
     if (/^\s*#(?!!)/.test(line) && !DIRECTIVE.test(line) && hit(getBlankSpans(line))) {
       hits.push(i + 1)
     }
@@ -214,18 +226,19 @@ const getDashHit = (line) => DASH.test(line)
  * @param {string} line - a line of prose with its code spans blanked.
  * @returns {boolean} whether it uses a word that tells what the package used to do, or does now.
  */
-const getHistoryHit = (line) => HISTORY.test(line)
+const getHistoryHit = (line) => HISTORY.test(getBlankAddresses(line))
 
 /**
  * @param {string} line - a line of prose with its code spans blanked.
  * @returns {boolean} whether it claims a legal or audit standing outside a negation or quotes.
  */
 const getLegalHit = (line) => {
-  for (const match of line.matchAll(new RegExp(LEGAL.source, "giu"))) {
-    const before = line.charAt(match.index - 1)
-    const after = line.charAt(match.index + match[0].length)
+  const prose = getBlankAddresses(line)
+  for (const match of prose.matchAll(new RegExp(LEGAL.source, "giu"))) {
+    const before = prose.charAt(match.index - 1)
+    const after = prose.charAt(match.index + match[0].length)
     if (QUOTE_MARKS.has(before) && QUOTE_MARKS.has(after)) continue
-    if (NEGATION.test(line.slice(0, match.index))) continue
+    if (NEGATION.test(prose.slice(0, match.index))) continue
     return true
   }
   return false

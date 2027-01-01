@@ -57,6 +57,16 @@ describe("ownImports", () => {
       { specifier: `${NAME}/req`, form: "require" },
     ])
   })
+
+  it("leaves out a placeholder in angle brackets, and still reads a lone bracket", () => {
+    expect(
+      ownImports(`import { x } from "${NAME}/<subpath>"; import "${NAME}/a/<name>"`, NAME),
+    ).toEqual([])
+    expect(ownImports(`import "${NAME}/a<b"; import "${NAME}/a>b"`, NAME)).toEqual([
+      { specifier: `${NAME}/a<b`, form: "import" },
+      { specifier: `${NAME}/a>b`, form: "import" },
+    ])
+  })
 })
 
 describe("the lines read", () => {

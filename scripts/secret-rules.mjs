@@ -34,7 +34,25 @@ export function getSecretRuleProblems(own) {
 }
 
 /**
- * Adds the bundled token formats to a package's own config.
+ * The package's preset with what the bundled preset allows, such as the sample key AWS publishes.
+ * @param {any} preset - the preset as the package's config lists it.
+ * @param {any[]} allowed - the bundled preset's rules, each with an `allows` option.
+ * @returns {any} the preset with each rule's own and bundled allows joined.
+ */
+function withBundledAllows(preset, allowed) {
+  if (allowed.length === 0) return preset
+  const rules = getRules(preset)
+  const joined = allowed.map((rule) => {
+    const own = rules.find((candidate) => candidate.id === rule.id)
+    const allows = [...(own?.options?.allows ?? []), ...rule.options.allows]
+    return { ...own, id: rule.id, options: { ...own?.options, allows } }
+  })
+  const ids = new Set(allowed.map((rule) => rule.id))
+  return { ...preset, rules: [...rules.filter((rule) => !ids.has(rule.id)), ...joined] }
+}
+
+/**
+ * Adds the bundled token formats, and what the bundled preset allows, to a package's own config.
  * @param {any} own - the package's config, with no problem.
  * @param {any} bundled - the bundled config.
  * @returns {any} the config to scan with: the package's rules, and one pattern rule with the bundled formats and the
@@ -47,5 +65,11 @@ export function withBundledPatterns(own, bundled) {
     id: PATTERN_RULE,
     options: { allows: collect("allows"), patterns: collect("patterns") },
   }
-  return { ...own, rules: [...getRules(own).filter((rule) => rule.id !== PATTERN_RULE), pattern] }
+  const allowed = getRules(getRules(bundled).find((rule) => rule.id === PRESET_RULE)).filter(
+    (rule) => rule.options?.allows !== undefined,
+  )
+  const rules = getRules(own)
+    .filter((rule) => rule.id !== PATTERN_RULE)
+    .map((rule) => (rule.id === PRESET_RULE ? withBundledAllows(rule, allowed) : rule))
+  return { ...own, rules: [...rules, pattern] }
 }

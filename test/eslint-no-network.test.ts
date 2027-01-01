@@ -220,6 +220,55 @@ describe("the baseline's ipc/no-network rule", () => {
     expect(await getFindings(code)).toEqual([])
   })
 
+  it.each([
+    "navigator.clipboard.writeText(text)",
+    "use(navigator.userAgent, navigator.language, navigator.onLine)",
+    "use(globalThis.navigator?.globalPrivacyControl === true)",
+    'use((globalThis as Any).navigator!["clipboard"])',
+    "const { clipboard, userAgent: agent } = navigator; use(clipboard, agent)",
+    "const nav = navigator; use(nav.language, nav.clipboard)",
+    "const scope = window as Any; use(scope.navigator?.userAgent)",
+    "const a = navigator; const b = a; use(b.platform)",
+    "var a = navigator; var b = a; var a = b; use(b.platform)",
+  ])("allows reading what navigator holds that sends nothing: %s", async (code) => {
+    expect(await getFindings(code)).toEqual([])
+  })
+
+  it.each([
+    ["a beacon", "navigator.sendBeacon(url)"],
+    ["a service worker", 'navigator.serviceWorker.register("/sw.js")'],
+    ["a member the rule does not know", "navigator.somethingNew()"],
+    ["a member it cannot read", "use(navigator[name])"],
+    ["navigator given away", "use(navigator)"],
+    ["navigator given away through a cast", "use(navigator as Any)"],
+    ["a beacon through a cast", "(navigator as Any).sendBeacon(url)"],
+    ["navigator on the global object given away", "use(globalThis.navigator)"],
+    ["a destructured beacon", "const { sendBeacon } = navigator; sendBeacon(url)"],
+    ["a rest element", "const { userAgent, ...rest } = navigator; use(userAgent, rest)"],
+    ["a variable", "const nav = navigator; use(nav.userAgent); nav.sendBeacon(url)"],
+    ["a second variable", "const a = navigator; const b = a; b.sendBeacon(url)"],
+    ["a variable that names itself", "var a = navigator; var b = a; var a = b; b.sendBeacon(url)"],
+    ["a variable set again", "let nav = navigator; nav = other; use(nav.language)"],
+    ["an exported variable", "export const nav = navigator"],
+    ["a variable exported later", "const nav = navigator; export { nav }"],
+    ["a key it stands in for", "use(table[navigator])"],
+    ["navigator taken out of the global object", "const { navigator: nav } = window; use(nav)"],
+    ["one loud name of two", "const [a, b] = navigator; use(a.language); b.sendBeacon(url)"],
+  ])("reports %s", async (_name, code) => {
+    const found = await getFindings(code)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain("navigator` is a network global")
+  })
+
+  it.each(["use(WebSocket.platform)", "use(globalThis.WebSocket.platform)"])(
+    "allows the quiet members on navigator alone: %s",
+    async (code) => {
+      const found = await getFindings(code)
+      expect(found).toHaveLength(1)
+      expect(found[0]).toContain("WebSocket` is a network global")
+    },
+  )
+
   it("applies to src/ only: the same code elsewhere is the package's own business", async () => {
     const code = 'import http from "node:http"\nexport const x = { http, f: fetch }\n'
     expect(await getFindings(code, "src/deep/b.mjs")).toHaveLength(2)
