@@ -82,10 +82,10 @@ const getBlankSpans = (text) =>
 
 /**
  * Puts a space in place of each web address: the words in one are its owner's, not this document's. An address holds
- * balanced parentheses, and ends at a table cell's edge.
+ * balanced parentheses, and ends at a table cell's edge. Punctuation after it belongs to the sentence and is kept.
  */
 const getBlankAddresses = (line) =>
-  line.replace(/https?:\/\/(?:\([^\s()<>\]|]*\)|[^\s()<>\]|])+/giu, " ")
+  line.replace(/https?:\/\/(?:\([^\s()<>\]|]*\)|[^\s()<>\]|])+(?<![.,;:!?])/giu, " ")
 
 /**
  * @param {string} text - a Markdown document.

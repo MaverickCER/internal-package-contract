@@ -31,7 +31,7 @@ export function ownImports(text, name) {
   for (const { pattern, form } of FORMS) {
     for (const match of text.matchAll(pattern)) {
       const specifier = String(match[2])
-      // `<name>` stands for any subpath, and no export can be named with it.
+      // Read as standing for any subpath. Node allows an export with that literal name, which goes unchecked.
       if (/<[^<>]*>/u.test(specifier)) continue
       if (specifier === name || specifier.startsWith(`${name}/`))
         found.push({ specifier, form: /** @type {"import" | "require"} */ (form) })

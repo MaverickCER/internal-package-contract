@@ -19,7 +19,8 @@
  * `import` or `default` one. Fails a `before` fence in any other Markdown file, where a reader would copy it. Each
  * failure names the file, the line, and the missing key or condition. Fails when it read 0 files. Passes a package
  * with no name, and a private one, naming why. Leaves out an import with a placeholder in angle brackets, such as
- * `your-package/<subpath>`: it stands for any subpath, and no export can carry that name.
+ * `your-package/<subpath>`: it is read as standing for any subpath, so an export with
+ * that literal name is not checked.
  *
  * Exceptions: none. Add the export, or change the import to one the package exports.
  *

@@ -116,6 +116,14 @@ describe("legal claims in prose", () => {
       ),
     ).toEqual([1, 4, 5, 6, 7])
   })
+  it("leaves the punctuation after an address to its sentence", () => {
+    const address = "https://example.com"
+    for (const mark of [".", ";", ":", "..."])
+      expect(
+        getProseLegalLines("README.md", `It is not certified ${address}${mark} It is certified.`),
+      ).toEqual([1])
+    expect(getProseLegalLines("README.md", `Not ${address}, certified`)).toEqual([])
+  })
   it("takes no negation or quote from an address", () => {
     const address = "https://example.com"
     expect(
