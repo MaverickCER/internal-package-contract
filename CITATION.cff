@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
 title: "@maverickcer/internal-package-contract"
-version: "0.22.0"
+version: "0.22.1"
 authors:
   - name: "MaverickCER"
     website: "https://github.com/MaverickCER"

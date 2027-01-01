@@ -1,5 +1,26 @@
 # internal-package-contract
 
+## 0.22.1
+
+### Patch Changes
+
+- d56f19d: A contract run no longer deletes the `.stryker-tmp` sandbox of a mutation run that was already going in the same
+  folder, so checking one thing while mutation runs no longer stops it.
+- d56f19d: `DocumentedImports` leaves out an import whose subpath is a placeholder in angle brackets, such as
+  `your-package/<subpath>`.
+- d56f19d: `node-floor` finds the packed tarball in the folder it packed to, so a package whose own scripts print while it packs
+  no longer stops the command with a JSON error.
+- d56f19d: `Prose` skips secretlint's disable and enable comments, whose rule list ends at a double hyphen, and does not judge the
+  words inside a web address.
+- d56f19d: `ipc/no-network` allows reading what `navigator` holds that sends nothing, such as `navigator.clipboard`,
+  `navigator.language` and `navigator.globalPrivacyControl`. It reports every other member, one it cannot read, and
+  `navigator` passed on, exported or taken out by a rest element.
+- d56f19d: `SecuritySecrets`: a package with its own `.secretlintrc.json` keeps what the bundled rules allow, so the sample key AWS
+  publishes no longer turns into a finding when the package adds a rule of its own.
+- d56f19d: Every job the scaffolded workflows run themselves sets `timeout-minutes`, so a hung step cannot hold a runner for six
+  hours. The `contract` job gets 240 minutes. The shared release and pin-sync workflows they call set none, since those
+  run a package's own `verify` script and wait for its checks.
+
 ## 0.22.0
 
 ### Minor Changes
