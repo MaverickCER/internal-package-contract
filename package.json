@@ -1,6 +1,6 @@
 {
   "name": "@maverickcer/internal-package-contract",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "description": "Reusable CI checks, workflows and document generators shared by every MaverickCER package, added and kept current with one command.",
   "license": "MIT",
   "publishConfig": {
